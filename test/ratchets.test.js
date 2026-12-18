@@ -15,7 +15,6 @@ import { execFileSync } from "node:child_process";
 import { join, relative, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { DEPENDENCY_DIRS } from "../src/adapters/git/worktree.js";
 import { NODE } from "./helpers/runtime.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -276,40 +275,37 @@ describe("ratchets: safe tree operations", () => {
     assert.deepEqual(unsafeTreeCalls("src/example.js", "await rm(path, { force: true }); cpSync(source, file); rmdir(dir)"), []);
   });
 
-  // (fails before: yes — the review of a29200bcc: under Electron 45 rmSync({ recursive }) emptied the folder a junction
-  // pointed to, and 49 test files that make links removed their folders so, as did the helpers every test loads)
-  test("a test that makes a link, and the shared helpers, remove a folder through src/files alone", () => {
+  // (fails before: yes — the review of a29200bcc, then B2 §3 class 2: under Electron 45 a recursive removal goes through a
+  // junction and empties what it points to, and EPERMs on one Filament made in a test's folder; 845 removals in 424 test
+  // files went so, the 49 that make links themselves among them)
+  test("a test removes a folder through src/files alone", () => {
     const tests = walk(join(ROOT, "test")).map(rel).filter((f) => /\.[cm]?js$/.test(f));
-    assert.deepEqual(tests.flatMap((f) => linkedTreeRemovals(f, read(f))), []);
+    assert.deepEqual(tests.flatMap((f) => treeRemovals(f, read(f))), []);
   });
 
-  test("the test's guard holds a file that makes a link — by fs, a junction, mklink, or a dependency folder a copy links in — and every helper", () => {
-    const removal = 'rmSync(dir, { recursive: true, force: true });';
-    for (const [file, source] of [
-      ["test/a.test.js", `import { symlinkSync as ln } from "node:fs"; ln(a, b); ${removal}`],
-      ["test/a.test.js", `fs.linkSync(a, b); fs.rmdirSync(dir, { recursive: true });`],
-      ["test/a.test.js", `execSync('cmd /c mklink /J "a" "b"'); ${removal}`],
-      ["test/a.test.js", `mkdirSync(join(root, "node_modules")); ${removal}`],
-      ["test/helpers/a.js", removal],
-    ]) assert.equal(linkedTreeRemovals(file, source).length, 1, source);
-    assert.deepEqual(linkedTreeRemovals("test/a.test.js", removal), [], "a test that makes no link: its folder goes with the run's");
-    assert.deepEqual(linkedTreeRemovals("test/a.test.js", `symlinkSync(a, b); rmSync(file); rmSync(dir, { recursive: false })`), [], "a file, or a folder alone");
+  test("the test's guard sees a recursive removal by fs, by its promises, renamed or reached through a namespace — and leaves a file's, or an empty folder's", () => {
+    for (const source of [
+      "rmSync(dir, { recursive: true, force: true });",
+      'import { rmSync as drop } from "node:fs"; drop(dir, { recursive: true });',
+      "fs.rmdirSync(dir, { recursive: true });",
+      "await rm(dir, { recursive: true, force: true });",
+      "await fs.promises.rm(dir,\n { force: true,\n recursive: true });",
+      "rmSync(dir, options);",
+    ]) assert.equal(treeRemovals("test/a.test.js", source).length, 1, source);
+    assert.deepEqual(treeRemovals("test/a.test.js", "rmSync(file); rmSync(file, { force: true }); rmdirSync(dir); await rm(file, { force: true }); rmSync(dir, { recursive: false });"), [], "a file, or a folder alone");
   });
 });
 
 /**
- * The recursive rmSync and rmdirSync calls of a test file that makes a link, and of the helpers every test may load:
- * Electron 45's go through a junction and empty what it points to. A file makes a link, or may have one made in its
- * folders, where it calls fs's symlink or link, names a junction or mklink, or names a dependency folder, which a
- * worktree or a verification copy links in (worktree.js `linkDependencies`). A test that makes none removes into its
- * run's folder, which the runner removes link-safe (scripts/test.mjs). @param {string} file @param {string} source
+ * A test's recursive removals — rm, rmdir, rmSync or rmdirSync, by any name: Electron 45's go through a junction and
+ * empty what it points to, and a test's folder may hold one Filament made (a worktree's dependency link, a copy's).
+ * @param {string} file @param {string} source
  */
-function linkedTreeRemovals(file, source) {
-  if (!/\brm(?:dir)?Sync\b/.test(source)) return [];
+function treeRemovals(file, source) {
+  if (!/\brm(?:dir)?(?:Sync)?\b/.test(source)) return [];
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   /** @type {Map<string, string>} */
   const aliases = new Map();
-  let links = file.startsWith("test/helpers/");
   /** @type {string[]} */
   const removals = [];
   /** @param {ts.Node} node */
@@ -319,16 +315,14 @@ function linkedTreeRemovals(file, source) {
       const callee = node.expression;
       const called = ts.isPropertyAccessExpression(callee) ? callee.name.text : ts.isIdentifier(callee) ? callee.text : "";
       const name = aliases.get(called) ?? called;
-      if (/^(?:symlink|link)(?:Sync)?$/.test(name)) links = true;
       const options = node.arguments[1];
       const recursive = !!options && (!ts.isObjectLiteralExpression(options) || options.properties.some((p) => !p.name || ts.isComputedPropertyName(p.name) || (p.name.getText(tree) === "recursive" && (!ts.isPropertyAssignment(p) || p.initializer.kind !== ts.SyntaxKind.FalseKeyword))));
-      if (/^rm(?:dir)?Sync$/.test(name) && recursive) removals.push(`${file}:${tree.getLineAndCharacterOfPosition(node.getStart()).line + 1} ${name} removes recursively: removeTree or removeTreeSync (src/files/remove-tree.js)`);
+      if (/^rm(?:dir)?(?:Sync)?$/.test(name) && recursive) removals.push(`${file}:${tree.getLineAndCharacterOfPosition(node.getStart()).line + 1} ${name} removes recursively: removeTree or removeTreeSync (src/files/remove-tree.js), or removeDirs (test/helpers/wait.js)`);
     }
-    if (ts.isStringLiteralLike(node) && (node.text === "junction" || /\bmklink\b/.test(node.text) || DEPENDENCY_DIRS.includes(node.text))) links = true;
     ts.forEachChild(node, visit);
   };
   visit(tree);
-  return links ? removals : [];
+  return removals;
 }
 
 // (fails before: yes — the CLI, the shell's watcher and the command reader read Electron off the process itself, so a

@@ -6,7 +6,7 @@
 // summaries, the whole call.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAKE_ACP_AGENT, startApp } from "./helpers/app.js";
@@ -18,6 +18,7 @@ import { stoppedToAsk } from "../src/ui/harness/conversation/history.js";
 import { draftFor, saveDraft, startKept } from "../src/ui/harness/state.js";
 import { UsageStore } from "../src/services/records.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 describe("what a coding agent holds after a way: Filament's copy, where it was measured", () => {
   // (fails before: yes — the owner's words of 10-24: "no need to show the claude code's own system prompt and tools",
@@ -213,7 +214,7 @@ describe("about how long a summary takes", () => {
       assert.equal(store.callTimeOf("nobody", "compact"), null);
     } finally {
       await store.flush();
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 });

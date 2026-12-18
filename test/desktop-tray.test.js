@@ -6,7 +6,7 @@
 // driven by `npm run test:desktop`; no test here touches the system's login items.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,6 +21,7 @@ import { keepSettings, readSettings, SETTINGS } from "../desktop/lib/settings.js
 import { logonItem } from "../desktop/lib/logon.js";
 import { iconsOf } from "../desktop/lib/icons.js";
 import { attachWatch, TAKE_OVER_MS } from "../desktop/lib/start.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const fresh = () => mkdtempSync(join(tmpdir(), "filament-desktop-tray-"));
 
@@ -232,7 +233,7 @@ test("the app's own settings: their first values where none are kept or they do 
     writeFileSync(file, "[");
     assert.deepEqual(readSettings(file), SETTINGS);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 

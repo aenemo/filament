@@ -7,7 +7,7 @@
 // keep its hooks out; Cursor's SDK fake takes them live, into its run (fixtures/fake-cursor-sdk.mjs `~hang`).
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -19,6 +19,7 @@ import { projectIdOf } from "../src/core/project-id.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { hookedIn, queuedIn } from "./helpers/fake-calls.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 describe("a coding agent hears the loop's mid-turn lines", () => {
   /** @type {Awaited<ReturnType<typeof startApp>>} */
@@ -69,7 +70,7 @@ describe("a coding agent hears the loop's mid-turn lines", () => {
    * @param {string} id @param {string} content @param {{ refuse?: boolean }} [o]
    */
   const begin = async (id, content, { refuse = false } = {}) => {
-    rmSync(gates, { recursive: true, force: true });
+    removeTreeSync(gates);
     mkdirSync(gates);
     if (refuse) writeFileSync(join(gates, "refusequeue"), "");
     const res = await shim.api(`${at(id)}/turns`, { method: "POST", body: { content, stream: true, runEvents: true } });
@@ -515,7 +516,7 @@ describe("a coding agent hears memory at its own call", () => {
    * @param {string} id @param {string} content @param {{ refuse?: boolean, ready?: () => boolean }} [o]
    */
   const run = async (id, content, { refuse = false, ready = () => true } = {}) => {
-    rmSync(gates, { recursive: true, force: true });
+    removeTreeSync(gates);
     mkdirSync(gates);
     if (refuse) writeFileSync(join(gates, "refusequeue"), "");
     const res = await shim.api(`/api/sessions/${encodeURIComponent(id)}/turns`, { method: "POST", body: { content, stream: true, runEvents: true } });

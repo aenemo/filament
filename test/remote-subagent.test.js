@@ -24,6 +24,7 @@ import { houseAuth } from "../src/services/house.js";
 import { createRemoteAgents, SEND_COPY, STREAM_IDLE_MS, modelThere, repoKeyOf, sendsKept } from "../src/app/agent/remote-agents.js";
 import { createSubagentRegistry, mirrorEvents } from "../src/app/agent/subagents.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const JSON_TYPE = { "content-type": "application/json" };
 const ORIGIN = "https://github.com/acme/widgets.git";
@@ -878,7 +879,7 @@ test("a launch that names no folder there: a copy of its own where that machine 
     try {
       await assert.rejects(createRemoteAgents({ machines: oneMachine(box(["transfer", "copy"])) }).place("Box", { folder: plain, copy: true }), /has no git remote to find its clone on Box by/, "outside git: no copy");
     } finally {
-      rmSync(plain, { recursive: true, force: true });
+      removeTreeSync(plain);
     }
   } finally {
     await removeDirs(repo);

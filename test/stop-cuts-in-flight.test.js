@@ -7,7 +7,7 @@
 // ends `stopped` in its words — the same ending a stop at a decision point always had.
 import { test, describe, before, after, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp, fakeUpstream, anthropicReply, parseSse } from "./helpers/app.js";
@@ -15,6 +15,7 @@ import { removeDirs, until, upstreamControls } from "./helpers/wait.js";
 import { textOpen, textDelta } from "./helpers/sse.js";
 import { createEventBus } from "../src/services/events.js";
 import { createRunLog } from "../src/services/runs.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const toolUse = (id, name, input) => ({ type: "tool_use", id, name, input });
 const reply = (blocks, stop = "end_turn") =>
@@ -52,7 +53,7 @@ describe("the run's stop signal", () => {
       assert.deepEqual(box.read().map((m) => m.kind), ["note", "stop"], "the message stays queued for the turn's own words");
     } finally {
       runs.close();
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 });

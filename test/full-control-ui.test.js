@@ -6,13 +6,14 @@
 // switches as that device's grant `full` there with the window's sign-in (lib/machine-agents.js `full`).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeH, textOf } from "./helpers/fake-dom.js";
 import { renderRemote, fullConfirmWords, fullLabel, fullWords } from "../src/ui/harness/settings/remote.js";
 import { createMachines } from "../src/services/machines/index.js";
 import { createMachineAgents } from "../desktop/lib/machine-agents.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const T0 = Date.parse("2026-11-09T12:00:00Z");
 const PRINT = `${"AB:".repeat(31)}CD`;
@@ -157,7 +158,7 @@ function scripted(devices) {
 /** The flow over a scripted machine, its agents' device kept here where `kept` names it. @param {import("node:test").TestContext} t @param {ReturnType<typeof scripted>} there @param {string | null} kept */
 const flowOver = (t, there, kept) => {
   const dir = mkdtempSync(join(tmpdir(), "filament-full-ui-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeTreeSync(dir));
   const store = createMachines({ dataDir: dir });
   if (kept) store.keep({ url: "https://192.0.2.9:20343", fingerprint: PRINT, machine: { id: "m-mac", name: "Mac mini" }, device: { id: kept, name: "Filament agents on Laptop", scope: "agent" }, token: "fdt_kept" });
   return createMachineAgents({

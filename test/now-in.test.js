@@ -5,7 +5,7 @@
 // starts; the page's fold and header read the newest (`alignEvents`' `place`, `liveWords`, the header's chip).
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -18,6 +18,7 @@ import { alignEvents, liveWords } from "../src/ui/harness/lib/labels.js";
 import { stubDocument } from "./helpers/dom-stub.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { until } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const g = /** @type {any} */ (globalThis);
 /** The page's admin reads (`/api/…`), answered by a stand-in; any other address goes out. */
@@ -52,7 +53,7 @@ const hasGit = (() => {
 const made = [];
 after(() => {
   g.fetch = realFetch;
-  for (const d of made.reverse()) rmSync(d, { recursive: true, force: true });
+  for (const d of made.reverse()) removeTreeSync(d);
 });
 /** A folder no repository holds. @param {string} prefix */
 const plain = (prefix) => {
@@ -199,7 +200,7 @@ describe("where the agent works now, against throwaway repositories (GW-D67)", {
     const dir = plain("filament-nowin-quiet-");
     const now = createNowIn({ root: dir, publish: () => assert.fail("nothing to say"), fresh: true });
     await now.saw(1, { id: "f1", name: "web_fetch", input: { url: "https://example.com" } });
-    rmSync(dir, { recursive: true });
+    removeTreeSync(dir);
   });
 
   test("a sub-agent's run, or one that does not say, says none (GW-D66)", async () => {

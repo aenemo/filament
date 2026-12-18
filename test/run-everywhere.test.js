@@ -5,7 +5,7 @@
 // person's chat.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSkillStore } from "../src/app/skill-store.js";
@@ -13,6 +13,7 @@ import { parseSkillFile } from "../src/app/agent/skills.js";
 import { AGENT_TOOL, COMMAND_MACHINE_FIELDS, loopToolArgs } from "../src/app/agent/tools.js";
 import { BACKGROUND_COMMAND_MACHINE_TOOL } from "../src/app/agent/commands.js";
 import { RUN_EVERYWHERE_LINE } from "../src/app/agent/remote-agents.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const SHIPPED = join(import.meta.dirname, "..", "src", "skills");
 const FILE = join(SHIPPED, "run-everywhere", "SKILL.md");
@@ -31,7 +32,7 @@ test("run-everywhere is shipped: listed among Filament's own skills, its head re
     assert.match(String(meta.triggers), /every machine/);
     assert.ok(body.length > 500 && body.length < 8000, `a page an agent reads at once: ${body.length} characters`);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
 });
 

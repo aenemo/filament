@@ -7,7 +7,7 @@
 import { countedUpstream } from "./helpers/counted-upstream.js";
 import { describe, test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -22,6 +22,7 @@ import { systemPromptFor, PROMPT_VERSION } from "../src/app/agent/prompt.js";
 import { familyFacts } from "../src/ui/harness/composer/model.js";
 import { capChips } from "../src/ui/lib/model-caps.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const NO_TOOLS_LINE = "This model takes no tools here, so you have none: you cannot read, change or run anything.";
 
@@ -193,7 +194,7 @@ describe("Filament's own agent on a model that takes none", () => {
     await up?.close();
     for (const dir of [shim?.dataDir, root]) {
       try {
-        if (dir) rmSync(dir, { recursive: true, force: true });
+        if (dir) removeTreeSync(dir);
       } catch {}
     }
   });

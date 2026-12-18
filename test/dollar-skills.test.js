@@ -6,6 +6,7 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 import { stubDocument } from "./helpers/dom-stub.js";
 
 const settle = () => new Promise((r) => setTimeout(r, 10));
@@ -205,7 +206,7 @@ test("a $ call is the skill's name as written: $HOME loads no skill named home; 
 
 // (fails before: yes — the Hunter of 10-28: a plugin's skill was listed by its folder, and a pick called no skill)
 test("a plugin's skill is listed by the name its front matter gives it", async () => {
-  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { pluginSkillName } = await import("../src/app/agent/skills.js");
@@ -219,14 +220,14 @@ test("a plugin's skill is listed by the name its front matter gives it", async (
     assert.equal(pluginSkillName(join(root, "skills", "bare", "SKILL.md"), "docs"), "docs:bare", "its folder's, where it names none");
     assert.equal(pluginSkillName(join(root, "skills", "gone", "SKILL.md"), "docs"), "docs:gone", "unreadable: its folder's");
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
 });
 
 // (fails before: yes — Library › Skills named a plugin's command by its file alone, though an agent is given it by its
 // front matter's name, and it listed a plugin's skills and commands with no words to search them by)
 test("a plugin's skill and command come with the name an agent is given and what each is for", async () => {
-  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { pluginPartAbout } = await import("../src/app/agent/skills.js");
@@ -242,7 +243,7 @@ test("a plugin's skill and command come with the name an agent is given and what
     assert.deepEqual(pluginPartAbout(join(root, "commands", "plain.md"), "docs", "command"), { name: "docs:plain", description: "" }, "its file's name, where it names none");
     assert.deepEqual(pluginPartAbout(join(root, "commands", "gone.md"), "docs", "command"), { name: "docs:gone", description: "" }, "unreadable: its file's");
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
 });
 

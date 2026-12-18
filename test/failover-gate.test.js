@@ -5,7 +5,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/server.js";
@@ -13,6 +13,7 @@ import { defaultConfig } from "../src/config.js";
 import { gateSseFirstEvent, reattachSseBody, createSseScanner } from "../src/proxy.js";
 import { createFailoverTrail, unreachable } from "../src/app/pipeline/dispatch/attempt.js";
 import { judgeReply } from "../src/app/pipeline/dispatch/verdict.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 // (fails before: yes — HarnessV4_Tasks B10: an entry kept the first 160 characters of what a provider answered)
 test("a failover trail's entry keeps its headline, and all the provider or the agent said where that is more", () => {
@@ -106,7 +107,7 @@ before(async () => {
   writeFileSync(join(dataDir, "config.json"), JSON.stringify(cfg));
   app = createApp({ dataDir, overrides: { port: 0 } }); port = (await app.start()).port;
 });
-after(async () => { await app.stop(); [dead, alive, neutral, late, pausing, rfailed].forEach((s) => s.close()); rmSync(dataDir, { recursive: true, force: true }); });
+after(async () => { await app.stop(); [dead, alive, neutral, late, pausing, rfailed].forEach((s) => s.close()); removeTreeSync(dataDir); });
 
 const H = { "content-type": "application/json", authorization: "Bearer k" };
 const ask = async (model) => {

@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createEventBus } from "../src/services/events.js";
 import { createRunLog, eventJson, RUN_DISK } from "../src/services/runs.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const scratch = () => mkdtempSync(join(tmpdir(), "filament-run-async-"));
 const knobs = (/** @type {any} */ over = {}) => () => ({ observability: { runEvents: { persist: true, retentionDays: 7, maxPerRun: 50, keepRuns: 10, ...over } } });
@@ -117,7 +118,7 @@ test("a run's file open held: the thread goes on, the events logged meanwhile ar
   } finally {
     held.release();
     await runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -173,7 +174,7 @@ test("a big body's write held: the events after it wait for it and land after it
   } finally {
     held.release();
     await runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -222,7 +223,7 @@ test("a run is read redacted from the moment each event is recorded — while it
   } finally {
     held.release();
     await runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -249,7 +250,7 @@ test("closed over a disk that takes no write: its wait ends at its time, and the
   } finally {
     held.release();
     await runs.settled();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -290,7 +291,7 @@ test("a run's file that takes no write for 30 s is said once in the log, as an e
   } finally {
     held.release();
     await runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -333,7 +334,7 @@ test("two events after an ended run's end, past keepRuns, the first still on its
     );
   } finally {
     await runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -351,7 +352,7 @@ test("settled() is the files' writes, not a sweep that has not begun: a sweepAft
     assert.deepEqual(linesOf(dir, "s").map((e) => e.type), ["run-start", "tick"], "its writes done");
   } finally {
     await runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -385,7 +386,7 @@ test("a line that fails after its body was kept: the ring keeps its event whole,
     assert.deepEqual([got.type, got.graph], ["graph", graph], "whole, from the ring");
   } finally {
     await runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -402,7 +403,7 @@ test("closeOnDisk answers from whether its end's line landed: a stat the disk re
     assert.deepEqual(linesOf(dir, "open").map((e) => e.type), ["run-start", "run-end"]);
   } finally {
     await second.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -424,7 +425,7 @@ test("closeOnDisk waits for its end's write: held, it has not answered; released
   } finally {
     held.release();
     await second.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -452,7 +453,7 @@ test("past keepRuns, ended runs whose lines wait for their files stay in memory,
   } finally {
     held.release();
     await runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -493,7 +494,7 @@ test("three appends that fail leave the run in memory only, said once, its event
     assert.deepEqual([runs.memory().waiting, existsSync(join(dir, "runs", "bodies", "f", "4.json"))], [0, false]);
   } finally {
     await runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -523,7 +524,7 @@ test("offsets across several writes of a held file, a body among them: each page
     }
   } finally {
     await runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -561,7 +562,7 @@ test("an event whose payload will not serialise is read and filed as its envelop
     );
   } finally {
     await runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -580,7 +581,7 @@ test("a secret whose value holds an escaped quote is redacted whole: never read 
     assert.deepEqual(linesOf(dir, "q")[1].input, { user: "me", password: "[redacted]" }, "filed so");
   } finally {
     await runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -595,6 +596,6 @@ test("a run's meta and parent are read redacted from its start: getRun, the list
     assert.deepEqual(/** @type {any} */ (runs.getRun("m")).meta, { chain: "c1", note: "Authorization: Bearer sk-ant-…" });
   } finally {
     await runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });

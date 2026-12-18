@@ -5,18 +5,19 @@
 // has one is matched as before.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive } from "../src/services/memory/archive.js";
 import { createLearnedPermissions } from "../src/services/memory/permissions.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "perm-lookup-"));
 /** @type {any[]} */
 const open = [];
 after(() => {
   for (const a of open) a.close?.();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 // (fails before: yes — every call listed the project's permission items, whatever its shape)

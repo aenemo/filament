@@ -5,12 +5,13 @@
 // half (the base name shown) is pinned DOM-free on the exported helper.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeUpstream, anthropicReply, startApp, FAKE_ACP_AGENT } from "./helpers/app.js";
 import { shownName } from "../src/ui/harness/composer/model.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @type {string} */ let root;
 /** @type {any} */ let up;
@@ -45,7 +46,7 @@ after(async () => {
   await up.close();
   for (const dir of [shim.dataDir, root]) {
     try {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     } catch {}
   }
 });

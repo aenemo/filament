@@ -1,11 +1,12 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/server.js";
 import { defaultConfig } from "../src/config.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 // The fake provider answers differently per model, so the replay's reply proves it went to the other model.
 let fake, app, port, dataDir, hits;
@@ -29,7 +30,7 @@ before(async () => {
   writeFileSync(join(dataDir, "config.json"), JSON.stringify(cfg));
   app = createApp({ dataDir, overrides: { port: 0 } }); port = (await app.start()).port;
 });
-after(async () => { await app.stop(); fake.close(); rmSync(dataDir, { recursive: true, force: true }); });
+after(async () => { await app.stop(); fake.close(); removeTreeSync(dataDir); });
 
 test("replay: the stored body goes to another model, memory off, linked record, agents refused", async () => {
   const post = (path, body, headers = {}) => fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", headers: { "content-type": "application/json", "x-api-key": "k", ...headers }, body: JSON.stringify(body) });

@@ -7,12 +7,13 @@
 // doing right now (`now`), so one row per turn can be drawn.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nestLive } from "../src/services/records.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { until } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const NOW = 1_000_000;
 const turnRow = (id, extra = {}) => ({ id, source: "agent-loop", model: "agent/opus", elapsedMs: 60_000, ...extra });
@@ -136,7 +137,7 @@ test("/api/live nests a running agent turn's work and says what it is doing", as
     await shim.stop();
     await up.close();
     for (const dir of [shim.dataDir, root]) {
-      try { rmSync(dir, { recursive: true, force: true }); } catch {}
+      try { removeTreeSync(dir); } catch {}
     }
   }
 });

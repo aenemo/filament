@@ -7,16 +7,17 @@
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
 import https from "node:https";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { COLOR_HEX, ICON_WORDS, LOCAL_ID, LOCAL_NAME, MACHINES_FILE, MACHINE_COLORS, MACHINE_ICONS, RANKS, RECONNECT_MS, addMachine, colorOf, iconOf, machineInSlot, machineWatch, partitionGen, partitionOf, pickRoute, pinsFor, rankOf, readHere, readKept, readMachines, removeMachine, renameMachine, routeOf, setMachineBrowser, setMachineLook, setMachineOff, slotOfInput } from "../desktop/lib/machines.js";
 import { ICONS } from "../src/ui/harness/lib/icons.js";
 import { lanIdentity } from "../src/services/lan-tls.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @type {string[]} */
 const made = [];
-after(() => made.forEach((d) => rmSync(d, { recursive: true, force: true })));
+after(() => made.forEach((d) => removeTreeSync(d)));
 const fresh = () => {
   const d = mkdtempSync(join(tmpdir(), "filament-machines-"));
   made.push(d);

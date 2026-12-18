@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, existsSync, readdirSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdtempSync, existsSync, readdirSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -10,6 +10,7 @@ import { Archive } from "../src/archive.js";
 import { BackupManager, consistentCopy } from "../src/memory-backup.js";
 import { world } from "./fixtures/memory-world.mjs";
 import { removeDirs } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const sha = (/** @type {string} */ file) => createHash("sha256").update(readFileSync(file)).digest("hex");
 /** @param {number} pid */
@@ -91,7 +92,7 @@ test("backup: consistent copies of archive and mnemosyne databases, gzipped with
   const live = new DatabaseSync(join(root, "live.db")); live.exec("PRAGMA journal_mode=WAL; CREATE TABLE t(x); INSERT INTO t VALUES (1),(2),(3);");
   const bytes = await consistentCopy(join(root, "live.db"), join(root, "live-copy.db")); assert.ok(bytes > 0);
   const c = new DatabaseSync(join(root, "live-copy.db")); assert.equal(c.prepare("select count(*) n from t").get().n, 3); c.close(); live.close();
-  for (let i = 0; i < 10; i++) { try { rmSync(root, { recursive: true, force: true }); break; } catch { await new Promise((res) => setTimeout(res, 200)); } }
+  for (let i = 0; i < 10; i++) { try { removeTreeSync(root); break; } catch { await new Promise((res) => setTimeout(res, 200)); } }
 });
 
 // (fails before: yes — a backup with no memory folder open said "memory has no folder open (see the log)")

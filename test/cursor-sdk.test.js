@@ -3,7 +3,7 @@ import { test, before, after, mock } from "node:test";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, rmSync, readFileSync, existsSync, mkdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -13,6 +13,7 @@ import { expandModelNames, selectSdkModel, describeSdkTool, loadCursorSdk, sdkSt
 import { CursorSdkBridge, mcpToolOf } from "../src/adapters/agents/cursor-sdk.js";
 import { until } from "./helpers/wait.js";
 import { mockTimers } from "./helpers/clock.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FAKE = pathToFileURL(join(here, "fixtures", "fake-cursor-sdk.mjs")).href;
@@ -55,7 +56,7 @@ before(async () => {
   writeFileSync(join(dataDir, "config.json"), JSON.stringify(cfg));
   app = createApp({ dataDir, overrides: { port: 0, cursorSdkLoader: () => import(FAKE), sdkInstallSpawn: fakeNpm } }); port = (await app.start()).port;
 });
-after(async () => { await app.stop(); rmSync(dataDir, { recursive: true, force: true }); });
+after(async () => { await app.stop(); removeTreeSync(dataDir); });
 
 const chat = (model, messages, extra = {}, headers = {}) => fetch(`http://127.0.0.1:${port}/v1/chat/completions`, { method: "POST", headers: { ...H, ...headers }, body: JSON.stringify({ model, messages, ...extra }) });
 const sys = () => `Working directory: ${projDir}`;

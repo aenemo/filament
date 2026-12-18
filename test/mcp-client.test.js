@@ -9,7 +9,7 @@ import childProcess, { spawn } from "node:child_process";
 import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { EventEmitter } from "node:events";
 import { syncBuiltinESMExports } from "node:module";
-import { copyFileSync, mkdtempSync, rmSync, readFileSync, existsSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,6 +27,7 @@ import { useTaskkill } from "../src/adapters/tools/kill-tree.js";
 import { git } from "../src/adapters/git/snapshot.js";
 import { SPAWN_CHANNEL, SPAWN_MARGIN_MS } from "../src/adapters/git/spawn-pool.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** The powershell hand rides only where there is a PowerShell (Windows): the tool list below holds its place. */
 const PS = POWERSHELL ? ["powershell"] : [];
@@ -540,7 +541,7 @@ describe("MCP client — stdio and streamable HTTP against the scripted server",
     t.after(() => {
       useTaskkill(null);
       process.env.PATH = path;
-      rmSync(bin, { recursive: true, force: true });
+      removeTreeSync(bin);
     });
     /** @type {string[]} */
     const failed = [];

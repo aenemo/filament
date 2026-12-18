@@ -5,7 +5,7 @@
 // goal, never for a word one of its steps shares; listed by goal in the dossier, under "How to"; one way standing a goal.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { world, servedAs, memoryLines } from "./fixtures/memory-world.mjs";
@@ -13,6 +13,7 @@ import { asProcedure, isProcedureRefusal, procedureProblem, procedureSlot, proce
 import { goalCover, liftMemoryBlocks } from "../src/services/memory/brain.js";
 import { memoryCommand } from "../src/app/commands/mem.js";
 import { executeMemoryTool, memoryToolDefs } from "../src/app/memory-tools.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const RELEASE_TEXT = "How to cut a release: 1. `npm version patch` 2. `git push --follow-tags` 3. `npm publish`";
 
@@ -30,7 +31,7 @@ async function proceduresWorld(body) {
   try {
     await world({ cwd: dir, models: { summarizer: "learn-1" }, callModel }, (w) => body(w, { answer: (a) => (answer = a), prompts }));
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 }
 

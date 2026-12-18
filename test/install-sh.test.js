@@ -17,6 +17,7 @@ import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { feedName, feedOf, LAUNCHER, MARKER, tarballName, topOf, writeTarGz } from "../scripts/dist-server.mjs";
 import { findGitBash } from "../src/adapters/tools/shell.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SCRIPT = readFileSync(join(ROOT, "scripts", "install.sh"), "utf8");
@@ -147,7 +148,7 @@ async function linksHere() {
   } catch {
     return false;
   } finally {
-    rmSync(at, { recursive: true, force: true });
+    removeTreeSync(at);
   }
 }
 
@@ -203,7 +204,7 @@ describe("install.sh", { skip: !SH && "no POSIX sh on this machine (on Windows, 
   });
   after(async () => {
     await new Promise((done) => server.close(() => done(null)));
-    rmSync(rel, { recursive: true, force: true });
+    removeTreeSync(rel);
   });
 
   /**
@@ -284,7 +285,7 @@ describe("install.sh", { skip: !SH && "no POSIX sh on this machine (on Windows, 
       assert.deepEqual(readdirSync(h.home), [], "nothing made");
       assert.deepEqual(hits, [], "nothing asked for");
     } finally {
-      rmSync(h.at, { recursive: true, force: true });
+      removeTreeSync(h.at);
     }
   });
 
@@ -300,7 +301,7 @@ describe("install.sh", { skip: !SH && "no POSIX sh on this machine (on Windows, 
         assert.equal(r.out.includes(`This machine has glibc ${glibc}, older than the 2.35 Filament 0.8.0 was built on: Filament runs, but its terminals don't open here.`), says, `${glibc}: ${r.out}`);
         assert.equal(await runs(h.env), "0.8.0");
       } finally {
-        rmSync(h.at, { recursive: true, force: true });
+        removeTreeSync(h.at);
       }
     }
   });
@@ -326,7 +327,7 @@ describe("install.sh", { skip: !SH && "no POSIX sh on this machine (on Windows, 
       assert.equal(await runs(h.env), "0.8.5");
       assert.ok(existsSync(join(other, "bin", "filament")), "the folder the link led to, untouched");
     } finally {
-      rmSync(h.at, { recursive: true, force: true });
+      removeTreeSync(h.at);
     }
   });
 
@@ -341,7 +342,7 @@ describe("install.sh", { skip: !SH && "no POSIX sh on this machine (on Windows, 
       assert.ok(hits.includes("/download/v0.9.0/filament-server-0.9.0-linux-x64.tar.gz"), "downloaded, then refused");
       assert.deepEqual(treeAt(h.home), [], "nothing under HOME");
     } finally {
-      rmSync(h.at, { recursive: true, force: true });
+      removeTreeSync(h.at);
     }
   });
 
@@ -357,7 +358,7 @@ describe("install.sh", { skip: !SH && "no POSIX sh on this machine (on Windows, 
       assert.equal(r.err, "filament-server-4.0.0-linux-x64.tar.gz holds no filament-server-4.0.0-linux-x64/build-info.json, so it is no build of Filament for servers: nothing was installed.\n");
       assert.deepEqual(treeAt(h.home), [], "nothing under HOME");
     } finally {
-      rmSync(h.at, { recursive: true, force: true });
+      removeTreeSync(h.at);
     }
   });
 
@@ -458,7 +459,7 @@ describe("install.sh", { skip: !SH && "no POSIX sh on this machine (on Windows, 
       assert.equal(r.err, "FILAMENT_VERSION=../1.0.0 is no version: say one like 1.2.3.\n");
       at("1.2.0");
     } finally {
-      rmSync(h.at, { recursive: true, force: true });
+      removeTreeSync(h.at);
     }
   });
 
@@ -491,7 +492,7 @@ describe("install.sh", { skip: !SH && "no POSIX sh on this machine (on Windows, 
       assert.match(r.out, /^Filament 5\.0\.0 is installed already, in \S+\/filament\/5\.0\.0: nothing changed\.$/m);
       assert.deepEqual(treeAt(bin), theirs);
     } finally {
-      rmSync(h.at, { recursive: true, force: true });
+      removeTreeSync(h.at);
     }
   });
 
@@ -518,7 +519,7 @@ describe("install.sh", { skip: !SH && "no POSIX sh on this machine (on Windows, 
       assert.match(r.out, /^Filament 6\.0\.0 is installed already, in \S+: nothing changed\.$/m);
       assert.deepEqual(treeAt(h.home), tree, "the same link, left");
     } finally {
-      rmSync(h.at, { recursive: true, force: true });
+      removeTreeSync(h.at);
     }
   });
 
@@ -587,7 +588,7 @@ describe("install.sh", { skip: !SH && "no POSIX sh on this machine (on Windows, 
       assert.deepEqual(readdirSync(h.data).sort(), ["3.1.0", "3.2.0", "current"]);
       assert.equal(await runs(h.env), "3.2.0");
     } finally {
-      rmSync(h.at, { recursive: true, force: true });
+      removeTreeSync(h.at);
     }
   });
 
@@ -628,7 +629,7 @@ describe("install.sh", { skip: !SH && "no POSIX sh on this machine (on Windows, 
       assert.deepEqual(readdirSync(join(xdg, "filament")).sort(), ["2.0.0", "current"]);
       assert.equal(await runs(env), "2.0.0");
     } finally {
-      rmSync(h.at, { recursive: true, force: true });
+      removeTreeSync(h.at);
     }
   });
 
@@ -663,7 +664,7 @@ describe("install.sh", { skip: !SH && "no POSIX sh on this machine (on Windows, 
       }
       assert.deepEqual(treeAt(h.home), [], "nothing under HOME");
     } finally {
-      rmSync(h.at, { recursive: true, force: true });
+      removeTreeSync(h.at);
     }
   });
 
@@ -711,7 +712,7 @@ describe("install.sh", { skip: !SH && "no POSIX sh on this machine (on Windows, 
       assert.ok(mvs.some((l) => /^-h \S+\/current\.new-\d+ \S+\/current$/.test(l)), `current swapped by mv -h:\n${mvs.join("\n")}`);
       assert.deepEqual(mvs.filter((l) => l.includes(".new-") && !/^-[Th] /.test(l)), [], "no link removed and made again");
     } finally {
-      rmSync(h.at, { recursive: true, force: true });
+      removeTreeSync(h.at);
     }
   });
 });

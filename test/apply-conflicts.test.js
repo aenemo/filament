@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as worktree from "../src/adapters/git/worktree.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const { applyTaskWork, captureTaskWork, openTaskWorktree, previewApply, removeTaskWorktree, reviveTaskWorktree, taskRefs } = worktree;
 /** @type {any} */
@@ -21,7 +22,7 @@ const made = [];
 after(() => {
   for (const d of made)
     try {
-      rmSync(d, { recursive: true, force: true });
+      removeTreeSync(d);
     } catch {}
 });
 /** @param {string} cwd @param {string[]} args */

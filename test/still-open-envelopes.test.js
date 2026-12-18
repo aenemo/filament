@@ -7,7 +7,7 @@
 // WAITS_LONG_MS while it stays so. The list's other kinds are still-open.test.js's and still-open-retold.test.js's.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive } from "../src/services/memory/archive.js";
@@ -15,6 +15,7 @@ import { OPEN_MOST, WAITS_LONG_MS, createStillOpen, openList, openWords, sealedW
 import { createSubagentRegistry } from "../src/app/agent/subagents.js";
 import { listedLine, openedLetters, openedText } from "../src/app/agent/envelopes.js";
 import { READERS, compose } from "../src/app/agent/checkpoint.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const NOW = 1_800_000_000_000;
 /** A thread's letter, sealed an hour before NOW. @type {import("../src/app/agent/subagents.js").Envelope} */
@@ -153,7 +154,7 @@ function rig() {
     heard: () => a.metaOf(c, ["openHeard"])?.openHeard,
     close: () => {
       a.close();
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     },
   };
   const registry = {

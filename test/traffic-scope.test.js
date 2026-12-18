@@ -8,7 +8,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/server.js";
@@ -18,6 +18,7 @@ import { UsageStore, recordSource, headersAreInternal, recordInScope, TRAFFIC_SO
 import { isMemoryRecord } from "../src/daily.js";
 import { houseAuth } from "../src/services/house.js";
 import { uiSrc } from "./helpers/ui-src.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 let app, fake, port, fakePort, dataDir;
 
@@ -39,7 +40,7 @@ before(async () => {
   app = createApp({ dataDir, overrides: { port: 0 } });
   port = (await app.start()).port;
 });
-after(async () => { await app.stop(); fake.close(); rmSync(dataDir, { recursive: true, force: true }); });
+after(async () => { await app.stop(); fake.close(); removeTreeSync(dataDir); });
 
 const H = { "content-type": "application/json", "x-api-key": "k" };
 const send = (extra = {}) => fetch(`http://127.0.0.1:${port}/v1/messages`, {

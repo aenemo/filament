@@ -14,6 +14,7 @@ import { changesSince, diffFiles } from "../src/adapters/git/changes.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { stubDocument } from "./helpers/dom-stub.js";
 import { aheadWords, baseWords, branchWords, localProject, pathLike, uncommittedWords, whereLine, worktreeWords } from "../src/ui/harness/lib/labels.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 /** @param {string} cwd @param {string[]} args */
@@ -29,7 +30,7 @@ const hasGit = (() => {
 /** @type {string[]} */
 const made = [];
 after(() => {
-  for (const d of made.reverse()) rmSync(d, { recursive: true, force: true });
+  for (const d of made.reverse()) removeTreeSync(d);
 });
 /** A fresh folder under the system's temp, as the filesystem spells it. @param {string} prefix */
 const fresh = (prefix) => {

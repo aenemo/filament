@@ -12,6 +12,7 @@ import { world } from "./fixtures/memory-world.mjs";
 import { handsIn } from "../src/app/agent/tools.js";
 import { POWERSHELL } from "../src/adapters/tools/shell.js";
 import { dateOf } from "../src/services/memory/brain.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** A project folder with two files, removed after `body`. @param {(dir: string) => Promise<void>} body */
 async function inFolder(body) {
@@ -22,7 +23,7 @@ async function inFolder(body) {
     writeFileSync(join(dir, "src", "db.js"), "export const db = null;\n");
     await body(dir);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 }
 

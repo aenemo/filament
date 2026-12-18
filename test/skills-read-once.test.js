@@ -11,9 +11,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadSkills } from "../src/app/agent/skills.js";
 import { RACY_MS } from "../src/services/kept-reads.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "skills-once-"));
-after(() => rmSync(dir, { recursive: true, force: true }));
+after(() => removeTreeSync(dir));
 /** A SKILL.md in its own folder. @param {string} name @param {string} description */
 const skill = (name, description) => {
   const folder = join(dir, name);

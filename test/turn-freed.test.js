@@ -12,7 +12,7 @@ import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { getEventListeners } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,6 +28,7 @@ import { createRunLog } from "../src/services/runs.js";
 import { startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 // Garbage collection on demand, in this process: what is let go of can be seen gone.
 v8.setFlagsFromString("--expose-gc");
@@ -157,7 +158,7 @@ test("a usage record lets go of its observers once they ran", () => {
     assert.equal(finished, 1);
     assert.equal(rec._onFinish, undefined, "run once, gone");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -191,7 +192,7 @@ test("an ended run lets go of whatever listened for its stop, its stop's state k
     assert.equal(runs.steer("r-done", { kind: "stop", from: "harness" }).ok, false);
     assert.equal(runs.force("r-done").ok, false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 

@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const core = () => import("../src/core/answering-model.js");
 
@@ -224,6 +225,6 @@ test("token-calib says the model a coding agent's turns at a name were counted u
     assert.equal(calib.countedAs("api", "claude-fable-5-2[1m]"), null, "a model Filament calls is counted under its own name");
   } finally {
     calib.disposeTokenCalib(file);
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });

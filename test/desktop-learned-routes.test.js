@@ -8,17 +8,18 @@
 // the tailnet at home, and a new address on the network was the person's to pair again)
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MACHINES_FILE, addMachine, isLearned, pickRoute, readKept, routeOf, setLearnedRoutes, setMachineOff } from "../desktop/lib/machines.js";
 import { LAN_MOST, LEARN_MS, createRouteLearner, trusted, waysOf } from "../desktop/lib/learn-routes.js";
 import { giveSignIn } from "../desktop/lib/rail.js";
 import { FOR, createReach } from "../desktop/lib/reach.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @type {string[]} */
 const made = [];
-after(() => made.forEach((d) => rmSync(d, { recursive: true, force: true })));
+after(() => made.forEach((d) => removeTreeSync(d)));
 const fresh = () => {
   const d = mkdtempSync(join(tmpdir(), "filament-learned-"));
   made.push(d);

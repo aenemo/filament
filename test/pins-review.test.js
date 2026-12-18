@@ -5,7 +5,7 @@
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createArtifactStore } from "../src/services/artifacts.js";
@@ -14,10 +14,11 @@ import { pinnedText } from "../src/core/web-pins.js";
 import { createWebPins } from "../src/services/web-pins.js";
 import { createArtifactsHandler } from "../src/http/artifacts.js";
 import { createAgentTools } from "../src/app/agent-tools.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dirs = /** @type {string[]} */ ([]);
 after(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs) removeTreeSync(d);
 });
 const fresh = () => {
   const d = mkdtempSync(join(tmpdir(), "filament-pins-review-"));

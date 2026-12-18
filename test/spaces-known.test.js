@@ -7,10 +7,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire, syncBuiltinESMExports } from "node:module";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSpaceStore } from "../src/services/spaces.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const fs = createRequire(import.meta.url)("node:fs");
 
@@ -40,7 +41,7 @@ const fresh = () => mkdtempSync(join(tmpdir(), "filament-spaces-known-"));
 // (fails before: yes — every look at the kept dashboards, the counts and the routines read the folder: 40 reads)
 test("the kept dashboards, the counts and the routines read the Spaces' folder once, not at each look", (t) => {
   const dir = fresh();
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeTreeSync(dir));
   const first = createSpaceStore({ dir, now: () => 1000 });
   for (const p of ["p1", "p2", "p3"]) first.keepDashboard(p, { name: `deploys-${p}`, v: 1, grant: /** @type {any} */ (grant), title: "Deploys" });
   const store = createSpaceStore({ dir, now: () => 1000 });
@@ -64,7 +65,7 @@ test("the kept dashboards, the counts and the routines read the Spaces' folder o
 // (fails before: no — a guard: the folder was read at each look, so the list always said what it held)
 test("after each change to the Spaces' files the store makes, its projects are what a store opened afresh says", (t) => {
   const dir = fresh();
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeTreeSync(dir));
   let at = 1000;
   const store = createSpaceStore({ dir, now: () => at, madeOnly: true });
   const same = (/** @type {string} */ why) => {

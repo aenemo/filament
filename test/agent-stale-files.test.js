@@ -4,7 +4,7 @@
 // reading it again; a file gone is said gone; one only touched says nothing.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import fs, { mkdirSync, mkdtempSync, rmSync, writeFileSync, unlinkSync, utimesSync } from "node:fs";
+import fs, { mkdirSync, mkdtempSync, writeFileSync, unlinkSync, utimesSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,9 +12,10 @@ import { runHand, changedSightings, forgetSighting, sightFile } from "../src/ada
 import { staleNames, staleNote } from "../src/app/agent/stale.js";
 import { runAgentTurn } from "../src/app/agent/loop.js";
 import { toolSetFor } from "../src/app/agent/tools.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "stale-"));
-after(() => rmSync(dir, { recursive: true, force: true }));
+after(() => removeTreeSync(dir));
 const later = (/** @type {string} */ p) => utimesSync(p, new Date(), new Date(Date.now() + 5_000));
 
 // (fails before: yes — nothing compared the files an agent read with what they hold now; only its write was refused)

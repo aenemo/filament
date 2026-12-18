@@ -1,6 +1,6 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, rmSync, readFileSync, readdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, readdirSync } from "node:fs";
 import http from "node:http";
 import { loadKey } from "../src/secrets.js";
 import { tmpdir } from "node:os";
@@ -13,6 +13,7 @@ import { AcpBridge } from "../src/adapters/agents/acp/bridge.js";
 import { FAKE_ACP_AGENT } from "./helpers/app.js";
 import { redactHeaders } from "../src/core/redact.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 let app, port, dataDir;
 before(async () => {
@@ -22,7 +23,7 @@ before(async () => {
   writeFileSync(join(dataDir, "config.json"), JSON.stringify(cfg));
   app = createApp({ dataDir, overrides: { port: 0 } }); port = (await app.start()).port;
 });
-after(async () => { await app.stop(); rmSync(dataDir, { recursive: true, force: true }); });
+after(async () => { await app.stop(); removeTreeSync(dataDir); });
 
 test("cross-origin mutating admin requests are refused; same-origin and origin-less (scripts) are allowed", async () => {
   const st = await (await fetch(`http://127.0.0.1:${port}/api/state`)).json();
@@ -162,7 +163,7 @@ test("permission policy fails closed and the working directory is not taken from
   assert.equal(junk.cwd, dir, "a non-path allowlist entry must not block every folder"); assert.match(junk.source, /allow-all.*ignored: not a folder path/);
   const blockedHome = determineCwd({ cwdAllowlist: [other, "read-only"] }, [{ role: "system", text: "Working directory: Q:\\no\\such\\folder" }], null);
   assert.equal(blockedHome.cwd, other); assert.match(blockedHome.source, /read-only.*ignored/);
-  rmSync(dir, { recursive: true, force: true }); rmSync(other, { recursive: true, force: true });
+  removeTreeSync(dir); removeTreeSync(other);
 });
 
 // (fails before: yes — the bug hunt of 10-30, AGT-3: a word that is no policy, such as "readonly", fell through to
@@ -223,7 +224,7 @@ test("a permission policy that is none of the known words: an ACP agent's own re
     assert.deepEqual([entry.policy, entry.decision], ['"readonly", none of the policies: nobody to ask, refused', "no"]);
   } finally {
     await bridge.shutdown();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -309,7 +310,7 @@ test("an unreadable secret.key is never replaced, and a corrupt config.json is s
   writeFileSync(join(dir2, "config.json"), "{ this is not json");
   assert.throws(() => loadConfig(dir2), /not valid JSON/);
   assert.ok(readdirSync(dir2).some((f) => f.startsWith("config.json.broken-")), "a copy of the broken file is kept");
-  rmSync(dir, { recursive: true, force: true }); rmSync(dir2, { recursive: true, force: true });
+  removeTreeSync(dir); removeTreeSync(dir2);
 });
 
 test("agent env and custom header credentials are encrypted at rest, masked in the dashboard and kept on save", async () => {

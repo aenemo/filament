@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { computerName, createMachine, cleanName, gapWords, MACHINE_PROTOCOL, MACHINE_PROTOCOL_LOWEST, NAME_MAX, pageLabelOf, protocolGap } from "../src/services/machine.js";
@@ -12,6 +12,7 @@ import { harnessOrigins } from "../src/core/artifacts.js";
 import { createFrontDoor } from "../src/http/front-door.js";
 import { defaultConfig } from "../src/config.js";
 import { startApp } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const fresh = () => mkdtempSync(join(tmpdir(), "filament-machine-"));
 
@@ -31,7 +32,7 @@ test("a machine's id is made once and kept in machine.json; its name is the host
     assert.deepEqual(m.rename(""), { id, name: "WORKSTATION" }, "an empty name is the machine's own");
     assert.deepEqual(readdirSync(dir).sort(), ["machine.json"], "no temporary file left behind");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -72,7 +73,7 @@ test("a kept name that is only an address the machine was named by is its own na
     assert.equal(m.rename("").name, "box");
     assert.equal(JSON.parse(readFileSync(file, "utf8")).named, undefined, "the machine's own name again");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -89,7 +90,7 @@ test("a machine.json that cannot be read is set aside, never overwritten, and sa
       assert.equal(said.length, 1);
       assert.match(said[0], /^warn \[machine\] could not read .*machine\.json .*set aside as .*machine\.json\.unreadable-42: this machine has a new id, and a machine paired with the old one asks to pair again$/);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   }
 });
@@ -108,7 +109,7 @@ test("machine.json and what is set aside of it are this account's alone whatever
     assert.equal(statSync(`${file}.unreadable-7`).mode & 0o777, 0o600, "set aside, this account's alone");
     assert.equal(statSync(file).mode & 0o777, 0o600, "the new one, over the temporary file left behind");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -168,7 +169,7 @@ test("this Filament's own name under localhost: made once and kept, never said t
       assert.equal(statSync(join(dir, "machine.json")).mode & 0o777, 0o600, "made this account's alone as it is read");
     }
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
   const H = "filament-0123456789ab.localhost";
   assert.equal(pageLabelOf(H), "filament-0123456789ab");
@@ -231,7 +232,7 @@ test("/.well-known/filament says who answers — its id, name, wire and version 
   } finally {
     // Stopped whatever failed: an app left running holds the test's process open.
     await running?.stop();
-    rmSync(dataDir, { recursive: true, force: true });
+    removeTreeSync(dataDir);
   }
 });
 

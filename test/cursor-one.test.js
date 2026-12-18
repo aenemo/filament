@@ -7,7 +7,7 @@
 // the pickers, and a turn sent to it says where it goes on.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -16,6 +16,7 @@ import { aggregateModels, findUpstream, offWhy, upstreamOff } from "../src/core/
 import { templatesFor } from "../src/services/config/templates.js";
 import { upstreamsOffProblem } from "../src/app/engine.js";
 import { startApp } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const FAKE_SDK = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-cursor-sdk.mjs")).href;
 const sdk = () => ({ ...catalogueUpstream(CURSOR_SDK, { enabled: true }), apiKey: "ck-test", models: ["composer-2.5"] });
@@ -128,6 +129,6 @@ test("off, its account reaches no Cursor: not listed, and Check now, a sign-in, 
     await off.stop();
     if (was === undefined) delete process.env.FAKE_SDK_LOG;
     else process.env.FAKE_SDK_LOG = was;
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });

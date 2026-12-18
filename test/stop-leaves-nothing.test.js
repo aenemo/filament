@@ -11,6 +11,7 @@ import { OpLog } from "../src/services/oplog.js";
 import { initTokenCalib, disposeTokenCalib, observeRatio } from "../src/services/token-calib.js";
 import { createModelCache } from "../src/app/models.js";
 import { runHand, disposeSpills, sweepSpills } from "../src/adapters/tools/hands.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const made = /** @type {string[]} */ ([]);
 const fresh = (/** @type {string} */ p) => {
@@ -19,7 +20,7 @@ const fresh = (/** @type {string} */ p) => {
   return d;
 };
 after(() => {
-  for (const d of made) rmSync(d, { recursive: true, force: true });
+  for (const d of made) removeTreeSync(d);
 });
 
 describe("after its stop, a writer writes nothing", () => {
@@ -29,7 +30,7 @@ describe("after its stop, a writer writes nothing", () => {
     const dir = fresh("filament-stop-ops-");
     const ops = new OpLog({ dataDir: dir });
     ops.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
     ops.record("config", "after the stop");
     await ops.flush();
     assert.equal(existsSync(dir), false, "the removed dir stays removed");
@@ -51,7 +52,7 @@ describe("after its stop, a writer writes nothing", () => {
     const c = fresh("filament-stop-calib-c-");
     initTokenCalib({ file: join(c, "token-calib.json") });
     observeRatio("up", "m", () => 1000, 1500);
-    rmSync(c, { recursive: true, force: true }); // the instance's data dir is removed before its stop
+    removeTreeSync(c); // the instance's data dir is removed before its stop
     disposeTokenCalib(join(c, "token-calib.json"));
     assert.equal(existsSync(c), false, "no mkdir: the removed dir stays removed");
 

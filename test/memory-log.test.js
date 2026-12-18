@@ -8,10 +8,11 @@ import { describe, test, after } from "node:test";
 import assert from "node:assert/strict";
 import { CENSUS_EVERY_MS, censusOf, convoChars, postCensus, registryCensus } from "../src/services/memory-log.js";
 import { BODIES_GONE, LOG_GENERATIONS, UsageStore, rotateLog } from "../src/services/records.js";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 describe("the server's memory census", () => {
   test("a conversation's characters: words, thinking, a call's input strings, results and pictures, never serialised", () => {
@@ -159,7 +160,7 @@ describe("the registry's census on a real server", () => {
       assert.deepEqual(c.archive, { stmts: 12, chainLayers: 3, projectLayers: 1, chainFacts: 3, shown: 2 });
       assert.deepEqual(c.static, { files: 10, aliases: 10, mb: 3 });
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -194,7 +195,7 @@ describe("the registry's census on a real server", () => {
       const pub = store.publicRecord(rec);
       assert.deepEqual([pub.hasBodies, pub.hasTranslation, pub.bodyWithheld], [false, false, BODIES_GONE]);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 

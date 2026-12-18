@@ -8,10 +8,11 @@
 // already polls: no record is fetched for a run.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @type {Awaited<ReturnType<typeof fakeUpstream>>} */
 let up;
@@ -35,7 +36,7 @@ after(async () => {
   await shim.stop();
   await up.close();
   for (const dir of [shim.dataDir, root]) {
-    try { rmSync(dir, { recursive: true, force: true }); } catch {}
+    try { removeTreeSync(dir); } catch {}
   }
 });
 

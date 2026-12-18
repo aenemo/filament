@@ -4,11 +4,12 @@
 // folder, turn it on at the place the page names, and the loop's prompt lists it; Remove takes it off.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSkillPlaces } from "../src/app/skill-places.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 describe("where a skill is on (places)", () => {
   /** Your defaults, a project "Work" (a Space of yours) that shows "api", and a chat of api, each written by its writer.
@@ -165,7 +166,7 @@ describe("Library › Skills through Filament", () => {
     await up.close();
     for (const dir of [shim.dataDir, root])
       try {
-        rmSync(dir, { recursive: true, force: true });
+        removeTreeSync(dir);
       } catch {}
   });
 

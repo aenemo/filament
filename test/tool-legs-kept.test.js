@@ -9,12 +9,13 @@
 // (fails before: yes — every read asked every message's kind; then, each start asked them all again)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive, LEGS_KEPT } from "../src/services/memory/archive.js";
 import { toolLegsOf } from "../src/services/memory/truth.js";
 import { sha256 } from "../src/core/hash.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** A turn's work of `calls` rounds: the model's call, then its result. @param {number} calls @param {string} tag */
 const rounds = (calls, tag) =>
@@ -45,7 +46,7 @@ function archiveWith(calls) {
     opened.push(b);
     return { b, ...watched(b) };
   };
-  return { a, chain, asked, kinds, reopen, done: () => (opened.forEach((x) => x.close()), rmSync(dir, { recursive: true, force: true })) };
+  return { a, chain, asked, kinds, reopen, done: () => (opened.forEach((x) => x.close()), removeTreeSync(dir)) };
 }
 /** An opening's asks of kinds, each kept. @param {any} a */
 function watched(a) {

@@ -7,7 +7,7 @@
 // own name and named in the door's words. No tool is shortened, none left out unseen.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { toolWeight } from "../src/core/tool-budget.js";
@@ -22,6 +22,7 @@ import { PROBED_TOOL_LIMITS } from "../src/core/tool-limits-probed.js";
 import { DOOR_SERVED, MCP_DOOR } from "../src/core/mcp-door.js";
 import { CORE_TOOLS, loadsWhole } from "../src/app/agent-tools.js";
 import { McpToolServer } from "../src/http/mcp.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @typedef {import("../src/core/tool-limits.js").ToolLimits} ToolLimits */
 
@@ -156,7 +157,7 @@ describe("Antigravity's own skills in its budget", () => {
       assert.deepEqual(skillPlaces({ type: "acp" }, { command: "agy", args: ["acp", "--gemini-dir", "x", `--gemini-dir=${gemini}`, "--app-data-dir=a", "--app-data-dir", "b"] }), { geminiDir: gemini, appDataDir: "b" });
       assert.deepEqual(skillPlaces({ type: "acp" }, { command: "claude-agent-acp" }), { geminiDir: null, appDataDir: null });
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      removeTreeSync(root);
     }
   });
 });

@@ -7,11 +7,12 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
 import { DEB_INSTALL, installDeb, readySquirrel, relaunchOf, replaceAppImage } from "../desktop/lib/install-update.js";
 import { updateNote, updateOutNote } from "../desktop/lib/notes.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "filament-install-"));
 
@@ -63,7 +64,7 @@ test("a Mac's zip goes to Squirrel.Mac from a server of the app's own: a feed th
     const silent = Object.assign(new EventEmitter(), { setFeedURL: () => {}, checkForUpdates: () => {} });
     await assert.rejects(readySquirrel({ autoUpdater: /** @type {any} */ (silent), zip, timeoutMs: 30 }), /did not ready the update in 0 minutes/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -86,7 +87,7 @@ test("an AppImage is replaced in one rename, runnable, its path kept; one that c
     assert.deepEqual(denied, { ok: false, why: `the AppImage at ${old} can't be replaced (EACCES)` });
     assert.deepEqual(readdirSync(dir).sort(), [old, next].map((f) => f.split(/[\\/]/).pop()).sort(), "no .new left");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -138,7 +139,7 @@ test("the deb's root step installs a copy of its own, checked against the releas
     assert.match(good.stdout, /^apt-get install -y \S+\/update\.deb\nthe deb$/, "apt is given the copy, which holds the deb");
     assert.equal(run(createHash("sha512").update("another").digest("hex")).status, 4, "a file that is not the one checked is not installed");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 

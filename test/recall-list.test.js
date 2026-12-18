@@ -5,19 +5,20 @@
 // command filled its turn's line with its whole output.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive } from "../src/archive.js";
 import { MemoryBrain } from "../src/services/memory/brain.js";
 import { recall, recallList } from "../src/app/sessions/recall.js";
 import { recallToolDef } from "../src/app/memory-tools.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-recall-list-"));
 const a = /** @type {any} */ (new Archive({ file: join(dir, "a.db") }));
 after(() => {
   a.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 const ch = a.chainForKey("k1", { cwd: "C:\\filament", client: "claude-code", model: "m" });
 let n = 0;

@@ -4,7 +4,7 @@
 // agent finds what has left its context; `current` names the session the call stands in, for a grep and for a load.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { messagePieces } from "../src/core/messages.js";
@@ -13,6 +13,7 @@ import { executeMemoryTool, memoryToolDefs } from "../src/app/memory-tools.js";
 import { archivedRows } from "../src/ui/harness/conversation/tools/render.js";
 import { stubDocument } from "./helpers/dom-stub.js";
 import { world } from "./fixtures/memory-world.mjs";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-grep-"));
 // The archive untyped here, as in its sibling tests: the Archive class is on the untyped list until its JSDoc lands.
@@ -20,7 +21,7 @@ const dir = mkdtempSync(join(tmpdir(), "filament-grep-"));
 const opened = [];
 after(() => {
   for (const a of opened) a.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 const open = () => {
   const a = /** @type {any} */ (new Archive({ file: join(dir, `g${opened.length}.db`) }));

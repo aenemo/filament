@@ -9,7 +9,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { createSubagentRegistry } from "../src/app/agent/subagents.js";
@@ -21,13 +21,14 @@ import { readOnlyCommand } from "../src/adapters/tools/read-only-commands.js";
 import { SHELL } from "../src/adapters/tools/shell.js";
 import { safeEnv } from "../src/adapters/tools/hands.js";
 import { until } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @type {string[]} */
 const made = [];
 after(() => {
   for (const d of made)
     try {
-      rmSync(d, { recursive: true, force: true });
+      removeTreeSync(d);
     } catch {}
 });
 /** A path as a bash command says it. @param {string} p */

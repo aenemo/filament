@@ -5,7 +5,7 @@
 // environment.test.js.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp, fakeUpstream, anthropicReply, TEST_ENVIRONMENT } from "./helpers/app.js";
@@ -26,6 +26,7 @@ import { bindUi } from "../src/ui/runtime.js";
 import { prompts, settings } from "../src/ui/pages/settings.js";
 import { createApi } from "../src/ui/lib/api.js";
 import { fakeH, textOf, buttonsOf } from "./helpers/fake-dom.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 describe("the prompt's sections", () => {
   const ENV = "# Environment\nCaptured when this session started: …";
@@ -179,7 +180,7 @@ describe("the Environment through real loop turns", () => {
     await up.close();
     for (const d of dirs) {
       try {
-        rmSync(d, { recursive: true, force: true });
+        removeTreeSync(d);
       } catch {}
     }
   });

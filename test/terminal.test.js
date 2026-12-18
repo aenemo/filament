@@ -3,7 +3,7 @@
 // here — node-pty is exercised live in the browser pass, not in the suite.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { wsAcceptKey, wsHandshake, wsTextFrame, wsCloseFrame, WsDecoder } from "../src/http/ws.js";
@@ -11,6 +11,7 @@ import { createTerminalService, MAX_TERMINALS } from "../src/services/terminal.j
 import { spawnTerminal } from "../src/adapters/terminal/pty.js";
 import { terminalRoutes } from "../src/http/admin/terminal.js";
 import { createRouter } from "../src/http/router.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 // --- the codec -------------------------------------------------------------------
 
@@ -101,7 +102,7 @@ const fakeSpawn = () => {
 };
 
 const dir = mkdtempSync(join(tmpdir(), "filament-term-"));
-after(() => rmSync(dir, { recursive: true, force: true }));
+after(() => removeTreeSync(dir));
 
 test("the registry: create/list/input/resize/kill; the backlog replays on re-attach; an unknown id answers in words", () => {
   const svc = createTerminalService({ spawn: fakeSpawn, log: () => {} });
@@ -225,7 +226,7 @@ async function call(method, path, rows, o = {}) {
 
 test("the admin rows: create fences the cwd, list/input/resize/kill reach the service", async () => {
   const root = mkdtempSync(join(tmpdir(), "filament-term-root-"));
-  after(() => rmSync(root, { recursive: true, force: true }));
+  after(() => removeTreeSync(root));
   const svc = createTerminalService({ spawn: fakeSpawn, log: () => {} });
   const rows = terminalRoutes({ config: { get: () => ({ agentLoop: { roots: [root] }, server: {} }) }, terminal: svc });
 

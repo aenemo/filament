@@ -22,6 +22,7 @@ import { startApp, fakeUpstream } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
 import { IN_THE_APP, ON_NODE, NODE, SELF, selfEnv } from "./helpers/runtime.js";
 import { PassThrough, Readable } from "node:stream";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 describe("where Filament listens", () => {
   test("listening.json: written as it listens, read while its process runs, taken away by its own process alone", async () => {
@@ -72,7 +73,7 @@ describe("where Filament listens", () => {
       writeFileSync(file, `${JSON.stringify({ pid: 30, startedAt: 1 })}\n`);
       assert.ok((await takeStartLock(dir, { pid: 30, alive: () => true })).ok, "one with this very process's pid is a gone one's, its pid used again");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -97,7 +98,7 @@ describe("where Filament listens", () => {
       assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { pid: 20, startedAt: 2 }, "the first's lock stands");
       assert.deepEqual(readdirSync(dir), [START_LOCK], "nothing left beside it");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -127,7 +128,7 @@ describe("where Filament listens", () => {
       assert.equal(JSON.parse(readFileSync(file, "utf8")).pid, 20, "its lock stands");
       assert.deepEqual(readdirSync(dir), [START_LOCK], "nothing left beside it");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -149,7 +150,7 @@ describe("where Filament listens", () => {
       assert.deepEqual(readdirSync(dir), [START_LOCK], "nothing left beside it");
     } finally {
       other.kill();
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -175,7 +176,7 @@ describe("where Filament listens", () => {
       assert.equal(readListening(dir)?.port, 20302);
       assert.deepEqual(readdirSync(dir), [LISTENING_FILE], "nothing left beside it");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -190,7 +191,7 @@ describe("where Filament listens", () => {
       assert.deepEqual(readdirSync(dir), [START_LOCK], "no config, no archive, no listening.json");
       assert.equal(JSON.parse(readFileSync(join(dir, START_LOCK), "utf8")).pid, process.pid, "the lock stays its holder's");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 

@@ -4,12 +4,13 @@
 // route say who holds each session's turn (FC 10). Timing comes from gates and `until` — no fixed sleeps.
 import { describe, test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeUpstream, anthropicReply, startApp } from "./helpers/app.js";
 import { until, upstreamControls, readEvents, removeDirs } from "./helpers/wait.js";
 import { chainKeyForConversationId } from "../src/services/memory/brain.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 describe("Phase FC on the live app: the preset composes, the mute silences recall, the turns topic and the holders route (FC 6, 7, 10)", () => {
   /** @type {Awaited<ReturnType<typeof fakeUpstream>>} */
@@ -55,7 +56,7 @@ describe("Phase FC on the live app: the preset composes, the mute silences recal
     delete process.env.FAKE_SIDECAR_RECALL_ALL;
     await shim.stop();
     await up.close();
-    try { rmSync(shim.dataDir, { recursive: true, force: true }); } catch {}
+    try { removeTreeSync(shim.dataDir); } catch {}
   });
 
   /** @param {string} sid */

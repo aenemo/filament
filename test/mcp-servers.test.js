@@ -5,7 +5,7 @@
 // can act on (HC-7 to HC-11), and the New Task board's dots (HC-26). The page half is in mcp-servers-ui.test.js.
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,6 +26,7 @@ import { memoryRoutes } from "../src/http/admin/memory.js";
 import { createRouter } from "../src/http/router.js";
 import { SessionWriters } from "../src/services/session-writers.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url));
 // Credentials no answer, log or file may ever hold in the clear.
@@ -214,7 +215,7 @@ describe("credentials (HS-D8)", () => {
       raw.close();
       a.close();
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -293,14 +294,14 @@ describe("credentials (HS-D8)", () => {
       const onDisk = readFileSync(join(data, "config.json"), "utf8");
       assert.equal(onDisk.includes(LICENCE) || onDisk.includes(BEARER_LSP), false, onDisk);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 });
 
 describe("Test in words (HC-7 to HC-11)", () => {
   const dir = mkdtempSync(join(tmpdir(), "filament-mcps-test-"));
-  after(() => rmSync(dir, { recursive: true, force: true }));
+  after(() => removeTreeSync(dir));
 
   // (fails before: #31 — Test included the private folder, output or startup arguments)
   test("a stdio failure names the program and cause without echoing the launch environment", () => {
@@ -421,7 +422,7 @@ describe("one place's list, through the admin rows", () => {
     await memory.shutdown();
     for (let i = 0; i < 10; i++) {
       try {
-        rmSync(dir, { recursive: true, force: true });
+        removeTreeSync(dir);
         break;
       } catch {
         await new Promise((r) => setTimeout(r, 200));

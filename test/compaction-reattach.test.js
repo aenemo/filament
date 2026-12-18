@@ -6,7 +6,7 @@
 // it sends the same bytes.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { touchedFiles, planIn, afterSummaryCandidates, reattachBlock, reattachBudget, blockFiles, blockPlan, unshown, backAfterSummary, handoverFor, withRecall, REATTACH_FILES, REATTACH_FILE_TOKENS, REATTACH_REPLY_TOKENS } from "../src/app/sessions/reattach.js";
@@ -18,6 +18,7 @@ import { summaryLead, SUMMARY_ACK } from "../src/app/sessions/compaction.js";
 import { resolveSettings } from "../src/services/session-settings.js";
 import { applyTasks, openGraphText, showText } from "../src/core/task-graph.js";
 import { compactionFacts, roundCompactionWords } from "../src/ui/harness/lib/labels.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const use = (/** @type {string} */ id, /** @type {string} */ name, /** @type {any} */ input) => ({ type: "tool_use", id, name, input });
 const said = (/** @type {any[]} */ blocks) => ({ role: "assistant", content: blocks });
@@ -226,7 +227,7 @@ describe("AH-D9 step 3: a block read back", () => {
       assert.equal(blockFiles("[Filament compacted rounds 1–2 of this turn into the summary below.]\nS"), null);
       assert.equal(blockFiles('Note <file path="x.js">'), null);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 });
@@ -252,8 +253,8 @@ describe("AH-D9 step 3: the block", () => {
     writeFileSync(join(root, "blob.dat"), Buffer.from([0x41, 0x42, 0x00, 0x43, 0x0a]));
   });
   after(() => {
-    rmSync(root, { recursive: true, force: true });
-    rmSync(outside, { recursive: true, force: true });
+    removeTreeSync(root);
+    removeTreeSync(outside);
   });
 
   // (fails before: yes — there was no reattach module)
@@ -346,7 +347,7 @@ describe("AH-D9 step 3: the row and the head", () => {
       assert.deepEqual(a.getCompactions(chain.id).find((c) => c.id === plain.id)?.detail, { before: 1 }, "no block, no word of one");
     } finally {
       a.close();
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -401,7 +402,7 @@ describe("TaskGraph: the graph comes back after a summary", () => {
     root = mkdtempSync(join(tmpdir(), "filament-reattach-graph-"));
     writeFileSync(join(root, "a.js"), "const a = 1;\n");
   });
-  after(() => rmSync(root, { recursive: true, force: true }));
+  after(() => removeTreeSync(root));
 
   // (fails before: yes — the block carried no graph: it came back with the files and the plan only)
   test("the block carries the graph after the plan, whole, and its lead names it", () => {
@@ -437,7 +438,7 @@ describe("TaskGraph: the graph comes back after a summary", () => {
       assert.equal(compactionFacts(row), " · the task graph brought back");
     } finally {
       a.close();
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
     assert.equal(compactionFacts({ detail: { attached: { shown: 2, plan: true, graph: true } } }), " · 2 files, the plan and the task graph brought back");
     assert.equal(compactionFacts({ detail: { attached: { shown: 2, plan: true } } }), " · 2 files and the plan brought back");

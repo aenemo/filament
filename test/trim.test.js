@@ -7,7 +7,7 @@
 // calls it made), not through a test-only export — the same rule W4.5 applied to hands.js.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -17,6 +17,7 @@ import {
 import { SCHEMAS } from "../src/core/schema.js";
 import { SummaryRefusal } from "../src/core/failure.js";
 import { Archive } from "../src/services/memory/archive.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 // A conversation of `turns` turns, each message roughly `chars` long, with a tool leg every `toolEvery` turns.
 function convo(turns, { chars = 600, toolEvery = 0, format = "anthropic", tag = "topic" } = {}) {
@@ -603,5 +604,5 @@ test("archive: slice summaries are cached by content hash, sealed at rest, and s
     assert.equal(b.trimSlice("h1").summary, text, "deleting a session keeps the cache: a second summary still hits it");
     assert.equal(b.counts().trimSlices, 1, "the count is on the dashboard's status");
     b.close();
-  } finally { for (let i = 0; i < 12; i++) { try { rmSync(dir, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 150)); } } }
+  } finally { for (let i = 0; i < 12; i++) { try { removeTreeSync(dir); break; } catch { await new Promise((r) => setTimeout(r, 150)); } } }
 });

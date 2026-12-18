@@ -4,12 +4,13 @@
 // and installing it keeps the hooks a clone already has.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync, execFileSync } from "node:child_process";
 import { addedLines, blockedPushes, hitsIn, termsFrom, termsPath, withBlock } from "../scripts/privacy-check.mjs";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 test("the terms: one per line, blank lines and comments left out", () => {
   assert.deepEqual(termsFrom("# who\nAcme Corp\n\n  box-7  \r\n#x\n"), ["Acme Corp", "box-7"]);
@@ -93,7 +94,7 @@ test("--push reads the clone's blocked roots and its history, and exits 1 only f
     assert.match(stopped.stderr, new RegExp(`refs/heads/x descends from ${oldRoot.slice(0, 12)}`));
     assert.equal(push(publicTip).status, 0, "a commit on the public history goes");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -111,6 +112,6 @@ test("install keeps a hook's own lines and replaces only its block", () => {
     assert.match(withBlock(join(dir, "none"), '--message "$1"'), /^#!\/bin\/sh\n# BEGIN Filament privacy check\n[\s\S]*--message "\$1" \|\| exit 1/);
     assert.equal(readFileSync(file, "utf8"), once);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });

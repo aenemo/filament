@@ -14,7 +14,7 @@
 // DOM-free: the fake `h`, a stand-in model picker and sheet (helpers/agents-page.js).
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { libraryOf } from "../src/ui/harness/lib/router.js";
@@ -27,6 +27,7 @@ import { prettyModel } from "../src/ui/harness/lib/families.js";
 import { AGENT_CARDS_FILE, CARD_LIMITS, SHIPPED_CARDS, shippedCard } from "../src/services/agent-cards.js";
 import { fakeH, textOf, buttonsOf, writesOf } from "./helpers/fake-dom.js";
 import { all, every, one, btn, field, type, pick, settle, openAgents as open } from "./helpers/agents-page.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** An agent's card. @param {any} n @param {string} tag */
 const cardOf = (n, tag) => all(n, (x) => x.attrs?.["data-tag"] === tag)[0];
@@ -855,7 +856,7 @@ describe("Library › Agents", () => {
   // (fails before: yes — the same: an orchestrator carries skills too, and a skill the Library let go of was nowhere said)
   test("a saved card with a renamed skill still has that skill exactly once", async (t) => {
     const dir = mkdtempSync(join(tmpdir(), "filament-card-workflow-"));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    t.after(() => removeTreeSync(dir));
     const library = [{ name: "filament-workflows", previous: "filament-flows", description: "Workflows" }];
     const skills = [{ name: "filament-flows", load: "demand" }];
     writeFileSync(join(dir, AGENT_CARDS_FILE), JSON.stringify({ version: 1, agents: { lead: { name: "Lead", goodFor: "Leads the work", thinks: "You plan.", may: "edit", meta: true, skills } } }));
@@ -917,7 +918,7 @@ describe("Library › Agents", () => {
       assert.deepEqual(p.writes()[3], ["PUT", "/agents/reviewer", { skills: null }]);
       assert.deepEqual(p.store.find("reviewer")?.skills, []);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -953,7 +954,7 @@ describe("Library › Agents", () => {
       assert.deepEqual([p.store.find("product")?.set, p.store.find("product")?.moved], [["name"], undefined]);
       assert.equal(one(openCard(p.body, "product"), "lib-card-moved"), undefined);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -1106,7 +1107,7 @@ describe("your agents that cannot be used now", () => {
       assert.equal(keptPart(p), undefined);
       assert.deepEqual([p.store.find("product")?.shipped, JSON.parse(readFileSync(join(dir, AGENT_CARDS_FILE), "utf8")).agents.product], [true, undefined]);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 });
@@ -1393,7 +1394,7 @@ describe("Library › Agents: Orchestrators", () => {
         workers: { models: [], efforts: {}, byCard: {}, ask: ["product"], parallelize: false },
       }]);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -1542,7 +1543,7 @@ describe("Library › Agents: Orchestrators", () => {
       assert.deepEqual(p.writes().at(-1), ["PUT", "/agents/orchestrator", { reset: true }]);
       assert.deepEqual(p.store.find("orchestrator")?.set, []);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 });
@@ -1566,7 +1567,7 @@ describe("on a view-only device's page", () => {
       /** @type {any} */ (btn(footOf(p.body, "security"), "Edit")).dispatch("click");
       assert.deepEqual(writesOf(p.editor()), { hidden: ["Save"], offered: ["Cancel"] });
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 });

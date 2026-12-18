@@ -4,12 +4,13 @@
 // their agent and version as their file does.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { trait, versionOrder, withoutPlaces } from "../src/core/parity/traits.js";
 import { TRAITS_DIR, recordsOf, traitsOf } from "./parity/records.js";
 import { ownTested } from "../src/adapters/agents/tested.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 test("the pinned Claude Code adapter has its own cache lifetime capture", () => {
   const { version } = ownTested().agents["claude-code"];
@@ -56,7 +57,7 @@ test("an agent's traits at a version: the newest record at or below it, the newe
     assert.equal(trait(traitsOf("probe-agent", "0.93.0", dir), "hooks.http", "unprobed"), "unprobed");
     assert.equal(trait(null, "anything", 1), 1);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -72,7 +73,7 @@ test("a partial probe changes only its measured traits without moving the versio
     assert.equal(trait(two, "compaction.channels"), 2);
     assert.equal(trait(one, "compaction.channels"), 1);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 

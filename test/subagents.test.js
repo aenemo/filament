@@ -8,7 +8,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runAgentTurn } from "../src/app/agent/loop.js";
@@ -27,6 +27,7 @@ import { until, readEvents } from "./helpers/wait.js";
 import { SUBAGENT_VIEWS } from "../src/services/session-settings.js";
 import { SHIPPED_CARDS, shippedCard } from "../src/services/agent-cards.js";
 import { cardSkillsText } from "../src/app/agent/card-skills.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** What a launch that names no kind is told after a fork's note: it runs in Builder's place, with Builder's words. */
 const BUILDER_WORDS = SHIPPED_CARDS.builder.thinks;
@@ -1850,7 +1851,7 @@ after(async () => {
   await up.close();
   for (const dir of [shim.dataDir, folder]) {
     try {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     } catch {}
   }
 });
@@ -2464,7 +2465,7 @@ test("an apply while the main agent is idle: its line waits for the developer's 
   } finally {
     if (oneUp) await one.stop();
     if (two) await two.stop();
-    rmSync(one.dataDir, { recursive: true, force: true });
+    removeTreeSync(one.dataDir);
   }
 });
 
@@ -2516,7 +2517,7 @@ test("what a sub-agent's Apply wrote stays under its name in Changes until commi
   } finally {
     if (oneUp) await one.stop();
     if (two) await two.stop();
-    rmSync(one.dataDir, { recursive: true, force: true });
+    removeTreeSync(one.dataDir);
   }
 });
 
@@ -2545,7 +2546,7 @@ test("a sub-agent's work that waits after its copy's folder went is in Changes, 
     const row = (await (await app.api(sub)).json()).subagents.find((/** @type {any} */ x) => x.id === subagent.id);
     assert.ok(row.work?.pending > 0 && row.work.folder, "its work waits in its copy");
     // Its copy's folder goes — by hand, or by a clean-up — while its work stays on the repository's refs.
-    rmSync(row.work.folder, { recursive: true, force: true });
+    removeTreeSync(row.work.folder);
     execFileSync("git", ["worktree", "prune"], { cwd: repoDir });
     assert.ok(!existsSync(row.work.folder));
     const after = (await (await app.api(sub)).json()).subagents.find((/** @type {any} */ x) => x.id === subagent.id);
@@ -2692,7 +2693,7 @@ test("a report waiting for the session's next turn survives a restart, and so do
   } finally {
     if (oneUp) await one.stop();
     if (two) await two.stop();
-    rmSync(one.dataDir, { recursive: true, force: true });
+    removeTreeSync(one.dataDir);
   }
 });
 

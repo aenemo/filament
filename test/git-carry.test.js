@@ -10,11 +10,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { blobsAt, blobsAtEach, blobsNow, dirtyOf, toLastCommit, writeAs } from "../src/adapters/git/carry.js";
 import { snapshotTree } from "../src/adapters/git/snapshot.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @type {string[]} */
 const made = [];
 after(() => {
-  for (const d of made.reverse()) rmSync(d, { recursive: true, force: true });
+  for (const d of made.reverse()) removeTreeSync(d);
 });
 /** @param {string} cwd @param {string[]} args */
 const run = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8", windowsHide: true }).trim();

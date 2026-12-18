@@ -2,7 +2,7 @@
 // router. No network: the "pipeline" archives the turn the way memoryPrepare + afterReply would and answers JSON.
 import { test, after, describe } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MemoryService } from "../src/services/memory/index.js";
@@ -23,6 +23,7 @@ import { ASSUMED_WINDOW } from "../src/app/sessions/compactor.js";
 import { until } from "./helpers/wait.js";
 import { HOUSE_ONLY_HEADERS } from "../src/services/house.js";
 import { EventEmitter } from "node:events";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-sessions-"));
 const folder = mkdtempSync(join(dir, "project-"));
@@ -32,7 +33,7 @@ after(async () => {
   await memory.shutdown();
   for (let i = 0; i < 10; i++) {
     try {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
       break;
     } catch {
       await new Promise((r) => setTimeout(r, 200));

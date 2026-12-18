@@ -6,13 +6,14 @@
 // after it. A real MemoryLearner over a real Archive and brain, its model scripted.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive } from "../src/services/memory/archive.js";
 import { MemoryLearner, passesOf, PASS_TURNS, PASS_TOKENS, TURN_CHARS, MAX_PASSES } from "../src/services/memory/learn.js";
 import { MemoryBrain } from "../src/services/memory/brain.js";
 import { callLog } from "../src/core/messages.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const fakeStore = () => ({ async remember() { return { id: "m1" }; }, async recall() { return []; } });
 /** The project's words: what a session's first pass says it was about. */
@@ -71,7 +72,7 @@ function rig(answer, { model, dailyCap = 200 } = {}) {
     active.learner.stop();
     active.brain.stop();
     active.archive.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   };
   return { a, brain, learner, prompts, asks, ops, close, reopen };
 }

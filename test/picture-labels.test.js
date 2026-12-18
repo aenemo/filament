@@ -4,12 +4,13 @@
 // comes — the page holds no table of its own (it imports nothing from the server's folders: ratchets.test.js).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRunImages } from "../src/services/run-images.js";
 import { readFacts } from "../src/ui/harness/conversation/tools/render.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /** @param {string} at @returns {string[]} */
@@ -37,6 +38,6 @@ test("a kept picture's entry carries its type in words, and the card says the ty
     assert.equal(readFacts({ images: [images[0]] }), "PNG image, 2 KB");
     assert.equal(readFacts({ images: [{ ...images[0], label: "Portable Network Graphics" }] }), "Portable Network Graphics image, 2 KB", "the entry's word, whatever it is");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });

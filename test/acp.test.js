@@ -14,6 +14,7 @@ import { mergeRules, shapeAnthropic, parseModelSuffix } from "../src/rules.js";
 import { until } from "./helpers/wait.js";
 import { keptConversations } from "../src/adapters/agents/acp/sessions.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FAKE = join(here, "fixtures", "fake-acp-agent.mjs");
@@ -40,7 +41,7 @@ test("determineCwd prefers the header, then the client's system prompt, then the
   assert.equal(determineCwd({ cwdSource: "fixed", cwdDefault: dir }, flat, null).cwd, dir);
   assert.equal(determineCwd({}, [{ role: "system", text: "Working directory: Z:\\definitely\\missing" }], null).source, "home (no project path found)");
   assert.notEqual(conversationKey("u", sub, flat), conversationKey("u", dir, flat));
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 test("choosePermission follows the policy", () => {
@@ -116,7 +117,7 @@ before(async () => {
   writeFileSync(join(dataDir, "config.json"), JSON.stringify(cfg));
   app = createApp({ dataDir, overrides: { port: 0, heartbeatMs: 1000 } }); port = (await app.start()).port;
 });
-after(async () => { await app.stop(); rmSync(dataDir, { recursive: true, force: true }); });
+after(async () => { await app.stop(); removeTreeSync(dataDir); });
 
 const H = { "content-type": "application/json", authorization: "Bearer k" };
 const prompts = () => (existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []);
@@ -1177,7 +1178,7 @@ test("conversation map survives a restart and the agent session is reloaded", as
   const lines = readFileSync(log2, "utf8").trim().split("\n").map((l) => JSON.parse(l));
   assert.equal(lines.length, 2); assert.equal(lines[1].sessionId, lines[0].sessionId); assert.equal(lines[1].loaded, true); assert.equal(lines[1].text, "after restart");
   assert.ok(a2.usage.list(1)[0].changes.some((c) => c.includes("loaded into")));
-  await a2.stop(); rmSync(dir, { recursive: true, force: true });
+  await a2.stop(); removeTreeSync(dir);
 });
 
 test("an ACP primary that fails before output falls back to the next upstream", async () => {

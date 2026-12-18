@@ -5,13 +5,14 @@
 // there: not another conversation's, not a whole answer kept for recall, not its folder, a search or a command.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { keepFromAgents } from "../src/adapters/tools/fs-fence.js";
 import { FILAMENT_FOLDER_WORDS, createAgentPermits } from "../src/app/agent-permits.js";
 import { createResultStore } from "../src/app/result-store.js";
 import { filedParts } from "../src/app/served-answer.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** The chat's conversation, as Filament's door names it, and another's. */
 const KEY = "turn:t1";
@@ -37,7 +38,7 @@ before(() => {
 after(() => {
   store.close();
   unkeep();
-  rmSync(top, { recursive: true, force: true });
+  removeTreeSync(top);
 });
 
 /** A read of `path`. @param {string} path */

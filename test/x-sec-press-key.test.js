@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { EventEmitter } from "node:events";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
@@ -28,6 +28,7 @@ import { EXIT } from "../src/cli/client.js";
 import { consolePage } from "../desktop/lib/browser-host.js";
 import { OWNER_HEADER, ownerKeyOf } from "../src/services/owner.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const KEY = randomBytes(32).toString("base64url");
 const PRESS = { [PRESS_HEADER]: KEY };
@@ -282,7 +283,7 @@ test("a device paired from a code a program here opened without the key is kept 
     assert.match(String(pressRefusal(local(bearer(agentsOfApp.token)), { kind: "local" }, back)), REFUSED, "an agents' device presses through this computer never");
   } finally {
     setPressKey("");
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -702,7 +703,7 @@ describe("the press key, on one Filament", () => {
       assert.deepEqual(await roots(), [root]);
     } finally {
       await call("/api/config/fields", { method: "PATCH", headers: PRESS, body: { set: { "agentLoop.roots": [root] } } });
-      rmSync(more, { recursive: true, force: true });
+      removeTreeSync(more);
     }
   });
 

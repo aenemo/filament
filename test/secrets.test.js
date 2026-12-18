@@ -15,6 +15,7 @@ import { ownDefaults } from "../src/services/session-settings.js";
 import { FAKE_ACP_AGENT, startApp } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 test("seal/open round-trip, idempotent sealing, wrong key detected", () => {
   const dir = mkdtempSync(join(tmpdir(), "filament-sec-")); const k = loadKey(dir); assert.equal(k.length, 32); assert.ok(existsSync(join(dir, "secret.key")));
@@ -27,8 +28,8 @@ test("seal/open round-trip, idempotent sealing, wrong key detected", () => {
   assert.equal(sealed.upstreams[1].apiKey, ""); assert.equal(sealed.upstreams[1].qoder.refreshToken, "");
   const { config, problems } = openConfig(sealed, k); assert.deepEqual(problems, []); assert.equal(config.upstreams[0].apiKey, "sk-1"); assert.deepEqual(config.server.inboundKeys, ["k1", "k2"]); assert.equal(config.upstreams[1].qoder.accessToken, "dt-1");
   const bad = openConfig(sealed, other); assert.ok(bad.problems.length >= 3); assert.equal(bad.config.upstreams[0].apiKey, "");
-  rmSync(dir, { recursive: true, force: true });
-  rmSync(otherDir, { recursive: true, force: true });
+  removeTreeSync(dir);
+  removeTreeSync(otherDir);
 });
 
 test("saveConfig writes sealed secrets, loadConfig reads them back; a key typed into the file by hand is sealed on load", () => {
@@ -45,7 +46,7 @@ test("saveConfig writes sealed secrets, loadConfig reads them back; a key typed 
   // encryption can be turned off
   const dir3 = mkdtempSync(join(tmpdir(), "filament-sec5-")); const off = defaultConfig(); off.server.encryptSecrets = false; off.upstreams = [{ id: "a", type: "anthropic", baseUrl: "https://api.anthropic.com", apiKey: "sk-visible" }]; saveConfig(dir3, off);
   assert.ok(readFileSync(join(dir3, "config.json"), "utf8").includes("sk-visible")); assert.ok(!existsSync(join(dir3, "secret.key")));
-  for (const d of [dir, dir2, dir3]) rmSync(d, { recursive: true, force: true });
+  for (const d of [dir, dir2, dir3]) removeTreeSync(d);
 });
 
 // (fails before: yes — the bug hunt of 10-30, SEC-2: a coding agent's MCP server's GITHUB_TOKEN stayed plain text in
@@ -64,7 +65,7 @@ test("a coding agent's MCP servers' env credentials are secrets: sealed on disk,
   assert.deepEqual(shown.upstreams[0].acp.mcpServers.map((/** @type {any} */ m) => m.env), [{ GITHUB_TOKEN: "__SECRET__", LOG_LEVEL: "info" }, { API_KEY: "__SECRET__" }]);
   const back = mergeSecrets(shown, loaded);
   assert.deepEqual(back.upstreams[0].acp.mcpServers.map((/** @type {any} */ m) => m.env), [{ GITHUB_TOKEN: "ghp-secret-1", LOG_LEVEL: "info" }, { API_KEY: "ak-2" }]);
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 /** A coding agent's MCP servers whose env is ACP's own list (`[{ name, value }]`), as a config.json written by hand holds them. */
@@ -96,7 +97,7 @@ test("a coding agent's MCP server's env written as ACP's list is kept as the map
   // value of a name, as the agent's process takes its environment).
   assert.deepEqual(configuredMcpServers(loaded.upstreams[0].acp).map((/** @type {any} */ s) => s.env), [real[0], [{ name: "API_KEY", value: "ak-list-second" }]]);
   assert.deepEqual(upstreamServersOf(loaded.upstreams[0].acp).map((s) => s.env), [{ GITHUB_TOKEN: "ghp-list-secret-1", LOG_LEVEL: "info" }, { API_KEY: "ak-list-second" }]);
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 // (fails before: yes — a config.json written by hand with an agent's MCP server's env as ACP's list kept the value in
@@ -195,7 +196,7 @@ test("every place of an environment or of headers written as ACP's list is kept 
     for (const secret of LIST_SECRETS) assert.ok(!JSON.stringify(shown).includes(secret), `${secret} not in ${view}`);
   }
   assert.deepEqual(listsOf(mergeSecrets(redactConfig(loaded), loaded)), real, "each placeholder back to its own value");
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 /**
@@ -249,7 +250,7 @@ test("a credential written as a number is one: sealed on disk as its text, redac
   assert.equal(agentLaunchEnv(cur).CURSOR_API_KEY, "61524354657687");
   assert.deepEqual(upstreamServersOf(cur.acp)[0].env, { GITHUB_TOKEN: "51423364758697" });
   assert.deepEqual(ownDefaults(loaded)["plugins.mcp"].map((/** @type {any} */ m) => m.env?.GITHUB_TOKEN ?? m.headers?.Authorization), ["41322435465768", "31221324354657"]);
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 // (fails before: yes — config.json's credentials were found by an env's or a header's name alone: an agent's own
@@ -290,7 +291,7 @@ test("a credential no name gives away — an agent's argument, a server's argume
   const elsewhere = redactConfig(loaded);
   elsewhere.upstreams[0].acp.mcpServers[0].url = elsewhere.upstreams[0].acp.mcpServers[0].url.replace("mcp.example", "other.example");
   assert.throws(() => mergeSecrets(elsewhere, loaded), /Not saved: nothing is kept for upstreams\.cur\.acp\.mcpServers\.0\.url, where this page holds __SECRET__/);
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 // (fails before: yes — a value that is a list or an object in a credential's place, and headers written as a list of
@@ -339,7 +340,7 @@ test("a credential written by hand as a list or an object is read as the text it
     `server.inboundKeys[${odd.server.inboundKeys.length - 1}] holds a list where a key goes: write the key as text`,
   ]);
   for (const secret of secrets) assert.ok(!words.join("\n").includes(secret), `${secret} not in the refusal`);
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 // (fails before: yes — a config.json written by hand with lists and numbers in credentials' places kept each value in
@@ -440,7 +441,7 @@ test("a secret.key missing or another's costs no secret: what it cannot open sta
   assert.equal(again.config.upstreams[0].apiKey, "sk-b");
   assert.deepEqual(again.config.upstreams.map((/** @type {any} */ u) => u.id), ["a"]);
   assert.ok(!readFileSync(join(dir, "config.json"), "utf8").includes('"q"'), "the removed upstream is gone from the file");
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 // (fails before: yes — the bug hunt of 10-30: a placeholder came back by the place it was read at, so an upstream renamed
@@ -631,7 +632,7 @@ test("a secret this secret.key cannot open: shown to the pages as kept and named
     assert.equal(loadConfig(dir).config.upstreams[0].apiKey, "", "this secret.key cannot open it");
     writeFileSync(join(dir, "secret.key"), other.toString("base64") + "\n");
     assert.equal(loadConfig(dir).config.upstreams[0].apiKey, "sk-ant-sealed-elsewhere-0000");
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   } finally {
     await removeDirs(shim.dataDir);
   }
@@ -657,7 +658,7 @@ test("config.json is written its owner's alone (0o600)", () => {
   }
   assert.equal(writes.find(([file]) => String(file).endsWith("config.json.tmp"))?.[1]?.mode, 0o600);
   if (process.platform !== "win32") assert.equal(statSync(join(dir, "config.json")).mode & 0o777, 0o600);
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 // (fails before: yes — the bug hunt of 10-30, SEC-6: a template applied again over its upstream put its own `qoder` and

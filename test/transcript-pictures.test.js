@@ -7,7 +7,7 @@
 // became words, and no card drew one)
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { picturesIn } from "../src/core/media.js";
@@ -21,6 +21,7 @@ import { startApp, fakeUpstream, anthropicReply, FAKE_ACP_AGENT } from "./helper
 import { stubDocument } from "./helpers/dom-stub.js";
 import { removeDirs } from "./helpers/wait.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 // A PNG's signature and the start of its IHDR chunk; the filler's byte tells two pictures apart.
 const PNG_START = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52]);
@@ -60,7 +61,7 @@ describe("the run log keeps them beside its files", () => {
   before(() => {
     dir = mkdtempSync(join(tmpdir(), "filament-run-images-"));
   });
-  after(() => rmSync(dir, { recursive: true, force: true }));
+  after(() => removeTreeSync(dir));
   /** A store in a folder of its own. @param {string} name */
   const store = (name) => {
     k = { persist: true, retentionDays: 7, imagesMaxMB: 500 };

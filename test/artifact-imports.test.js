@@ -6,7 +6,7 @@
 // Filament's own tool reads as it did. Everything is made up, in a temp folder.
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive } from "../src/services/memory/archive.js";
@@ -15,9 +15,10 @@ import { cardOf, kindOfName, toolsOfTurn } from "../src/core/tool-vocab.js";
 import { adaptTurn } from "../src/core/turn-adapter.js";
 import { archivedRows, archivedStubs, claudeArtifactLink } from "../src/ui/harness/conversation/tools/render.js";
 import { stubDocument } from "./helpers/dom-stub.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-artifact-imports-"));
-after(() => rmSync(dir, { recursive: true, force: true }));
+after(() => removeTreeSync(dir));
 
 const T0 = Date.parse("2026-10-01T09:00:00Z");
 const MIN = 60_000;

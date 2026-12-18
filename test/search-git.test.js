@@ -17,6 +17,7 @@ import { SPAWN_CHANNEL } from "../src/adapters/git/spawn-pool.js";
 import { searchNames } from "../src/adapters/tools/workspace.js";
 import { gitFaultsHere } from "./helpers/git-fault.js";
 import { SELF, selfEnv } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** Git calls answered otherwise in this process, armed before the pool starts its first thread. */
 const armed = gitFaultsHere();
@@ -35,7 +36,7 @@ const made = [];
 after(() => {
   for (const d of made)
     try {
-      rmSync(d, { recursive: true, force: true });
+      removeTreeSync(d);
     } catch {}
 });
 const ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };

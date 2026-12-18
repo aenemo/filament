@@ -1,13 +1,14 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/server.js";
 import { defaultConfig } from "../src/config.js";
 import { HealthBoard } from "../src/resilience.js";
 import { postOverHttp } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 test("HealthBoard: exponential cooldown on retryable failures, reset on success, non-retryable ignored", () => {
   const b = new HealthBoard({ cooldownBaseMs: 1000, cooldownMaxMs: 5000 });
@@ -63,7 +64,7 @@ before(async () => {
   writeFileSync(join(dataDir, "config.json"), JSON.stringify(cfg));
   app = createApp({ dataDir, overrides: { port: 0 } }); port = (await app.start()).port;
 });
-after(async () => { await app.stop(); flaky.close(); pause.closeAllConnections?.(); pause.close(); rmSync(dataDir, { recursive: true, force: true }); });
+after(async () => { await app.stop(); flaky.close(); pause.closeAllConnections?.(); pause.close(); removeTreeSync(dataDir); });
 const H = { "content-type": "application/json", authorization: "Bearer k" };
 
 test("a 503 puts the upstream in cooldown, the request falls through, and the next request tries the healthy one first", async () => {
@@ -108,7 +109,7 @@ test("the start says once that Node's fetch keeps its limits when its dispatcher
     assert.equal(said(other), 1, "said once, at start");
   } finally {
     await other.stop();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 

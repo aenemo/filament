@@ -4,11 +4,12 @@
 // send-back with the read-back judgement, and a session-start block.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const HOOK = `node "${fileURLToPath(new URL("./fixtures/hook.mjs", import.meta.url))}"`;
 const text = (blocks) => (blocks || []).filter((b) => b?.type === "text").map((b) => b.text).join("");
@@ -45,7 +46,7 @@ describe("session hooks through the loop (HarnessV2 §5.6)", () => {
     await shim.stop();
     await up.close();
     for (const dir of [shim.dataDir, root]) {
-      try { rmSync(dir, { recursive: true, force: true }); } catch {}
+      try { removeTreeSync(dir); } catch {}
     }
   });
   /** @param {any} settings */

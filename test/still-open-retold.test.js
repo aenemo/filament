@@ -28,6 +28,7 @@ import { FAKE_ACP_AGENT, FIXTURES, anthropicReply, fakeUpstream, startApp } from
 import { removeDirs, until } from "./helpers/wait.js";
 import { besideIn, hookedIn } from "./helpers/fake-calls.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 // An agent that takes no MCP server over HTTP stands for one Filament's tools don't reach: with the relay off, as
 // FILAMENT_MCP_RELAY=off keeps it (the review of 11-10 gave such an agent the relay where it works).
@@ -193,7 +194,7 @@ function heardRig() {
     heard: () => a.metaOf(c, ["openHeard"])?.openHeard,
     close: () => {
       a.close();
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     },
   };
   const registry = {

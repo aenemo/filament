@@ -4,11 +4,12 @@
 // session's first big write), tiny prompts, memory's own calls and children-billed parents never count.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { churnLegOf, churnVerdict, churnNote, createCacheChurnWatch, CHURN_RULES } from "../src/services/cache-churn.js";
 import { UsageStore } from "../src/services/records.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** A finished leg's record shape, as the store holds it. */
 const leg = (chain, { read = 0, write = 0, input = 0 }, extra = {}) => ({
@@ -129,7 +130,7 @@ describe("cache churn — the watch", () => {
       assert.equal(last.changes.length, changesBefore, "a re-finish adds no second note");
       assert.equal(alerts.length, 1, "and no second alert");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -147,7 +148,7 @@ describe("cache churn — the watch", () => {
       assert.ok(rec.totalMs != null, "the record closed");
       assert.ok(warned.some((m) => m.includes("r-sub") && m.includes("dashboard socket gone")), `the throw is said: ${JSON.stringify(warned)}`);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 });

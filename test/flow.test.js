@@ -43,13 +43,14 @@ import {
   newsMark,
 } from "../src/core/flow.js";
 import { boxFromTeam } from "../src/core/legacy-teams.js";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SHIPPED_CARDS } from "../src/services/agent-cards.js";
 import { createSavedFlows } from "../src/services/saved-flows.js";
 import { createFlowStore } from "../src/services/flow-store.js";
 import { OWN_CARDS } from "./helpers/flow-cards.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @type {import("../src/core/flow.js").Roster} */
 const ROSTER = {
@@ -152,7 +153,7 @@ describe("flowOf: a flow's shape", () => {
         "legacy flow-store boxes normalize to orchestrators",
       );
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 });
@@ -637,6 +638,6 @@ test("a personal Single issue survives the new recipes, a reload and a conflicti
     again.remove("single-issue");
     assert.ok(again.find("recipe:single-issue")?.shipped);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });

@@ -6,7 +6,7 @@
 // timers wherever Filament's server serves it.
 import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CLAUDE_OWN_ASK, CLAUDE_OWN_WAKES, planToolset } from "../src/adapters/agents/acp/toolset.js";
@@ -20,6 +20,7 @@ import { hookedIn } from "./helpers/fake-calls.js";
 import { removeDirs, scaledMs, until } from "./helpers/wait.js";
 import { WAKE_SETTLE_MS } from "../src/app/sessions/wake.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 // (fails before: yes — a coding agent had no come_back: its only way back was its own timer)
 test("a harness chat's own coding agent is offered come_back; its call sets the chat's come-back while the chat's switch is on", async () => {
@@ -114,7 +115,7 @@ describe("a coding agent's turn that runs as its time comes", () => {
     assert.equal(made.status, 200, await made.clone().text());
     const id = String((await made.json()).id);
     const turns = async () => /** @type {any[]} */ ((await (await shim.api(`/api/sessions/${encodeURIComponent(id)}/transcript`)).json()).turns || []);
-    rmSync(gates, { recursive: true, force: true });
+    removeTreeSync(gates);
     mkdirSync(gates);
     const res = await shim.api(`/api/sessions/${encodeURIComponent(id)}/turns`, { method: "POST", body: { content: "~queue", stream: true } });
     const runId = String(res.headers.get("x-filament-request-id"));
@@ -140,7 +141,7 @@ describe("a coding agent's turn that runs as its time comes", () => {
   // (fails before: yes — x50's review: the waker took the turn's open door for a turn that would hear it, no step of a
   // coding agent's took it, and nothing woke the chat as the turn ended: the note waited for the person's next message)
   test("where its hooks are kept out, its note waits for the turn's end, and the chat goes on by itself with it then", async () => {
-    rmSync(gates, { recursive: true, force: true });
+    removeTreeSync(gates);
     mkdirSync(gates);
     const made = await shim.api("/api/sessions", { method: "POST", body: { cwd: held, model: "own/fake-a", preset: "plain" } });
     assert.equal(made.status, 200, await made.clone().text());

@@ -11,12 +11,13 @@
 // the tests is worse than no run at all. A new file has no stale buffer.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive } from "../src/archive.js";
 import { MemoryLearner } from "../src/memory-learn.js";
 import { MemoryBrain } from "../src/services/memory/brain.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const fakeStore = () => { const mem = []; return { mem, async remember(o) { mem.push(o); return { id: `m${mem.length}` }; }, async recall() { return []; } }; };
 
@@ -101,7 +102,7 @@ test("learnChain reports start, milestone and end, with counts and no conversati
   for (const bad of SECRETISH) assert.ok(!flat.includes(bad), `operations must not carry "${bad}" — ops.jsonl is durable`);
   assert.ok(flat.includes(ch.id), "the session id IS carried: it is an id, not content, and it is what makes the row linkable");
 
-  a.close(); rmSync(dir, { recursive: true, force: true });
+  a.close(); removeTreeSync(dir);
 });
 
 test("a skipped run records why without a start; a failed run records the provider's reason at level error", async () => {
@@ -139,7 +140,7 @@ test("a skipped run records why without a start; a failed run records the provid
   assert.equal(errOps[1].detail.advanced, false, "a failed run leaves the cursor alone, so those turns are retried later");
   assert.equal(errOps[1].detail.modelCalls, 1);
 
-  a.close(); rmSync(dir, { recursive: true, force: true });
+  a.close(); removeTreeSync(dir);
 });
 
 test("a run read in passes reports one start, a milestone for each pass and one end, with counts and no conversation text (HarnessV3-Memory M7-D28)", async () => {
@@ -167,7 +168,7 @@ test("a run read in passes reports one start, a milestone for each pass and one 
   const flat = JSON.stringify(seen);
   for (const bad of [...SECRETISH, "LONGWORK"]) assert.ok(!flat.includes(bad), `operations must not carry "${bad}"`);
 
-  a.close(); rmSync(dir, { recursive: true, force: true });
+  a.close(); removeTreeSync(dir);
 });
 
 test("a learning run tells the curator its project; a hook that throws is logged and the run stands", async () => {
@@ -187,7 +188,7 @@ test("a learning run tells the curator its project; a hook that throws is logged
   assert.ok(out && !out.error, JSON.stringify(out));
   assert.ok(logged.some(([lvl, msg]) => lvl === "warn" && /the curator could not be told of a learning run \(queue full\)/.test(msg)), JSON.stringify(logged));
 
-  a.close(); rmSync(dir, { recursive: true, force: true });
+  a.close(); removeTreeSync(dir);
 });
 
 test("a throwing recorder cannot break a learning run, and no recorder at all is fine", async () => {
@@ -209,5 +210,5 @@ test("a throwing recorder cannot break a learning run, and no recorder at all is
   assert.equal(r.items + (r.dedupedItems || 0), 3, "and accounts for the same three, written or deduped");
   assert.equal(a.getChain(c2.id).meta.learnedThrough, 2, "and advances its cursor exactly the same way");
 
-  a.close(); rmSync(dir, { recursive: true, force: true });
+  a.close(); removeTreeSync(dir);
 });

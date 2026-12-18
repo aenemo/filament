@@ -5,12 +5,13 @@
 // stands, and comes back when the environment no longer says otherwise.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync, unlinkSync, utimesSync } from "node:fs";
+import { mkdtempSync, writeFileSync, unlinkSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requestEnv, managersOf, environmentSays, toolNamesOf } from "../src/services/memory/request-env.js";
 import { valuesOf } from "../src/services/memory/values.js";
 import { world, lineWith } from "./fixtures/memory-world.mjs";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const CC_UA = { "user-agent": "claude-cli/2.1.258 (external, cli)" };
 
@@ -21,7 +22,7 @@ async function folder(files, fn) {
     for (const [p, body] of Object.entries(files)) writeFileSync(join(dir, p), body);
     await fn(dir);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 }
 

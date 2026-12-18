@@ -3,10 +3,11 @@
 // write it tells of and in its transaction, in order, by an id never reused; a claim's history says where it went.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive, SCHEMA_VERSION } from "../src/services/memory/archive.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-feed-"));
 let seq = 0;
@@ -23,7 +24,7 @@ const open = (o = {}) => {
 };
 after(() => {
   for (const a of opened) a.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 /** The feed's rows after `after`. @param {Archive} a @param {number} [after] */

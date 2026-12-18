@@ -8,14 +8,13 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { forksOf, goesWith, heldBack, markFork, parseWorktrees, putBack, readWorktree, removeFork, removeWorktree, worktreesOf } from "../src/adapters/git/places.js";
 import { taskWorktreePath } from "../src/adapters/git/worktree.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeTreeSync, removeTree } from "../src/files/remove-tree.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 /** @param {string} cwd @param {string[]} args */
@@ -32,7 +31,7 @@ const hasGit = (() => {
 const made = [];
 // git's objects are read-only: the promise form, which Electron's Node removes too (HarnessV3-Native NA1).
 after(async () => {
-  for (const d of made.reverse()) await rm(d, { recursive: true, force: true });
+  for (const d of made.reverse()) await removeTree(d);
 });
 /** A fresh folder under the system's temp, as the filesystem spells it. @param {string} prefix */
 const fresh = (prefix) => {

@@ -3,7 +3,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/server.js";
@@ -171,7 +171,7 @@ before(async () => {
   writeFileSync(join(dataDir, "config.json"), JSON.stringify(cfg));
   app = createApp({ dataDir, overrides: { port: 0 } }); port = (await app.start()).port;
 });
-after(async () => { await app.stop(); fake.close(); rmSync(dataDir, { recursive: true, force: true }); });
+after(async () => { await app.stop(); fake.close(); removeTreeSync(dataDir); });
 const post = (body) => fetch(`http://127.0.0.1:${port}/v1/responses`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer k" }, body: JSON.stringify(body) });
 
 test("POST /v1/responses: JSON reply, previous_response_id continues the conversation, store=false forgets, errors keep OpenAI's shape", async () => {
@@ -231,6 +231,7 @@ test("POST /v1/responses streaming: reasoning summary, text and a function call 
 // ---- the outbound direction: Filament talking to a server that only offers /v1/responses ----
 import { chatToResponsesRequest, responseToChat, createResponsesToChatStream } from "../src/responses.js";
 import { sseToJson } from "../src/core/wire/sse.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 test("Responses refusal parts and streamed refusals survive an otherwise completed reply", () => {
   const part = { type: "refusal", refusal: "declined" };

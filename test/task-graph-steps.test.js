@@ -9,7 +9,7 @@
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
 import { CODER_GRAPH_TEXT } from "../src/app/agent-context.js";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as tg from "../src/core/task-graph.js";
@@ -18,6 +18,7 @@ import { createGraphNotes } from "../src/app/agent/graph-notes.js";
 import { createGraphRunner } from "../src/app/agent/graph-runner.js";
 import { CODER_TASKS_TOOL, TASKS_TOOL } from "../src/app/agent/tools.js";
 import { cardOf } from "../src/core/tool-vocab.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const T0 = Date.UTC(2026, 10, 6, 9, 0);
 /** @param {any} r @returns {any} */
@@ -258,7 +259,7 @@ describe("the runner", () => {
   /** @type {string[]} */
   const made = [];
   after(() => {
-    for (const d of made) rmSync(d, { recursive: true, force: true });
+    for (const d of made) removeTreeSync(d);
   });
   const rig = () => {
     /** @type {Map<string, any>} */

@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as sqlite from "node:sqlite";
-import { mkdtempSync, mkdirSync, rmSync, existsSync, writeFileSync, readdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, existsSync, writeFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive, SCHEMA_VERSION } from "../src/archive.js";
@@ -19,6 +19,7 @@ import { memoryCommand } from "../src/app/commands/mem.js";
 import { MemoryService } from "../src/memory-service.js";
 import { world } from "./fixtures/memory-world.mjs";
 import { startApp, fakeUpstream } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** A temp folder whose handles are closed and which is removed even when an assertion fails (Windows locks open files). */
 async function folder(prefix, body) {
@@ -29,7 +30,7 @@ async function folder(prefix, body) {
     return await body(dir, keep);
   } finally {
     for (const h of open) h.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 }
 const raw = (file, keep) => {

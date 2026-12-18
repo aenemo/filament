@@ -7,7 +7,7 @@
 // reads, and the memo holds a long chat's texts.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBlockWeights, createTokenMemo, estimateBodyParts } from "../src/core/tokens.js";
@@ -17,6 +17,7 @@ import { MemoryService } from "../src/services/memory/index.js";
 import { sidecar } from "../src/adapters/sidecar/index.js";
 import { createSessions } from "../src/app/sessions/service.js";
 import { compose } from "../src/app/sessions/compose.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const long = (/** @type {string} */ s) => `${s} `.repeat(120);
 /** A conversation with every kind of block a count treats apart. @returns {any[]} */
@@ -162,7 +163,7 @@ after(async () => {
   await memory.shutdown();
   for (let i = 0; i < 10; i++) {
     try {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
       break;
     } catch {
       await new Promise((r) => setTimeout(r, 200));

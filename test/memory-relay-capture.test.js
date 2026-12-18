@@ -5,13 +5,14 @@
 // brief's "never commit" sentence became the owner's "preference". Memory now reads only the person's own words.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MemoryService } from "../src/memory-service.js";
 import { MemoryEngine } from "../src/memory-engine.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-sidecar.mjs", import.meta.url));
 let dir, svc, cfg;
@@ -54,7 +55,7 @@ after(async () => {
   svc.stop();
   for (let i = 0; i < 10; i++) {
     try {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
       break;
     } catch {
       await new Promise((r) => setTimeout(r, 200));

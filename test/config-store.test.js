@@ -4,7 +4,7 @@
 // from setConfig; a reader that captured the variable kept a stale copy.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -17,6 +17,7 @@ import {
 } from "../src/services/config/store.js";
 import { globalLayer, resolveSettings } from "../src/services/session-settings.js";
 import { workspaceSetting } from "../src/app/agent/workspace-kind.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const tempDir = () => mkdtempSync(join(tmpdir(), "filament-cfgstore-"));
 const seed = [
@@ -46,7 +47,7 @@ test("a first run writes the defaults with the agents the caller seeded, as a li
     assert.equal(again.loaded.created, false);
     assert.equal(again.get().upstreams[0]?.id, "seeded-agent");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -62,7 +63,7 @@ test("defaultConfig without a seed stays empty, and loadConfig seeds only when t
       "the file, not the seed, wins after that",
     );
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -99,7 +100,7 @@ test("set() normalises, replaces the object whole, and tells every subscriber in
       "an unsubscribed listener is not told",
     );
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -120,7 +121,7 @@ test("save() writes the current object and reload() reads the file back, telling
     assert.equal(store.reload().server.logLevel, "error");
     assert.equal(told, 1);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -139,7 +140,7 @@ test("a port given on the command line is the port, 0 included; what is not a po
     assert.throws(() => portOption(undefined), /it was given nothing$/);
     assert.throws(() => portOption("abc"), /it was given "abc"$/);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 

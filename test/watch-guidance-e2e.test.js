@@ -26,6 +26,7 @@ import { FAKE_ACP_AGENT, FIXTURES, startApp, fakeUpstream, anthropicReply } from
 import { hookedIn, queuedIn } from "./helpers/fake-calls.js";
 import { gate, removeDirs, scaledMs, until } from "./helpers/wait.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const DRIFT = "You drifted: the parser, not the lexer.";
 const BLOCK = guideBlock("Supervisor", [DRIFT]);
@@ -494,7 +495,7 @@ describe("a watcher's guidance on a real Filament: each coding agent", () => {
       assert.ok(t.work.some((/** @type {any} */ m) => m.role === "user" && textOf(m) === BLOCK), JSON.stringify(t.work));
       assert.equal(t.guided, undefined, "the turn is the person's");
     } finally {
-      rmSync(settings, { recursive: true, force: true });
+      removeTreeSync(settings);
     }
   });
 

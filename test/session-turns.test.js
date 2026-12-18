@@ -3,7 +3,7 @@
 // beside, memory tells alone (`alongside`, `joinsRunning`); the sessions settings without the gate's knobs.
 import { test, describe, before, after, afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionTurns } from "../src/services/session-turns.js";
@@ -16,6 +16,7 @@ import { MemoryService } from "../src/memory-service.js";
 import { createFinish } from "../src/app/finish.js";
 import { CONFIG_SCHEMA } from "../src/core/schema.js";
 import { normalizeConfig } from "../src/services/config/store.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const SYS = { role: "system", content: "You help." };
 const person = (text) => ({ role: "user", content: [{ type: "text", text }] });
@@ -310,7 +311,7 @@ describe("an outside client's requests take no lock; a harness turn holds its ch
     await shim.stop();
     await up.close();
     for (const dir of [shim.dataDir, root]) {
-      try { rmSync(dir, { recursive: true, force: true }); } catch {}
+      try { removeTreeSync(dir); } catch {}
     }
   });
   const chainOf = (/** @type {string} */ sid) => /** @type {any} */ (shim.app.memory).archive.chainIdForKey(chainKeyForConversationId(sid));
@@ -695,7 +696,7 @@ describe("turnIntent: one answer for prepare and alignHistory (D12)", () => {
       assert.equal(p4?.quiet ?? p4?.muted ?? true, true, "a quiet request opens nothing");
     } finally {
       await svc.shutdown();
-      try { rmSync(dir, { recursive: true, force: true }); } catch {}
+      try { removeTreeSync(dir); } catch {}
     }
   });
 });
@@ -715,7 +716,7 @@ describe("what a request comes beside, as memory tells it (D12)", () => {
   });
   after(async () => {
     await svc.shutdown();
-    try { rmSync(dir, { recursive: true, force: true }); } catch {}
+    try { removeTreeSync(dir); } catch {}
   });
   const answer = (/** @type {string} */ text) => ({ role: "assistant", content: `a ${text}` });
   const CALL = { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "Read", input: { path: "x" } }] };
@@ -1033,7 +1034,7 @@ describe("the stop's bookkeeping (D16)", () => {
       assert.deepEqual(said, [], "the harness's run draws its own stop: `onSessionEvent` hears nothing of it");
     } finally {
       await svc.shutdown();
-      try { rmSync(dir, { recursive: true, force: true }); } catch {}
+      try { removeTreeSync(dir); } catch {}
     }
   });
 });
@@ -1069,7 +1070,7 @@ describe("a turn alongside its window's running turn, in the archive", () => {
       assert.equal(a.beginTurn(other.id, { requestId: "s3", window: "h:v", userMessage: person("continue") }).isNew, true);
     } finally {
       await svc.shutdown();
-      try { rmSync(dir, { recursive: true, force: true }); } catch {}
+      try { removeTreeSync(dir); } catch {}
     }
   });
 
@@ -1101,7 +1102,7 @@ describe("a turn alongside its window's running turn, in the archive", () => {
       assert.equal(a.beginTurn(ch.id, { requestId: "c12", window: "harness", userMessage: person("asked once"), running: true, joinsRunning: true }).n, 8);
     } finally {
       await svc.shutdown();
-      try { rmSync(dir, { recursive: true, force: true }); } catch {}
+      try { removeTreeSync(dir); } catch {}
     }
   });
 });
@@ -1121,7 +1122,7 @@ describe("the session's line, with a window's turns beside each other (D11)", ()
   });
   after(async () => {
     await svc.shutdown();
-    try { rmSync(dir, { recursive: true, force: true }); } catch {}
+    try { removeTreeSync(dir); } catch {}
   });
   /**
    * An OpenCode conversation as memory reads it: its requests, situated, and its turns, archived as its requests would

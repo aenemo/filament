@@ -9,7 +9,6 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
-import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runAgentTurn } from "../src/app/agent/loop.js";
@@ -20,6 +19,7 @@ import { patchHand, patchHolds } from "../src/adapters/tools/patch-hands.js";
 import { disposeBackgroundShells, runHand, startCommandShell } from "../src/adapters/tools/hands.js";
 import { LocalHands } from "../src/adapters/tools/local-hands.js";
 import { SUBAGENT_NOTES } from "../src/app/agent/subagents.js";
+import { removeTree } from "../src/files/remove-tree.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 /** @param {string} cwd @param {string[]} args */
@@ -28,7 +28,7 @@ const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8",
 const made = [];
 after(async () => {
   await disposeBackgroundShells();
-  for (const d of made.reverse()) await rm(d, { recursive: true, force: true }).catch(() => {});
+  for (const d of made.reverse()) await removeTree(d).catch(() => {});
 });
 /** A folder of the test's own. @param {string} name */
 const dirOf = (name) => {

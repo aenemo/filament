@@ -6,7 +6,7 @@
 // Filament's tools reach not gets every result whole, as before (EN-D10).
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ENVELOPES_TOOL, givenTools, promptFor } from "../src/adapters/agents/context.js";
@@ -18,6 +18,7 @@ import { createAgentCardStore } from "../src/services/agent-cards.js";
 import { FAKE_ACP_AGENT, anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
 import { gate, until } from "./helpers/wait.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 // An agent that takes no MCP server over HTTP stands for one Filament's tools don't reach: with the relay off, as
 // FILAMENT_MCP_RELAY=off keeps it (the review of 11-10 gave such an agent the relay where it works).
@@ -333,7 +334,7 @@ describe("through the app", () => {
   after(async () => {
     await shim.stop();
     await up.close();
-    for (const dir of [folder, logs, shim.dataDir]) rmSync(dir, { recursive: true, force: true });
+    for (const dir of [folder, logs, shim.dataDir]) removeTreeSync(dir);
   });
 
   // (fails before: yes — the report went whole into the agent's running turn, and nothing listed or opened it after)

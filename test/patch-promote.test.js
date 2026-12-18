@@ -7,7 +7,6 @@ import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
-import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { taskRefs } from "../src/adapters/git/worktree.js";
@@ -16,6 +15,7 @@ import { patchHand } from "../src/adapters/tools/patch-hands.js";
 import { anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
 import { fakeLfs, useFakeLfs } from "./helpers/fake-lfs.js";
+import { removeTree } from "../src/files/remove-tree.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 /** @param {string} cwd @param {string[]} args */
@@ -23,7 +23,7 @@ const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8",
 /** @type {string[]} */
 const made = [];
 after(async () => {
-  for (const d of made.reverse()) await rm(d, { recursive: true, force: true }).catch(() => {});
+  for (const d of made.reverse()) await removeTree(d).catch(() => {});
 });
 /** A project under `top` (else a folder of its own): a.txt, an ignored build folder. @param {string} [top] */
 const repo = (top) => {

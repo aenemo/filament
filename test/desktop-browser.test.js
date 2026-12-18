@@ -6,7 +6,7 @@
 // and against a real Filament.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CDP_EVENTS, CDP_METHODS, PARK_SIZE, PARTITION, RETRY_MS, createLink, createPages, inboundKeyOf, mayGo, paneHears, placeRect } from "../desktop/lib/browser-host.js";
@@ -15,6 +15,7 @@ import { filamentsOwn } from "../src/core/browser.js";
 import { artifactAddress } from "../src/core/artifacts.js";
 import { loopbackWords, machineOwn, onLoopback, partitionFor } from "../desktop/lib/machine-browser.js";
 import { startApp } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 class Emitter {
   constructor() {
@@ -942,7 +943,7 @@ describe("the pane's bridge and the link", () => {
       assert.equal(inboundKeyOf(dir), "sk-filament-sealed");
       assert.equal(readFileSync(join(dir, "config.json"), "utf8"), before);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 

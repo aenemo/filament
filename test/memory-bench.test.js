@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +10,7 @@ import { messageHash } from "../src/services/memory/brain.js";
 import { projectIdOf } from "../src/core/project-id.js";
 import { benchBrain, replay } from "../scripts/memory-bench.mjs";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const BENCH = fileURLToPath(new URL("../scripts/memory-bench.mjs", import.meta.url));
 const FACT = "The staging server runs in eu-west-2 behind the api-gateway.";
@@ -71,7 +72,7 @@ test("the replay bench's brain is on: a seeded archive's session replays with wh
     assert.ok(t.used > 0, `the reply that followed used it:\n${r.stdout}`);
     assert.match(r.stdout, /briefings: 1 /);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -97,6 +98,6 @@ test("a replayed session is briefed once, as a live one is, never recalled its o
   } finally {
     brain.stop();
     archive.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });

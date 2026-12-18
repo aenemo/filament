@@ -10,7 +10,7 @@ import { toolGuide } from "../src/app/agent/tool-guides.js";
 import { after, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { taskFolders } from "../src/adapters/git/changes.js";
@@ -22,6 +22,7 @@ import { CODER_GRAPH_TEXT } from "../src/app/agent-context.js";
 import { applyPlan, applyTasks, changedText, checkpointKept, restartCut, showText, spanClosed, spanOpened, turnBegun, whereText } from "../src/core/task-graph.js";
 import { createTaskNotes } from "../src/services/task-notes.js";
 import { until } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const T0 = Date.UTC(2026, 9, 25, 14, 0);
 /** @param {number} [at] */
@@ -41,7 +42,7 @@ const made = [];
 after(() => {
   for (const d of made)
     try {
-      rmSync(d, { recursive: true, force: true });
+      removeTreeSync(d);
     } catch {}
 });
 /** @param {string} name */
@@ -329,7 +330,7 @@ describe("what the folder changed while a task ran, from git (case 11)", () => {
   test("HEAD keeps no reflog: a commit off its first-parent line, or made before the span, is another's; one on its line made in it is the task's", async () => {
     const dir = repo();
     git(dir, "config", "core.logAllRefUpdates", "false");
-    rmSync(join(dir, ".git", "logs"), { recursive: true, force: true });
+    removeTreeSync(join(dir, ".git", "logs"));
     const main = git(dir, "rev-parse", "--abbrev-ref", "HEAD");
     const first = git(dir, "rev-parse", "HEAD");
     git(dir, "checkout", "-qb", "feature");

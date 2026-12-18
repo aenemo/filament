@@ -13,7 +13,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -21,6 +21,7 @@ import {
 } from "../src/memory-brain.js";
 import { detectHousekeeping } from "../src/housekeeping.js";
 import { Archive } from "../src/archive.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 // The pre-optimisation hash, transcribed from commit 964af89: it ALWAYS ran stripMemoryBlocks (which ends in .trim())
 // over string content and always rebuilt array content. Blocks in existing archives are keyed by THIS value, so the
@@ -243,7 +244,7 @@ test("searchInputs: excluding the current chain happens in SQL, so other session
     assert.ok(Array.isArray(fallback), "and returns an array");
     assert.ok(fallback.every((r) => r.chainId !== mine.id), "with the exclusion still applied on the fallback path");
     a.close();
-  } finally { for (let i = 0; i < 12; i++) { try { rmSync(dir, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 150)); } } }
+  } finally { for (let i = 0; i < 12; i++) { try { removeTreeSync(dir); break; } catch { await new Promise((r) => setTimeout(r, 150)); } } }
 });
 
 test("messageHash is UNCHANGED by the fast path — blocks stored by an older version still match", () => {

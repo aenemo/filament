@@ -5,7 +5,7 @@
 // and a page loaded while it waits; a coding agent's (its ACP diff, Codex's patch); and the card.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
@@ -19,6 +19,7 @@ import { permissionBlock } from "../src/ui/harness/conversation/interaction.js";
 import { diffView } from "../src/ui/harness/lib/ui.js";
 import { pauseOf } from "../src/ui/harness/lib/labels.js";
 import { askWords } from "../src/ui/harness/lib/agent-words.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const NL = "\n";
 const THIRTY = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`);
@@ -49,7 +50,7 @@ describe("a change as a card shows it", () => {
     mkdirSync(join(root, "src"));
     writeFileSync(join(root, "src", "a.js"), patchOf(THIRTY));
   });
-  after(() => rmSync(root, { recursive: true, force: true }));
+  after(() => removeTreeSync(root));
 
   test("a write is shown against the file as it stands: a new file's every line added, a file it replaces by the lines it changes", () => {
     assert.deepEqual(shownChange("write", { path: "src/new.txt", content: `one${NL}two${NL}` }, root), {
@@ -118,7 +119,7 @@ describe("a coding agent's change, as the switch judges it", () => {
     root = mkdtempSync(join(tmpdir(), "filament-permission-changes-agent-"));
     writeFileSync(join(root, "README.md"), `hello agent${NL}`);
   });
-  after(() => rmSync(root, { recursive: true, force: true }));
+  after(() => removeTreeSync(root));
 
   test("an ACP request's diff rides the loop's call: a text written whole, each text it replaces, a deletion", () => {
     const file = join(root, "README.md");
@@ -193,7 +194,7 @@ describe("the loop's own write and edit", () => {
     root = mkdtempSync(join(tmpdir(), "filament-permission-changes-loop-"));
     writeFileSync(join(root, "notes.md"), `# Notes${NL}first${NL}`);
   });
-  after(() => rmSync(root, { recursive: true, force: true }));
+  after(() => removeTreeSync(root));
 
   test("a write that asks carries its change on the ask, the question's words kept for a client that draws no card", async () => {
     const { out, ask } = await changeTurn("write", { path: join(root, "plan.md"), content: `# Plan${NL}` }, { root });
@@ -241,7 +242,7 @@ describe("On a session: a page loaded while a write waits", () => {
   after(async () => {
     await shim.stop();
     await up.close();
-    for (const dir of [folder, shim.dataDir]) rmSync(dir, { recursive: true, force: true });
+    for (const dir of [folder, shim.dataDir]) removeTreeSync(dir);
   });
 
   test("the transcript's pause carries the change, against the file as it stands", async () => {

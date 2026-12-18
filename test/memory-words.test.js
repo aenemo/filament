@@ -4,12 +4,13 @@
 // fills it as it opens.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { normWords, segmentsOf, segmentCounts, pairsOf, trigramsOf, shortUnspaced, hasUnspaced } from "../src/services/memory/words.js";
 import { keywordsOf, queryOf, usedInReply, identifyingWords, termsOf } from "../src/services/memory/brain.js";
 import { Archive } from "../src/archive.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-words-"));
 /** @type {Archive[]} */
@@ -18,7 +19,7 @@ let clock = 1_757_900_000_000;
 const now = () => (clock += 1000);
 after(() => {
   for (const a of opened) a.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 const open = (/** @type {any} */ opts = {}) => {
   const a = new Archive({ file: join(dir, `a${opened.length}.db`), now, ...opts });

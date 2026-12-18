@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DailyUsage, localDay, computeTps, isMemoryRecord } from "../src/daily.js";
 import { UsageStore } from "../src/services/records.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 test("daily usage: buckets by local day and (upstream, model), derives averages, persists and reloads", async () => {
   const dir = mkdtempSync(join(tmpdir(), "filament-daily-"));
@@ -29,7 +30,7 @@ test("daily usage: buckets by local day and (upstream, model), derives averages,
   assert.ok(csv.some((l) => l.startsWith(`${today},direct,claude-opus-5,2,1,1,0,110,900,0,200,50,`)), csv.join("\n"));
   await d.flush(); assert.ok(existsSync(join(dir, "daily-usage.json")), "flush settles the write, so the file is on disk");
   const again = new DailyUsage({ dataDir: dir }); assert.equal(again.list()[0].requests, 3, "reloaded from disk");
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 test("a record added DURING an in-flight write survives a single flush", async () => {
@@ -51,7 +52,7 @@ test("a record added DURING an in-flight write survives a single flush", async (
   // A reload sees both, which is the durability that actually matters.
   const again = new DailyUsage({ dataDir: dir, persist: true });
   assert.equal(again.list()[0].requests, 2, "both records survive a restart");
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 test("a failed write re-dirties and retries rather than wedging", async () => {
@@ -72,7 +73,7 @@ test("a failed write re-dirties and retries rather than wedging", async () => {
   await d.flush();
   assert.ok(existsSync(join(dir, "daily-usage.json")), "the retry after a failure actually writes");
   assert.equal(d.dirty, false, "and clears the flag");
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 // (fails before: yes — a missing file was rebuilt from the request log at the first start, and the memory store
@@ -88,7 +89,7 @@ test("daily usage counts each request as it finishes: a request log on disk is n
     assert.deepEqual(store.memDailyStore.list(), [], "and so does memory's");
   } finally {
     await store.flush();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -116,7 +117,7 @@ test("speedOf: a model's median first byte and tokens a second over its newest f
     assert.equal(store.speedOf(""), null);
   } finally {
     await store.flush();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -147,7 +148,7 @@ test("daily usage reads the file this build writes: version 2; a broken file, or
   writeFileSync(join(dir, "daily-usage.json"), "{ broken");
   const d2 = new DailyUsage({ dataDir: dir }); assert.equal(d2.list().length, 0); assert.ok(existsSync(join(dir, "daily-usage.json.broken")));
   const mem = new DailyUsage({ persist: false }); mem.add({ ts, status: "ok", model: "a", upstream: "u", tokens: { input: 1, output: 1 } }); assert.equal(mem.list()[0].requests, 1); assert.equal(mem.path, null);
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 test("tokens per second: streamed replies are rated after the first byte, one-burst replies over the whole turn, tiny replies not at all", () => {
@@ -176,5 +177,5 @@ test("memory/general split: a filter keeps each store to its own records, with m
   const m = mem.aggregate(); assert.equal(m.requests, 2); assert.equal(m.cost, 0.005); assert.equal(m.input, 3500);
   assert.deepEqual(m.rows.map((r) => [r.purpose, r.requests]).sort(), [["engine", 1], ["learn", 1]], "rows split by purpose");
   const csv = mem.csv().trim().split("\n"); assert.ok(csv[0].startsWith("day,purpose,upstream,model,"), csv[0]); assert.ok(csv.some((l) => l.startsWith(`${today},engine,anthropic,claude-haiku-4-5,1,`)), csv.join("\n"));
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });

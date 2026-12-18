@@ -4,7 +4,7 @@
 // Calibration is inert until initTokenCalib names a file — these tests opt in with a temp path.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -19,6 +19,7 @@ import {
   forgetTokenCalib,
   disposeTokenCalib,
 } from "../src/services/token-calib.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 test("the heuristic classes text instead of dividing by four", () => {
   // Prose stays near the old chars÷4 (that rate was honest for prose); code and JSON count denser because their
@@ -95,7 +96,7 @@ test("calibration: plausible ratios learn, mismatches and noise are discarded, t
     assert.ok(calibSnapshot().some((e) => e.key === "up::model-a"));
   } finally {
     disposeTokenCalib();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
     initTokenCalib({}); // back to inert for any test that runs after this one
   }
 });
@@ -121,7 +122,7 @@ test("calibration counts the body's estimate only for a reply it learns from", (
     assert.equal(calibFactor("up", "model-l"), 1.5, "and learned from as before");
   } finally {
     disposeTokenCalib();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
     initTokenCalib({});
   }
 });
@@ -144,7 +145,7 @@ test("an upstream that is never calibrated: nothing is learned from it, and a fa
     assert.deepEqual(Object.keys(JSON.parse(readFileSync(file, "utf8"))).filter((k) => k.startsWith("agent-up::")), [], "and the file follows");
   } finally {
     disposeTokenCalib();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
     initTokenCalib({});
   }
 });
@@ -208,7 +209,7 @@ test("a coding agent's model borrows the factor of the model its turns were coun
     assert.equal(row(), undefined, "an upstream that is calibrated now keeps no name: it learns its own factor");
   } finally {
     disposeTokenCalib();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
     initTokenCalib({});
   }
 });

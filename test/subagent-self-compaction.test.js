@@ -10,11 +10,12 @@
 // and a size refusal cleared its old results first)
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeUpstream, anthropicReply, startApp } from "./helpers/app.js";
 import { until } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const CHILD = "You are a sub-agent run by Filament";
 const FOLD_ASK = /^\[Filament: (this turn has reached the compaction line|the developer asked to compact this turn now)\./;
@@ -110,7 +111,7 @@ after(async () => {
   await up.close();
   for (const dir of [shim.dataDir, folder])
     try {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     } catch {}
 });
 

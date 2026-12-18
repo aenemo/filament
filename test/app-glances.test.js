@@ -4,7 +4,7 @@
 // draws everything else. Words, not part of a Keep: a version that changes only its glance is live at once.
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GLANCE_MAX, appOf } from "../src/core/artifact-content.js";
@@ -15,10 +15,11 @@ import { createDashboardRunner } from "../src/services/dashboard-runner.js";
 import { artifactCall } from "../src/app/agent/artifacts.js";
 import { glanceMenuWords } from "../src/ui/harness/lib/space-dashboards.js";
 import { glanceWords } from "../src/ui/harness/lib/your-space.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dirs = /** @type {string[]} */ ([]);
 after(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs) removeTreeSync(d);
 });
 function fresh() {
   const d = mkdtempSync(join(tmpdir(), "filament-app-glances-"));

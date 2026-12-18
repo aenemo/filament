@@ -8,13 +8,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as remoteAgents from "../src/app/agent/remote-agents.js";
 import { createRemoteAgents } from "../src/app/agent/remote-agents.js";
 import { createSubagentRegistry } from "../src/app/agent/subagents.js";
 import { CliError } from "../src/services/machines/client.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** One machine kept for the agents, "Box", whose admin API is `client`. @param {any} client */
 const oneMachine = (client) => {
@@ -272,7 +273,7 @@ const folderFor = (t, name) => {
   t.after(async () => {
     for (let k = 0; ; k++)
       try {
-        return rmSync(dir, { recursive: true, force: true });
+        return removeTreeSync(dir);
       } catch (e) {
         if (k >= 50) throw e;
         await new Promise((r) => setTimeout(r, 100));

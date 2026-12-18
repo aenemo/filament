@@ -8,7 +8,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync, existsSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +18,7 @@ import { houseAuth, houseKey } from "../src/services/house.js";
 import * as memoryLoop from "../src/app/pipeline/dispatch/memory-loop.js";
 import { until } from "./helpers/wait.js";
 import { NODE, SELF, selfEnv } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FAKE_AGENT = join(here, "fixtures", "fake-acp-agent.mjs");
@@ -75,7 +76,7 @@ before(async () => {
   writeFileSync(join(dataDir, "config.json"), JSON.stringify(cfg));
   app = createApp({ dataDir, overrides: { port: 0 } }); port = (await app.start()).port;
 });
-after(async () => { await app.stop(); up.close(); delete process.env.FILAMENT_MEMORY_SIDECAR; for (let i = 0; i < 10; i++) { try { rmSync(dataDir, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 200)); } } });
+after(async () => { await app.stop(); up.close(); delete process.env.FILAMENT_MEMORY_SIDECAR; for (let i = 0; i < 10; i++) { try { removeTreeSync(dataDir); break; } catch { await new Promise((r) => setTimeout(r, 200)); } } });
 const H = { "content-type": "application/json", authorization: "Bearer k" };
 const chat = (body, extra = {}) => fetch(`http://127.0.0.1:${port}/v1/chat/completions`, { method: "POST", headers: { ...H, ...extra }, body: JSON.stringify(body) });
 const SYS = { role: "system", content: "You help.\nWorking directory: C:\\demo" };

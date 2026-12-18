@@ -5,7 +5,7 @@
 import "./helpers/clean-env.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +18,7 @@ import { noticesEl } from "../src/ui/harness/conversation/timeline.js";
 import { stubDocument } from "./helpers/dom-stub.js";
 import { until } from "./helpers/wait.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
 const VERSION = String.raw`ACP schema (\d+\.\d+\.\d+)`;
@@ -199,7 +200,7 @@ describe("agents at work: the profile kept, failures by kind, sessions let go of
   });
   after(async () => {
     await app.stop();
-    rmSync(dataDir, { recursive: true, force: true });
+    removeTreeSync(dataDir);
   });
   const api = async (/** @type {string} */ path, method = "GET") => (await fetch(`http://127.0.0.1:${port}/api${path}`, { method })).json();
   /** The health board's word on an upstream: no entry is a healthy one. @param {string} id */
@@ -475,6 +476,6 @@ test("an agent removed from the config takes what it declared with it: on the sa
     assert.deepEqual([await shown(), inFile()], [["stays"], ["stays"]], "let go of at start");
   } finally {
     await app.stop();
-    rmSync(dataDir, { recursive: true, force: true });
+    removeTreeSync(dataDir);
   }
 });

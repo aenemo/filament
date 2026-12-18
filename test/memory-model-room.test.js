@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SummaryRefusal } from "../src/core/failure.js";
@@ -15,6 +15,7 @@ import { callWaits } from "../src/services/call-waits.js";
 import { MemoryService } from "../src/memory-service.js";
 import { defaultsOf, RULES } from "../src/core/schema.js";
 import { DEFAULT_OUTPUT_TOKENS, estimateTokens, replyHeadroom } from "../src/core/tokens.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /**
  * A front door that answers every call with `answer(body)`, and a memory service pointed at it.
@@ -46,7 +47,7 @@ async function door(answer, { windowFor = () => 0 } = {}) {
   const close = () => {
     server.closeAllConnections();
     server.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   };
   return { svc, seen, close };
 }

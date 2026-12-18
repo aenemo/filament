@@ -4,7 +4,7 @@
 import "./helpers/clean-env.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +16,7 @@ import { CONTEXT_HEAD, UPDATE_HEAD } from "../src/adapters/agents/context.js";
 import { agentContext } from "../src/app/agent-context.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { IN_THE_APP, NODE, SELF } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
 
@@ -91,7 +92,7 @@ test("an agent that opens a session with no model to choose lists one row that r
     });
   } finally {
     bridge.shutdown?.();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -210,7 +211,7 @@ test("outside Windows a command the PATH lacks is found in ~/.local/bin and star
       if (was[k] === undefined) delete process.env[k];
       else process.env[k] = was[k];
     }
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
 });
 
@@ -387,7 +388,7 @@ test("Filament's server given through the relay carries its address in a variabl
       assert.match(JSON.parse(hooks.files[join(onPath, "hooks", ".agents", "hooks.json")]).filament.Stop[0].command, new RegExp(`^set "ELECTRON_RUN_AS_NODE=1"&& "${IN_THE_APP.execPath.replace(/[\\.]/g, "\\$&")}" `));
     } finally {
       process.env[pathVar] = was;
-      rmSync(onPath, { recursive: true, force: true });
+      removeTreeSync(onPath);
     }
   }
   const dir = mkdtempSync(join(tmpdir(), "filament-relay-"));
@@ -411,7 +412,7 @@ test("Filament's server given through the relay carries its address in a variabl
     assert.match(addressOf(own), /^http:\/\/127\.0\.0\.1:5\/mcp\/[0-9a-f]+$/);
     assert.equal(addressOf(own), `http://127.0.0.1:5/mcp/${conv.mcpToken}`);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 

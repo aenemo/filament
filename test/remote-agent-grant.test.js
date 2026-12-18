@@ -9,7 +9,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, parse } from "node:path";
 import { pairMachines, startTwoMachines } from "./helpers/two-machines.js";
@@ -19,6 +19,7 @@ import { pinnedFetch } from "../src/cli/pinned.js";
 import { createDevices } from "../src/services/devices.js";
 import { agentBodyRefusal, agentFolderRefusal } from "../src/http/admin/remote.js";
 import { agentsModels } from "../src/http/admin/upstreams.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const JSON_TYPE = { "content-type": "application/json" };
 const OFF = { agents: false, copies: false, models: false, browser: false, unasked: false, codingAgents: false, full: false };
@@ -302,7 +303,7 @@ test("the store: grants off by default and kept across a restart; an old devices
     assert.equal(back.grant(minted.device.id, { agents: true }), null, "a revoked device's grants are set no more");
     assert.deepEqual(back.get(minted.device.id)?.grants, { ...OFF, browser: true });
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -371,6 +372,6 @@ test("where another machine's agents may start a chat: a folder of this machine'
     if (process.platform === "win32") assert.match(String(agentFolderRefusal(otherRoot(base), { ...o, folders: [project, otherRoot(base)] })), /is a drive's root$/);
     if (process.platform === "win32") assert.match(String(agentFolderRefusal("\\\\server\\share\\project", o)), /another computer's share/);
   } finally {
-    rmSync(base, { recursive: true, force: true });
+    removeTreeSync(base);
   }
 });

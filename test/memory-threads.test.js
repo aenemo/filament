@@ -4,11 +4,12 @@
 // closes it, as the learner judges among the open threads it is shown — the user's own thread is asked about instead.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { world } from "./fixtures/memory-world.mjs";
 import { executeMemoryTool, MEMORY_TOOL_NAMES, MEMORY_TOOL_SCHEMAS } from "../src/app/memory-tools.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const CC_UA = { "user-agent": "claude-cli/2.1.258 (external, cli)" };
 const DAY = 86400000;
@@ -29,7 +30,7 @@ async function threadsWorld(body) {
   try {
     await world({ cwd: dir, models: { summarizer: "learn-1" }, callModel }, (w) => body(w, { dir, answer: (a) => (answer = a), prompts }));
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 }
 

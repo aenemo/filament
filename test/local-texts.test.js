@@ -4,7 +4,7 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,7 @@ import { createApp } from "../src/server.js";
 import { defaultConfig } from "../src/config.js";
 import { MemoryService } from "../src/memory-service.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FAKE_SIDECAR = join(here, "fixtures", "fake-sidecar.mjs");
@@ -55,7 +56,7 @@ describe("Phase 2B: Filament's own texts stay out of the model's context", () =>
     await app.stop();
     up.close();
     for (let i = 0; i < 10; i++) {
-      try { rmSync(dataDir, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 150)); }
+      try { removeTreeSync(dataDir); break; } catch { await new Promise((r) => setTimeout(r, 150)); }
     }
   });
   const chat = (messages, extra = {}) =>
@@ -158,7 +159,7 @@ describe("Phase 2B: the record and the drop, directly", () => {
   // Windows holds the SQLite file open briefly after shutdown; the cleanup retries so a green run stays green.
   after(async () => {
     for (let i = 0; i < 10; i++) {
-      try { rmSync(dir, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 150)); }
+      try { removeTreeSync(dir); break; } catch { await new Promise((r) => setTimeout(r, 150)); }
     }
   });
   const norm = (s) => String(s).replace(/\r\n?/g, "\n").trim();

@@ -5,20 +5,21 @@
 // coding agent's files are in import-sources.test.js.
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive } from "../src/services/memory/archive.js";
 import { INPUT_PREVIEW_CHARS, WORK_PAGE, isModelMessage, saidOf, tallyOfWork, toolsOfTurn, workSteps } from "../src/core/tool-vocab.js";
 import { heldWords, takeWork, transcriptTurns, withReadWork } from "../src/ui/harness/conversation/history.js";
 import { heldTranscript } from "./helpers/held-transcript.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-turn-work-"));
 /** @type {Archive[]} */
 const opened = [];
 after(() => {
   for (const a of opened) a.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 let seq = 0;
 const open = () => {

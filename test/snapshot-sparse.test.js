@@ -5,19 +5,20 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { plainIndex, snapshotTree } from "../src/adapters/git/snapshot.js";
 import { folderSnapshot } from "../src/adapters/git/worktree.js";
 import { skippedPaths } from "../src/adapters/git/sparse.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @type {string[]} */
 const made = [];
 after(() => {
   for (const d of made)
     try {
-      rmSync(d, { recursive: true, force: true });
+      removeTreeSync(d);
     } catch {}
 });
 const ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
@@ -42,7 +43,7 @@ const repo = () => {
 /** A sparse copy of `dir`'s HEAD holding `a/` alone, made as Filament makes one: no porcelain, nothing in the shared config. @param {string} dir */
 const sparseCopy = (dir) => {
   const dest = mkdtempSync(join(tmpdir(), "filament-sparse-copy-"));
-  rmSync(dest, { recursive: true, force: true });
+  removeTreeSync(dest);
   made.push(dest);
   git(dir, "worktree", "add", "-q", "--no-checkout", "--detach", dest, "HEAD");
   const record = resolve(dest, /** @type {string} */ (/^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(join(dest, ".git"), "utf8"))?.[1]));

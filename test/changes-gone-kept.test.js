@@ -7,7 +7,7 @@
 // cards) alike. Every repository is a throwaway under the temp folder — never this one.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -19,6 +19,7 @@ import { createRunLog } from "../src/services/runs.js";
 import { createEventBus } from "../src/services/events.js";
 import { createRouter } from "../src/http/router.js";
 import { removeDirs } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 /** @param {string} cwd @param {string[]} args */
@@ -62,7 +63,7 @@ async function world() {
   const fire = () => {
     if (!armed) return;
     armed = false;
-    setImmediate(() => rmSync(b, { recursive: true, force: true }));
+    setImmediate(() => removeTreeSync(b));
   };
   const placesAlone = () => {
     fire();
@@ -80,7 +81,7 @@ async function world() {
   return {
     dir, a, b, place, bPlace, rounds, placesAlone, fire, gitAway,
     armGone: () => void (armed = true),
-    takeB: () => rmSync(b, { recursive: true, force: true }),
+    takeB: () => removeTreeSync(b),
     putB: () => mkdirSync(b, { recursive: true }),
   };
 }

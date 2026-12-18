@@ -11,7 +11,7 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -26,6 +26,7 @@ import { execRoutes } from "../src/http/admin/exec.js";
 import { createRouter } from "../src/http/router.js";
 import { renderRemote, GRANT_ROWS } from "../src/ui/harness/settings/remote.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const JSON_TYPE = { "content-type": "application/json" };
 /** Filament's own loop on the model: a chat's tools and asks are its. */
@@ -458,7 +459,7 @@ describe("another machine's agents' chats, under this machine's switches for the
       assert.equal(await named(agents, outside), null, "never a folder outside the person's");
       assert.deepEqual(await named((p) => there.api(p), outside), { gone: false, git: false, same: false, path: null, head: null, branch: null, dirty: null }, "the person's: any folder, here none in git");
     } finally {
-      rmSync(outside, { recursive: true, force: true });
+      removeTreeSync(outside);
     }
   });
 
@@ -516,7 +517,7 @@ test("the store: both switches off by default, set alone, carried over a second 
     const back = createDevices({ dataDir: dir });
     assert.deepEqual(back.get(again.device.id)?.grants, { agents: true, copies: false, models: false, browser: false, unasked: false, codingAgents: false, full: false });
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 

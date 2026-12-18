@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as next } from "node:timers/promises";
@@ -10,6 +10,7 @@ import { turnEvent } from "../src/core/mcp-events.js";
 import { createEventJournal } from "../src/services/mcp-event-journal.js";
 import { createEventWebhooks } from "../src/services/mcp-event-webhooks.js";
 import { mockTimers } from "./helpers/clock.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const url = "https://receiver.example.org/changes?a=4";
 const name = "turn.settled";
@@ -47,7 +48,7 @@ function setup(t, capacity = 4096) {
     return { journal, hooks, close() { hooks.close(); journal.close(); } };
   }
   let current = open();
-  t.after(() => { current.close(); rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { current.close(); removeTreeSync(dir); });
   const selection = { chatId: null, projectId, events: [name], lifetimeMs: 3600000 };
   const make = () => {
     const draft = current.journal.prepare({ ...selection, callbackUrl: url });

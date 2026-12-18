@@ -9,7 +9,7 @@
 // in the chat's folder could outlive the stop.)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,6 +22,7 @@ import { createTerminalService } from "../src/services/terminal.js";
 import { anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
 /** An agent that works in `dir`. @param {string} dir */
@@ -39,7 +40,7 @@ test("a bridge's shutdown settles once its agents have ended: the folder one lef
     assert.ok(ended instanceof Promise, "a stop has something to wait on");
     await ended;
     // No retries: a held folder throws.
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
     assert.equal(existsSync(dir), false);
   } finally {
     await removeDirs(dir);
@@ -72,7 +73,7 @@ test("Filament's stop ends the agents it ran before it returns: the chat's folde
     assert.ok(/** @type {any} */ (shim.app).acp.procs.size >= 1, "its agent runs on after the turn");
     stopped = true;
     await shim.stop();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
     assert.equal(existsSync(dir), false);
   } finally {
     if (!stopped) await shim.stop();
@@ -88,7 +89,7 @@ test("a command whose stop began before Filament's — its chat deleted — is w
     // As the server's delete of a chat does: its stop begins, and nobody waits for it.
     void endChatShells("chat-gone");
     await disposeBackgroundShells();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
     assert.equal(existsSync(dir), false);
   } finally {
     await removeDirs(dir);
@@ -104,7 +105,7 @@ test("a terminal Filament runs for an agent ends with the bridge's shutdown, whi
     const [p] = /** @type {any[]} */ ([...bridge.procs.values()]);
     assert.equal(p.terminals.size, 1, "its terminal runs on after the turn");
     await bridge.shutdown();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
     assert.equal(existsSync(dir), false);
   } finally {
     await removeDirs(dir);
@@ -134,7 +135,7 @@ test("a terminal an agent asked for is not started once the agent has ended whil
     await new Promise((r) => setImmediate(r));
     assert.equal(started, 0, "no terminal started for an agent that has ended");
     await bridge.shutdown();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
     assert.equal(existsSync(dir), false);
   } finally {
     await removeDirs(dir);
@@ -157,7 +158,7 @@ test("an agent let go of while a turn runs on it is killed with the bridge's shu
     assert.equal(p.retire, true);
     assert.equal(bridge.procs.size, 0);
     await bridge.shutdown();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
     assert.equal(existsSync(dir), false);
     await hung;
   } finally {
@@ -193,7 +194,7 @@ test("the terminal pane's shells end with Filament's stop, which waits for them:
     await new Promise((r) => setTimeout(r, 500));
     await terminal.stopAll();
     assert.equal(ends.length, 1, "its end was handed on");
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
     assert.equal(existsSync(dir), false);
   } finally {
     await removeDirs(dir);
@@ -217,7 +218,7 @@ test("a terminal the person closes hands its end on, for Filament's stop to wait
     terminal.kill(made.id);
     assert.equal(ends.length, 1, "its end was handed on");
     await Promise.all(ends);
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
     assert.equal(existsSync(dir), false);
   } finally {
     await removeDirs(dir);
@@ -235,7 +236,7 @@ test("a hook past its time answers once its kill is carried out, not as its pipe
     // wait settles before anything else runs. Its pipes' close, which comes first, answered while taskkill still ran.
     const idle = await Promise.race([endsCarriedOut(KILL_MS).then(() => true), new Promise((r) => setImmediate(() => r(false)))]);
     assert.equal(idle, true, "no end under way as the hook answers");
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
     assert.equal(existsSync(dir), false);
   } finally {
     await removeDirs(dir);
@@ -252,7 +253,7 @@ test("an agent whose kill began before the bridge's shutdown is waited for by it
     // As an idle sweep's or a turn's end's kill begins it, and nobody waits.
     void p.kill();
     await bridge.shutdown();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
     assert.equal(existsSync(dir), false);
   } finally {
     await removeDirs(dir);
@@ -289,7 +290,7 @@ test("a kill begun before Filament's stop, of an agent off the bridge's list, is
     void p.kill();
     stopped = true;
     await shim.stop();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
     assert.equal(existsSync(dir), false);
   } finally {
     if (!stopped) await shim.stop();
@@ -309,7 +310,7 @@ test("a shell of the terminal pane is among the ends Filament's stop waits for l
     await new Promise((r) => setTimeout(r, 1000));
     stopped = true;
     await shim.stop();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
     assert.equal(existsSync(dir), false);
   } finally {
     if (!stopped) await shim.stop();
@@ -345,7 +346,7 @@ test("a command the native loop runs as Filament stops ends with it: the chat's 
     await until(() => existsSync(started) || null, "its command runs", { timeoutMs: 30_000 });
     stopped = true;
     await shim.stop({ drainMs: 500 });
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
     assert.equal(existsSync(dir), false);
   } finally {
     if (!stopped) await shim.stop();

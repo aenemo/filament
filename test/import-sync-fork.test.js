@@ -4,11 +4,12 @@
 // a made-up file that grows. Everything is made up, in a temp folder.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive } from "../src/archive.js";
 import { Sink, importClaudeCode, chatStates, claudeCodeSource } from "../src/memory-import.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-import-sync-"));
 let seq = 0;
@@ -25,7 +26,7 @@ after(() => {
       a.close();
     } catch {}
   }
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 const T0 = Date.parse("2026-10-01T09:00:00Z");

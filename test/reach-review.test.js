@@ -6,7 +6,7 @@
 import { test, describe, after, before } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -23,10 +23,11 @@ import { createSpaceStore } from "../src/services/spaces.js";
 import { createAppSecrets } from "../src/services/app-secrets.js";
 import { createDashboardRunner } from "../src/services/dashboard-runner.js";
 import { artifactCall } from "../src/app/agent/artifacts.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dirs = /** @type {string[]} */ ([]);
 after(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs) removeTreeSync(d);
 });
 function fresh() {
   const d = mkdtempSync(join(tmpdir(), "filament-reach-review-"));

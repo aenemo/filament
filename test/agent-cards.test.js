@@ -6,12 +6,13 @@
 // admin API answers.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AGENT_CARDS_FILE, CARD_LIMITS, CARD_TOOLS, SHIPPED_CARDS, askablesOf, cardTag, createAgentCardStore, placesOf } from "../src/services/agent-cards.js";
 import { CARD_TOOL_NAMES, cardOffTools, cardRefusals, launchKinds } from "../src/app/agent/tools.js";
 import { findingsFormat } from "../src/core/findings.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const folder = () => mkdtempSync(join(tmpdir(), "filament-agents-"));
 /** @param {() => any} fn @param {number} status @param {RegExp} words */
@@ -134,7 +135,7 @@ describe("your agents", () => {
       assert.deepEqual(again.find("security"), made);
       assert.deepEqual(again.list().map((c) => c.tag), [...Object.keys(SHIPPED_CARDS), "security"], "the shipped ones first, then yours");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -163,7 +164,7 @@ describe("your agents", () => {
       assert.deepEqual(JSON.parse(readFileSync(join(dir, AGENT_CARDS_FILE), "utf8")), { version: 1, agents: {} });
       refuses(() => store.remove("security"), 404, /There is no agent `@security`\./);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -209,7 +210,7 @@ describe("your agents", () => {
       assert.equal(store.find("security"), null);
       assert.deepEqual(readdirSync(dir), [AGENT_CARDS_FILE], "the temporary file is gone");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 });
@@ -264,7 +265,7 @@ describe("an agent's models, first choice first, and a shipped agent's set in pl
       const back = store.update("product", { models: null });
       assert.deepEqual([back.models, back.efforts, back.set], [[], {}, []], "put back as it ships, its efforts with its models");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -293,7 +294,7 @@ describe("an agent's models, first choice first, and a shipped agent's set in pl
       assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(dir, AGENT_CARDS_FILE), "utf8"))), ["version", "agents"], "nothing of its own left: the file says nothing of it");
       refuses(() => store.remove("product"), 403, /`@product` is a shipped agent: it cannot be deleted\./);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -309,7 +310,7 @@ describe("an agent's models, first choice first, and a shipped agent's set in pl
       assert.deepEqual([store.find("product")?.models, store.find("reviewer")?.models], [["m-1"], []]);
       assert.deepEqual(said, ["warn: agents: 2 agents in agents.json could not be read and were skipped: reviewer (set in place: models), nobody (set in place)"]);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 });
@@ -334,7 +335,7 @@ describe("a shipped agent, yours to change in place (SA1)", () => {
       // (the owner's word of 11-05: when it starts by itself is no field of a card's any more)
       refuses(() => store.update("reviewer", { starts: "never" }), 400, /^unknown field `starts`/);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -354,7 +355,7 @@ describe("a shipped agent, yours to change in place (SA1)", () => {
       refuses(() => store.update("reviewer", { reset: "yes" }), 400, /^reset is true, or left out/);
       refuses(() => store.update("reviewer", { kind: null }), 400, /^unknown field `kind`/);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -377,7 +378,7 @@ describe("a shipped agent, yours to change in place (SA1)", () => {
       writeFileSync(join(dir, AGENT_CARDS_FILE), JSON.stringify({ version: 1, agents: {}, shipped: { product: { thinks: "Mine.", was: { thinks: "000000000000" } } } }));
       assert.deepEqual(createAgentCardStore({ dataDir: dir }).update("product", { thinks: null }).set, [], "Take Filament's: the field put back");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -395,7 +396,7 @@ describe("a shipped agent, yours to change in place (SA1)", () => {
       assert.deepEqual([store.find("reviewer")?.set, store.find("reviewer")?.mayRun], [["name"], []]);
       assert.deepEqual(said, ["warn: agents: 2 agents in agents.json could not be read and were skipped: enduser (set in place: may, thinks), reviewer (set in place: colour, mayRun)"]);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -436,7 +437,7 @@ describe("the tools an agent goes without (SA2)", () => {
       assert.deepEqual(store.update("enduser", { toolsOff: null }).toolsOff, [], "put back: every tool");
       assert.deepEqual(store.find("product")?.toolsOff, [], "as it ships: none off");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -476,7 +477,7 @@ describe("the skills an agent carries", () => {
       const many = Array.from({ length: 40 }, (_, i) => ({ name: `skill-${i}`, load: "demand" }));
       assert.equal(createAgentCardStore({ dataDir: null }).create({ ...SECURITY, skills: many }).skills.length, 40, "no limit, with no Library to check them against");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -513,7 +514,7 @@ describe("the skills an agent carries", () => {
       assert.deepEqual(read.find("security")?.skills, [{ name: "test-first", load: "full" }, { name: "docs-guide", load: "demand" }]);
       assert.deepEqual(read.held(), []);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 });
@@ -542,7 +543,7 @@ describe("the file, read at start", () => {
         assert.match(said[0], why);
         assert.equal(readFileSync(join(dir, AGENT_CARDS_FILE), "utf8"), text);
       } finally {
-        rmSync(dir, { recursive: true, force: true });
+        removeTreeSync(dir);
       }
     }
     const text = JSON.stringify({ version: 2, agents: {} });
@@ -555,7 +556,7 @@ describe("the file, read at start", () => {
       assert.equal(readFileSync(join(dir, String(aside)), "utf8"), text);
       assert.equal(existsSync(join(dir, AGENT_CARDS_FILE)), false, "nothing in place to save over");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -570,7 +571,7 @@ describe("the file, read at start", () => {
       assert.deepEqual(said, ["warn: agents: 3 agents of yours in agents.json cannot be used now, kept as saved until you delete them or make them again — Library › Agents says why: product, Bad Tag, noview"]);
       assert.deepEqual(store.held().map((h) => h.tag), ["product", "Bad Tag", "noview"]);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -595,7 +596,7 @@ describe("the file, read at start", () => {
       assert.equal(again.liftsHold("old-lead"), false, "a card made under it ends the mark");
       assert.deepEqual(JSON.parse(readFileSync(join(dir, AGENT_CARDS_FILE), "utf8")).holds, ["reads-lead"]);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -610,7 +611,7 @@ describe("the file, read at start", () => {
       assert.deepEqual(store.find("auditor")?.sees, { view: "none", running: false, changes: null });
       assert.deepEqual(said, [], "nothing skipped");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -622,7 +623,7 @@ describe("the file, read at start", () => {
       assert.deepEqual(store.find("reviewer")?.sees, { view: "none", running: true, changes: "turn" });
       assert.deepEqual(said, [], "nothing skipped");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -635,7 +636,7 @@ describe("the file, read at start", () => {
       assert.equal(store.list().length, 6);
       assert.deepEqual([said, existsSync(join(dir, AGENT_CARDS_FILE))], [[], false]);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 });
@@ -670,7 +671,7 @@ describe("orchestrators (meta models)", () => {
       refuses(() => store.update("reviewer", { meta: true }), 400, /cannot switch between worker and orchestrator/);
       refuses(() => store.update("reviewer", { workers: { parallelize: true } }), 400, /is a worker agent, not an orchestrator/);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -686,7 +687,7 @@ describe("orchestrators (meta models)", () => {
       refuses(() => store.update("orchestrator", { workers: { byCard: { reviewer: [{ model: "cx/one", codexSpeed: "priority" }] } } }), 400, /codexSpeed/);
       assert.deepEqual(createAgentCardStore({ dataDir: dir }).find("orchestrator")?.workers?.byCard, byCard);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -789,7 +790,7 @@ describe("orchestrators (meta models)", () => {
       assert.deepEqual([orch?.models, orch?.workers?.models, orch?.workers?.byCard], [[], ["m-2"], { "aa-worker": [{ model: "m-3" }] }]);
       assert.ok(warns.some((w) => w.includes("`@late-orch`") && w.includes("@aa-orch")), warns.join("\n"));
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 });

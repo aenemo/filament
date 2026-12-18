@@ -5,13 +5,14 @@
 // once. The installed app, which holds no .git, keeps Filament on 20300.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEV_PORT, appDataDir, defaultPort, isCheckout, loadConfig, resolveDataDir } from "../src/services/config/store.js";
 import { portOf } from "../desktop/lib/start.js";
 import { appIdOf, oldAppIdOf, oldLogonEntry } from "../desktop/lib/logon.js";
 import { createRequire } from "node:module";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 // electron-builder's own UUID, which it derives an installer's GUID with (a development dependency, as electron-builder is)
 const { UUID } = createRequire(import.meta.url)("builder-util-runtime");
@@ -27,7 +28,7 @@ delete process.env.FILAMENT_DATA_DIR;
 after(() => {
   for (const [k, v] of Object.entries(was)) if (v == null) delete process.env[k];
   else process.env[k] = v;
-  rmSync(root, { recursive: true, force: true });
+  removeTreeSync(root);
 });
 const win = process.platform === "win32";
 const installed = join(root, win ? "Filament" : "filament");

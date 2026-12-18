@@ -6,7 +6,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +16,7 @@ import { MemoryBrain } from "../src/services/memory/brain.js";
 import { createApp } from "../src/server.js";
 import { defaultConfig } from "../src/config.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FAKE_SIDECAR = join(here, "fixtures", "fake-sidecar.mjs");
@@ -49,7 +50,7 @@ test("a learn run whose model reports usage records BILLED tokens on the end op,
     assert.equal(end.detail.tokensIn, 1234, "the end op carries the billed input tokens");
     assert.equal(end.detail.tokensOut, 56, "and the billed output tokens");
     assert.ok(end.detail.estTokens == null, "no estimate once the real numbers exist — the two must never share a row");
-  } finally { a.close(); for (let i = 0; i < 10; i++) { try { rmSync(dir, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 150)); } } }
+  } finally { a.close(); for (let i = 0; i < 10; i++) { try { removeTreeSync(dir); break; } catch { await new Promise((r) => setTimeout(r, 150)); } } }
 });
 
 test("a string-returning callModel (every existing stub) leaves the billed fields ABSENT, not zero", async () => {
@@ -60,7 +61,7 @@ test("a string-returning callModel (every existing stub) leaves the billed field
     const end = ops.find((o) => o.sub === "done");
     assert.ok(end, "the run completed on the string path");
     assert.ok(!("tokensIn" in end.detail) && !("tokensOut" in end.detail), "no fabricated zeros");
-  } finally { a.close(); for (let i = 0; i < 10; i++) { try { rmSync(dir, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 150)); } } }
+  } finally { a.close(); for (let i = 0; i < 10; i++) { try { removeTreeSync(dir); break; } catch { await new Promise((r) => setTimeout(r, 150)); } } }
 });
 
 test("a run read in passes sums the billed totals of every call it made, a retry included (HarnessV3-Memory M7-D28)", async () => {
@@ -78,7 +79,7 @@ test("a run read in passes sums the billed totals of every call it made, a retry
     assert.equal(n, 3, "the first pass's unparseable answer caused the one retry, the second pass one call");
     const end = ops.find((o) => o.sub === "done");
     assert.deepEqual([end.detail.tokensIn, end.detail.tokensOut, end.detail.modelCalls], [300, 30, 3], "every call is summed");
-  } finally { a.close(); for (let i = 0; i < 10; i++) { try { rmSync(dir, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 150)); } } }
+  } finally { a.close(); for (let i = 0; i < 10; i++) { try { removeTreeSync(dir); break; } catch { await new Promise((r) => setTimeout(r, 150)); } } }
 });
 
 // ---- the wire shape, through a real Filament: includeUsage returns { text, usage }, the default returns a string ---
@@ -106,7 +107,7 @@ after(async () => {
   try { if (app) await app.stop(); } catch {}
   try { up?.close(); } catch {}
   delete process.env.FILAMENT_MEMORY_SIDECAR;
-  for (let i = 0; i < 10; i++) { try { rmSync(dataDir, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 200)); } }
+  for (let i = 0; i < 10; i++) { try { removeTreeSync(dataDir); break; } catch { await new Promise((r) => setTimeout(r, 200)); } }
 });
 
 test("callModel on the wire: includeUsage returns text + the billed usage, the default returns a bare string", async () => {
@@ -124,5 +125,5 @@ test("a call the front door asked again counts as two in the run's model calls",
     await learner.learnChain(seed(a).id, { reason: "idle" });
     const end = ops.find((o) => o.sub === "done");
     assert.deepEqual([end.detail.tokensIn, end.detail.tokensOut, end.detail.modelCalls], [100, 10, 2]);
-  } finally { a.close(); for (let i = 0; i < 10; i++) { try { rmSync(dir, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 150)); } } }
+  } finally { a.close(); for (let i = 0; i < 10; i++) { try { removeTreeSync(dir); break; } catch { await new Promise((r) => setTimeout(r, 150)); } } }
 });

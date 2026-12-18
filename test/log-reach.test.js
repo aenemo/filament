@@ -5,11 +5,12 @@
 // the tray while bodies are stored.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync, truncateSync, statSync, appendFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, truncateSync, statSync, appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readLogReach, UsageStore, MAX_LOG_BYTES, LOG_GENERATIONS } from "../src/services/records.js";
 import { startApp } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const scratch = () => mkdtempSync(join(tmpdir(), "filament-log-reach-"));
 const line = (id, ts, pad = 0) => JSON.stringify({ id, ts, status: "ok", model: "m", body: "x".repeat(pad) }) + "\n";
@@ -28,7 +29,7 @@ test("the reach is the oldest file's first record, however long its line, with e
     assert.equal(r.bytes, statSync(`${path}.4`).size + statSync(`${path}.2`).size + statSync(path).size);
     assert.equal(r.maxBytes, MAX_LOG_BYTES * (LOG_GENERATIONS + 1));
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -41,7 +42,7 @@ test("an oldest file with no record to read gives way to the next; no log at all
     writeFileSync(path, line("d", "2026-10-01T10:00:00.000Z"));
     assert.equal(readLogReach(path).since, "2026-10-01T10:00:00.000Z");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -67,7 +68,7 @@ test("the store reads the reach again after a rotation, and counts its appends' 
     await store.flush();
     assert.equal(store.logReach()?.since, "2026-10-01T10:00:00.000Z", "read again after the rotation");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 

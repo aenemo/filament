@@ -4,10 +4,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CODE_ALPHABET, CODE_TTL_MS, GUESS_WINDOW_MS, GUESSES_IN_ALL, GUESSES_PER_SOURCE, OPEN_CODES, TOKEN_PREFIX, UNUSED_MS, createDevices, normalCode } from "../src/services/devices.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** A store on a clock the test moves. @param {string | null} [dataDir] */
 const world = (dataDir = null) => {
@@ -23,7 +24,7 @@ const inDir = (fn) => {
   try {
     fn(dir);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 };
 
@@ -231,7 +232,7 @@ test("a device keeps its code's id across a restart; a claim the file cannot kee
     const revoked = w.devices.revoke(got.ok ? got.device.id : "");
     assert.ok(revoked?.unsaved, "the revoke says it is not kept");
     assert.equal(w.devices.verify(got.ok ? got.token : ""), null, "revoked now all the same");
-    rmSync(tmp, { recursive: true, force: true });
+    removeTreeSync(tmp);
     const again = w.devices.claim(second.code, { name: "Phone" });
     assert.ok(again.ok, "the code claimed once the file is written");
     const after = createDevices({ dataDir: dir });

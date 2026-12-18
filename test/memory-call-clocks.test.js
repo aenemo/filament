@@ -8,13 +8,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MemoryService } from "../src/memory-service.js";
 import { defaultsOf, RULES } from "../src/core/schema.js";
 import { textOpen, textDelta, textClose } from "./helpers/sse.js";
 import { mockTimers } from "./helpers/clock.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const cfgWith = (/** @type {any} */ memory = {}) => ({
   memory: { enabled: false, ...memory },
@@ -56,7 +57,7 @@ async function door(answer) {
     close: () => {
       srv.closeAllConnections();
       srv.close();
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     },
   };
 }

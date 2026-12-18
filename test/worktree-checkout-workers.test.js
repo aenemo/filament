@@ -7,19 +7,20 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { openCheckTree, openTaskWorktree, releaseTaskWorktree, resetLane, reviveTaskWorktree } from "../src/adapters/git/worktree.js";
 import { git as gitRun } from "../src/adapters/git/snapshot.js";
 import { CHECKOUT_RESET } from "../src/adapters/git/worktree-records.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @type {string[]} */
 const made = [];
 after(() => {
   for (const d of made)
     try {
-      rmSync(d, { recursive: true, force: true });
+      removeTreeSync(d);
     } catch {}
 });
 /** @param {string} cwd @param {string[]} args */

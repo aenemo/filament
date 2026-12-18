@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { callShapes, pitfallsOf, triggerTool, commandOf, targetOf, callCarries } from "../src/services/memory/triggers.js";
 import { world } from "./fixtures/memory-world.mjs";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const CC_UA = { "user-agent": "claude-cli/2.1.258 (external, cli)" };
 const MD14 = "no, don't run npm test directly inside Claude Code; run it as env -u CLAUDECODE npm test.";
@@ -182,7 +183,7 @@ test("a pitfall held back by its files, or one memory is no longer sure of, does
         assert.ok(seeded);
       });
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   })());
 

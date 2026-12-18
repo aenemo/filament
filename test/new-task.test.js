@@ -4,7 +4,7 @@
 // or called to answer it (NT-D11). The board's page half is in new-task-board.test.js.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
@@ -14,6 +14,7 @@ import { harnessRunsLoop } from "../src/app/engine.js";
 import { usableWindow } from "../src/app/sessions/compaction.js";
 import { estimateTokens } from "../src/core/tokens.js";
 import { PROMPT } from "../src/app/agent/prompt.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const AGENTS = "Always run the tests before you say a change is done.\nNever push to main.\n".repeat(6);
 
@@ -46,7 +47,7 @@ describe("the board's answer: POST /api/sessions/draft-start", () => {
     await shim.stop();
     await up.close();
     for (const dir of [shim.dataDir, root]) {
-      try { rmSync(dir, { recursive: true, force: true }); } catch {}
+      try { removeTreeSync(dir); } catch {}
     }
   });
   /** @param {any} body */
@@ -313,7 +314,7 @@ describe("startAnatomy, unit by unit", () => {
     assert.deepEqual([off.instructions.files, off.instructions.missing, off.instructions.theirs, off.instructions.off], [[], [], [], true], "Claude Code starts reading none of its own");
     const loop = startAnatomy({ cfg, eff: { model: { name: "brain-model" }, instructions: { files, load: false } }, cwd: dir, projectId: "p1" });
     assert.deepEqual([loop.instructions.files, loop.instructions.missing, loop.instructions.off], [[], [], true]);
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 
   test("a coding agent's draft weighs what memory hands it through its own channels — the briefing, the recall, memory's tools — never the recall tool", () => {

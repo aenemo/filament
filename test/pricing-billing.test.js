@@ -6,7 +6,7 @@
 // cache price billed cached tokens at $0, and a record carried one figure)
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { billingOf, billingFor, priceCard, estimateCost, BILLINGS, exactRowKey, contextWindowFor } from "../src/core/pricing.js";
@@ -16,6 +16,7 @@ import { UsageStore } from "../src/services/records.js";
 import { normalizeConfig, validateConfig } from "../src/services/config/store.js";
 import { billingForModel } from "../src/core/routing.js";
 import { DailyUsage } from "../src/services/daily-usage.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const ZAI_CODING = "https://api.z.ai/api/coding/paas/v4";
 
@@ -155,7 +156,7 @@ describe("the built-in Anthropic cards (December 2026)", () => {
       assert.equal(close({ billing: "metered", oneRequest: true }), 0.075);
       assert.equal(close({ billing: "metered" }), 0.015);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -170,7 +171,7 @@ describe("the built-in Anthropic cards (December 2026)", () => {
 
 describe("a request's two figures", () => {
   const dir = mkdtempSync(join(tmpdir(), "filament-billing-"));
-  after(() => rmSync(dir, { recursive: true, force: true }));
+  after(() => removeTreeSync(dir));
   const store = new UsageStore({ dataDir: dir, options: { broadcast: false } });
   const card = { "zeta-5": { input: 2, output: 8 } };
   const tokens = { input: 500_000, output: 100_000, cacheRead: 0, cacheWrite: 0, thinking: 0 };
@@ -247,7 +248,7 @@ describe("the ledgers (Providers P4 4b)", () => {
       assert.ok(csv.some((l) => l.includes("glm-5") && l.endsWith(",2.000000,2.000000")), csv.join(" | "));
     } finally {
       await d.flush(); // the adds scheduled a write, which would otherwise make the folder again once it is gone
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 

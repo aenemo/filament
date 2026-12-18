@@ -9,7 +9,7 @@ import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zipOf } from "../src/services/zip.js";
@@ -27,10 +27,11 @@ import { agentRefusal, viewReads } from "../src/http/admin/remote.js";
 import { PRESS_HEADER, setPressKey } from "../src/http/guards.js";
 import { createAgentTools } from "../src/app/agent-tools.js";
 import { anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dirs = /** @type {string[]} */ ([]);
 after(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs) removeTreeSync(d);
 });
 function fresh() {
   const d = realpathSync(mkdtempSync(join(tmpdir(), "filament-space-by-need-")));

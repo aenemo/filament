@@ -22,6 +22,7 @@ import { createMachines } from "../src/services/machines/index.js";
 import { createSpaceStore } from "../src/services/spaces.js";
 import { createSpaceMachines } from "../src/services/space-machines.js";
 import { FEED_LIMITS, SPACE_LIMITS, logWords, machineFeed, needsWords, syncMessage } from "../src/core/space.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const JSON_TYPE = { "content-type": "application/json" };
 /** The repository's remote, as each machine's clone names it: the same one in two forms. */
@@ -324,7 +325,7 @@ describe("one project's Space fed by every machine", () => {
     const p = await projectAt(two.there, folder);
     storeOf(two.there).make(p);
     // git cannot start in a file: as a git that does not answer, the folder is there and unread.
-    rmSync(folder, { recursive: true, force: true });
+    removeTreeSync(folder);
     writeFileSync(folder, "");
     const unread = await (await feedOf(remote)).json();
     assert.deepEqual([unread.spaces.length, unread.past], [0, 1], JSON.stringify(unread));
@@ -507,7 +508,7 @@ describe("the puller alone", () => {
       assert.equal(a.get("a1").needs.filter((n) => n.state !== "done").length, SPACE_LIMITS.needs, "no other row closed for it");
       a.stop();
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 

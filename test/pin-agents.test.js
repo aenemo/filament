@@ -8,7 +8,7 @@
 import "./helpers/clean-env.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { KNOWN_AGENTS, TESTED_MAX_BYTES } from "../src/core/catalogues.js";
@@ -18,6 +18,7 @@ import { checkSet, downloadsOf, FEED_SYSTEMS, lockOf, pinAgents, readFeed, realS
 import { CHECKED } from "../src/adapters/agents/vet/check.js";
 import { SERVER_TARGETS } from "../scripts/dist-server.mjs";
 import { npmOnPath } from "./helpers/npm-on-path.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const CLAUDE_PKG = "@agentclientprotocol/claude-agent-acp";
 const CODEX_PKG = "@openai/codex";
@@ -114,7 +115,7 @@ let root = "";
 before(() => {
   root = mkdtempSync(join(tmpdir(), "filament-pin-test-"));
 });
-after(() => rmSync(root, { recursive: true, force: true }));
+after(() => removeTreeSync(root));
 let n = 0;
 /** A set's file in a folder of its own, holding `set`. @param {any} set */
 const setFile = (set) => {

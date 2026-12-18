@@ -9,7 +9,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import childProcess, { execFileSync, spawnSync } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -17,6 +17,7 @@ import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { git } from "../src/adapters/git/snapshot.js";
 import { createSpawnPool, SPAWN_CHANNEL } from "../src/adapters/git/spawn-pool.js";
 import { NODE, SELF, selfEnv } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** The code of the warning that names a process a stopped thread left running (`SPAWN_LEFT`). */
 const SPAWN_LEFT = "FILAMENT_SPAWN_LEFT";
@@ -35,7 +36,7 @@ const made = [];
 after(() => {
   for (const d of made)
     try {
-      rmSync(d, { recursive: true, force: true });
+      removeTreeSync(d);
     } catch {}
 });
 const ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };

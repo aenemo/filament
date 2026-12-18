@@ -7,11 +7,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire, syncBuiltinESMExports } from "node:module";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createEventBus } from "../src/services/events.js";
 import { createRunLog, eventJson, RUN_DISK } from "../src/services/runs.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const fs = createRequire(import.meta.url)("node:fs");
 const scratch = () => mkdtempSync(join(tmpdir(), "filament-runfiles-"));
@@ -117,9 +118,9 @@ test("a running run writes through the file it holds open, off the thread: one o
   assert.deepEqual(lines.map((e) => e.n), Array.from({ length: 53 }, (_, i) => i + 1), "every event on file once, in order");
   assert.deepEqual(lines, /** @type {any} */ (runs.events("r", { since: 0 })).events, "the file says what the ring says");
   // Its file let go of at the end: removed with the folder while the log still runs.
-  rmSync(join(dir, "runs"), { recursive: true });
+  removeTreeSync(join(dir, "runs"));
   runs.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 test("a run's file is let go of at shutdown; a run held open is swept around and written on as before", async () => {
@@ -148,7 +149,7 @@ test("a run's file is let go of at shutdown; a run held open is swept around and
   } finally {
     spy.restore();
   }
-  rmSync(dir, { recursive: true });
+  removeTreeSync(dir);
 });
 
 // (fails before: yes — each append dropped the run's kept parse, so every page of a long running run read its whole
@@ -212,7 +213,7 @@ test("a long running run's file is never read whole while it runs, however many 
   assert.deepEqual(late, fresh.events("long", { since: 0, limit: 50000 })?.events);
   fresh.close();
   runs.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 // (fails before: yes — the log serialised each event for its file, and each viewer again for its client)
@@ -245,7 +246,7 @@ test("a live event is serialised once — for its file and every viewer that wri
     // An event read back (a replay) is not the one being delivered: it is serialised as it is asked for.
     assert.equal(eventJson(evt), real(evt));
     runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -312,5 +313,5 @@ test("the runs list and the run-exists check read nothing from the disk, and say
   assert.ok(!after.includes("past-b") && after.includes("fresh"));
   assert.deepEqual([runs.hasRun("past-b"), runs.hasRun("fresh")], [false, true]);
   runs.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });

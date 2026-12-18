@@ -12,13 +12,14 @@
 import "./helpers/clean-env.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { MemoryService } from "../src/memory-service.js";
 import { seedBudgetOf } from "../src/services/memory/index.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-p7-"));
 const UA = "opencode/1.0";
@@ -312,7 +313,7 @@ test("end to end: a new agent session is seeded from the ARCHIVE, not from the c
     assert.ok(rec4, `the SDK record says the archive was the source: ${JSON.stringify(app.usage.list(1)[0].changes).slice(-320)}`);
   } finally {
     await app.stop(); api.close();
-    for (let i = 0; i < 12; i++) { try { rmSync(appDir, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 200)); } }
+    for (let i = 0; i < 12; i++) { try { removeTreeSync(appDir); break; } catch { await new Promise((r) => setTimeout(r, 200)); } }
   }
 });
 
@@ -412,4 +413,4 @@ test("partial archive coverage is disclosed, not silently shortened", async () =
   } finally { svc.stop(); }
 });
 
-test("cleanup", () => { for (let i = 0; i < 12; i++) { try { rmSync(dir, { recursive: true, force: true }); break; } catch { /* Windows holds the db briefly */ } } });
+test("cleanup", () => { for (let i = 0; i < 12; i++) { try { removeTreeSync(dir); break; } catch { /* Windows holds the db briefly */ } } });

@@ -7,11 +7,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createRequire, syncBuiltinESMExports } from "node:module";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { BackupManager as BackupManagerClass } from "../src/services/memory/backup.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** The backups, their options as memory passes them (the module is not type-checked: its defaults would narrow them). */
 const BackupManager = /** @type {any} */ (BackupManagerClass);
@@ -43,7 +44,7 @@ const sha = (/** @type {string} */ file) => createHash("sha256").update(readFile
 // and config.yaml, and its check read each again)
 test("a backup's checksums are made and checked reading each file as a stream, never whole; the digests are a whole read's", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "filament-bk-stream-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeTreeSync(root));
   const folder = join(root, "memory");
   mkdirSync(join(folder, "mnemosyne"), { recursive: true });
   for (const f of [join(folder, "archive.db"), join(folder, "mnemosyne", "mnemosyne.db")]) {

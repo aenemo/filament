@@ -5,11 +5,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bundleSnapshot } from "../src/adapters/git/send.js";
 import { removeDirs } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 // (fails before: yes — the re-read of 11-11, its finding 12: only `filament-capture-*` was ever swept, and only by a
 // capture: a send's and a coming back's folder a crash left — a project's bundle each — stayed in the temp folder for good)
@@ -18,7 +19,7 @@ test("the temp folders a crash left — a send's, a capture's, a change coming b
   /** A folder in the temp folder, a bundle in it, last written `at` (seconds). @param {string} prefix @param {number | null} at */
   const left = (prefix, at) => {
     const d = mkdtempSync(join(tmpdir(), prefix));
-    t.after(() => rmSync(d, { recursive: true, force: true }));
+    t.after(() => removeTreeSync(d));
     writeFileSync(join(d, "copy.bundle"), "what a crash left\n");
     if (at) utimesSync(d, at, at);
     return d;
@@ -34,7 +35,7 @@ test("the temp folders a crash left — a send's, a capture's, a change coming b
   writeFileSync(join(dir, "src", "a.js"), "export const a = 1;\n");
   const b = await bundleSnapshot(dir, { machine: "m", project: "p" });
   assert.ok(b.ok && b.dir, b.ok ? "" : b.error);
-  t.after(() => b.ok && b.dir && rmSync(b.dir, { recursive: true, force: true }));
+  t.after(() => b.ok && b.dir && removeTreeSync(b.dir));
   // The sweep is not waited for by the send: a moment for it.
   for (let i = 0; i < 100 && stale.some((d) => existsSync(d)); i++) await new Promise((r) => setTimeout(r, 50));
   assert.deepEqual(stale.map((d) => existsSync(d)), [false, false, false], "a day old: swept");

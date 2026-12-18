@@ -3,12 +3,13 @@
 // its sibling archive tests: the Archive class itself is on the untyped list until its JSDoc lands.)
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive } from "../src/services/memory/archive.js";
 import { chainKeyForConversationId, messageHash, reattachBlocks } from "../src/services/memory/brain.js";
 import { startApp, fakeUpstream } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-fork-"));
 let seq = 0;
@@ -23,7 +24,7 @@ const open = () => {
 };
 after(() => {
   for (const a of opened) a.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 const user = (text) => ({ role: "user", content: [{ type: "text", text }] });

@@ -8,7 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { Writable } from "node:stream";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createEventBus } from "../src/services/events.js";
@@ -16,6 +16,7 @@ import { createRunLog } from "../src/services/runs.js";
 import { createLiveWords } from "../src/services/live-words.js";
 import { writeSse } from "../src/http/events.js";
 import { runRoutes } from "../src/http/admin/runs.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** The stream's `data:` frames, parsed. @param {string} text @returns {any[]} */
 const framesOf = (text) =>
@@ -97,6 +98,6 @@ test("the run events stream: the replay's first event after a words frame that f
   } finally {
     req.emit("close");
     runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });

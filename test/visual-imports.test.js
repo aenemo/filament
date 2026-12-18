@@ -8,7 +8,7 @@
 // (fails before: yes — an imported picture was an MCP call of an unknown server, and nothing drew it)
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive } from "../src/services/memory/archive.js";
@@ -22,6 +22,7 @@ import { FRAME_SCRIPT, frameDoc, htmlFile, svgFile } from "../src/ui/harness/lib
 import { alignEvents } from "../src/ui/harness/lib/labels.js";
 import { roundRows } from "../src/ui/harness/conversation/tools/render.js";
 import { stubDocument } from "./helpers/dom-stub.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-visual-imports-"));
 /** @type {Archive[]} */
@@ -38,7 +39,7 @@ after(() => {
       a.close();
     } catch {}
   }
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 const T0 = Date.parse("2026-10-01T09:00:00Z");

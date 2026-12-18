@@ -5,14 +5,15 @@
 // blocking — what they find is the same.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import fs, { mkdtempSync, rmSync, writeFileSync, utimesSync } from "node:fs";
+import fs, { mkdtempSync, writeFileSync, utimesSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runHand, changedSightings } from "../src/adapters/tools/hands.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "stale-async-"));
-after(() => rmSync(dir, { recursive: true, force: true }));
+after(() => removeTreeSync(dir));
 const later = (/** @type {string} */ p) => utimesSync(p, new Date(), new Date(Date.now() + 5_000));
 
 // (fails before: yes — 300 sightings took 300 synchronous stats, one after another)

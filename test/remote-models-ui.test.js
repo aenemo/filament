@@ -11,7 +11,7 @@
 // shows one read-only.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeH, textOf, buttonsOf } from "./helpers/fake-dom.js";
@@ -23,6 +23,7 @@ import { createMachineAgents } from "../desktop/lib/machine-agents.js";
 import { bindUi, state as runtimeState } from "../src/ui/runtime.js";
 import { upstreams as upstreamsPage } from "../src/ui/pages/destinations.js";
 import { fmt } from "../src/ui/lib/format.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const T0 = Date.parse("2026-11-08T12:00:00Z");
 const PRINT = `${"AB:".repeat(31)}CD`;
@@ -32,7 +33,7 @@ const settle = async () => {
 /** A data folder of its own, removed after. @param {import("node:test").TestContext} t */
 const folder = (t) => {
   const d = mkdtempSync(join(tmpdir(), "filament-models-ui-"));
-  t.after(() => rmSync(d, { recursive: true, force: true }));
+  t.after(() => removeTreeSync(d));
   return d;
 };
 /** Every node under `el` a test picks. @param {any} el @param {(n: any) => boolean} pick @returns {any[]} */

@@ -5,15 +5,16 @@
 // the same bytes a whole stringify gives.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DailyUsage } from "../src/services/daily-usage.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @type {string[]} */
 const made = [];
 after(() => {
-  for (const d of made) rmSync(d, { recursive: true, force: true });
+  for (const d of made) removeTreeSync(d);
 });
 const folder = () => {
   const d = mkdtempSync(join(tmpdir(), "daily-inc-"));

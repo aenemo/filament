@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/server.js";
@@ -76,7 +76,7 @@ before(async () => {
   // below reads discovered names, so the button is pressed once here, as he would press it once after setup.
   await (await fetch(`http://127.0.0.1:${shimPort}/api/models?refresh=1`)).json();
 });
-after(async () => { await app.stop(); fake.close(); rmSync(dataDir, { recursive: true, force: true }); });
+after(async () => { await app.stop(); fake.close(); removeTreeSync(dataDir); });
 
 test("hiddenModels keeps names out of the advertised list but they stay routable", async () => {
   const st = await (await fetch(`http://127.0.0.1:${shimPort}/api/state`)).json(); const cfg = st.config; const up = cfg.upstreams.find((u) => u.id === "router");
@@ -159,6 +159,7 @@ test("model lists are read from disk: a read never fetches; a forced refresh fet
 import { contextWindowWithSource } from "../src/core/pricing.js";
 import { fitVerdict } from "../src/core/autofit.js";
 import { discoveredWindows, dumpModelCache } from "../src/adapters/providers/http.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 test("window resolution: the operator's word, then the endpoint's, then the built-ins", () => {
   // built-in estimate for a well-known name, when nobody else said anything

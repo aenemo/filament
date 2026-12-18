@@ -4,7 +4,7 @@
 // prompt's sections and the freeze through a real loop turn are in system-prompt.test.js.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -26,6 +26,7 @@ import {
 } from "../src/app/agent/environment.js";
 import { HAND_TOOLS, bashDescription } from "../src/adapters/tools/hands.js";
 import { SHELL, POWERSHELL } from "../src/adapters/tools/shell.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @type {string[]} */
 const dirs = [];
@@ -37,7 +38,7 @@ const tmp = (/** @type {string} */ tag) => {
 after(() => {
   for (const d of dirs) {
     try {
-      rmSync(d, { recursive: true, force: true });
+      removeTreeSync(d);
     } catch {}
   }
 });

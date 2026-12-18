@@ -4,11 +4,12 @@
 // its own in its log as it starts; a run from the checkout reads as no build (desktop/lib/build-info.js).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { asBuild, BUILD_FILE, buildFacts, buildWords, readBuild, withBuildFile } from "../desktop/lib/build-info.js";
 import { distWin } from "../scripts/dist-win.mjs";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const read = (/** @type {string} */ f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
 const tmp = () => mkdtempSync(join(tmpdir(), "filament-build-info-"));
@@ -27,7 +28,7 @@ test("a build's facts: package.json's version, git's commit and subject, whether
     assert.equal(buildFacts({ root, git, now: NOW }).dirty, false, "all committed");
     assert.deepEqual(buildFacts({ root, git: () => null, now: NOW }), { version: "0.1.0", commit: "", subject: "", dirty: false, builtAt: NOW.toISOString() }, "no git");
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
 });
 
@@ -41,7 +42,7 @@ test("the file is there while electron-builder packs, and gone after — whateve
     assert.throws(() => withBuildFile(root, build, () => { throw new Error("electron-builder failed"); }), /electron-builder failed/);
     assert.equal(existsSync(file), false, "gone after a failed build too");
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
 });
 
@@ -59,7 +60,7 @@ test("dist:win packs the build's facts and leaves none in the checkout; electron
     assert.deepEqual(during, facts, "electron-builder saw them");
     assert.equal(existsSync(join(root, "desktop", BUILD_FILE)), false, "and the checkout keeps none");
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
   assert.match(read("electron-builder.yml"), /\n  - desktop\/\*\*\n/);
   assert.match(read(".gitignore"), /\n\/desktop\/build-info\.json\n/);
@@ -78,7 +79,7 @@ test("the app reads its own build; a checkout's run, a file that is no build's, 
     mkdirSync(join(dir, "empty"));
     assert.equal(readBuild(join(dir, "empty")), null);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
   assert.equal(readBuild(), null, "this checkout's desktop folder holds none");
 });

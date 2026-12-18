@@ -6,7 +6,7 @@
 // as cut, and the record, the run and the transcript say it was force-stopped.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +16,7 @@ import { archivedStubs } from "../src/ui/harness/conversation/tools/render.js";
 import { stopReached, runToForce, forceOutcome } from "../src/ui/harness/lib/stops.js";
 import { createEventBus } from "../src/services/events.js";
 import { createRunLog } from "../src/services/runs.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const HOOK = `node "${fileURLToPath(new URL("./fixtures/hook.mjs", import.meta.url))}"`;
 const toolUse = (/** @type {string} */ id, /** @type {string} */ name, /** @type {any} */ input) => ({ type: "tool_use", id, name, input });
@@ -47,7 +48,7 @@ describe("the run log's Force stop", () => {
       assert.match(String(/** @type {any} */ (runs.force("a1")).error), /has ended/);
     } finally {
       runs.close();
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 });

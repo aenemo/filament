@@ -8,7 +8,7 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp } from "./helpers/app.js";
@@ -22,6 +22,7 @@ import { foundAt } from "../desktop/lib/start.js";
 import { ownerlessWords } from "../src/ui/harness/settings/remote.js";
 import { safeEnv } from "../src/adapters/tools/hands.js";
 import { agentEnv } from "../src/adapters/agents/agent-process.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /**
  * A request over node:http, so the test sets every header itself.
@@ -60,7 +61,7 @@ describe("the owner key, read by the guards", () => {
   before(() => owner.listen(PORT));
   after(() => {
     owner.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 
   // (fails before: yes — there was no key: services/owner.js and guards.js `ownerOf` were not there)
@@ -145,7 +146,7 @@ describe("the owner key, read by the guards", () => {
       assert.match(told.join("\n"), /the owner key could not be written/);
       o.close();
     } finally {
-      rmSync(blocked, { recursive: true, force: true });
+      removeTreeSync(blocked);
     }
   });
 
@@ -264,7 +265,7 @@ describe("the owner key, through a real Filament", () => {
       listens("0.0.0.0");
       assert.deepEqual(["http://127.0.0.1:4567", "http://localhost:4567", "http://[::1]:4567"].map((u) => !!ownerHeaders(folder, u)[OWNER_HEADER]), [true, true, true]);
     } finally {
-      rmSync(folder, { recursive: true, force: true });
+      removeTreeSync(folder);
     }
     // Another program at a port this folder's Filament does not hold — the config's after a move, another account's —
     // is asked without it, whoever it says it is.

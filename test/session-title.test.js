@@ -5,13 +5,14 @@
 // `autoTitle` instead of sending its first message as the title, and its typed-name fallback skips command turns.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive, firstLineTitle } from "../src/services/memory/archive.js";
 import { firstMessageName } from "../src/ui/harness/lib/labels.js";
 import { sessionStartBody } from "../src/ui/harness/session-start.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const user = (/** @type {string} */ text) => ({ role: "user", content: [{ type: "text", text }] });
 
@@ -27,7 +28,7 @@ describe("the archive: a command's turn labels and names nothing", () => {
   };
   after(() => {
     for (const a of opened) a.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 
   test("the preview and the first user text come from the first message that reached the model", () => {
@@ -111,7 +112,7 @@ describe("end to end: /set first, then a message", () => {
   after(async () => {
     await shim.stop();
     await up.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   });
   /** @param {any} body */
   const create = async (body) => {

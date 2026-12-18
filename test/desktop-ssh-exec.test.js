@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { BEGAN, ENDED, KILL_GRACE_MS, OUTPUT_MAX, PROBE_PS, PROBE_SH, PS_LINE_MAX, SCRIPT_MAX, batchArgs, clixmlWords, commandOf, execWords, jsonIn, platformOf, probeSsh, psQuote, runEither, runSsh, shQuote, sshTerminal } from "../desktop/lib/ssh-exec.js";
 import { sshOwn } from "../desktop/lib/ssh-route.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** What a marked script for sh says around its command: that it began, then the command in a shell of its own, then its end and code — each with the run's mark. @param {string} m */
 const shHead = (m) => `printf '%s\\n' ${BEGAN}-${m} >&2\n(\n`;
@@ -285,7 +286,7 @@ else fail("unknown command " + script + "\n", 127);
       try {
         process.kill(Number(readFileSync(pid, "utf8")));
       } catch {}
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
   /** ssh, as the fake: the app's own arguments after its folder. */
   const spawn = (/** @type {string} */ _file, /** @type {string[]} */ args, /** @type {any} */ o) => {

@@ -10,7 +10,7 @@ import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { CONTENT_JSON, LOOK_MARK, TYPE_MODULES, joinModules, servedPage, typeServed, typeShell } from "../src/core/artifacts.js";
@@ -39,6 +39,7 @@ import { ARTIFACT_GUIDE, ARTIFACT_TOOL, artifactCall } from "../src/app/agent/ar
 import * as charts from "../src/ui/artifacts/charts.js";
 import { readsWords } from "../src/ui/harness/lib/artifacts.js";
 import { mockTimers } from "./helpers/clock.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** A moment the words name: 2027-01-15 08:00 UTC. */
 const NOW = Date.UTC(2027, 0, 15, 8, 0);
@@ -47,7 +48,7 @@ const uiText = (/** @type {string} */ p) => readFileSync(join(UI, ...p.split("/"
 
 const dirs = /** @type {string[]} */ ([]);
 after(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs) removeTreeSync(d);
 });
 const fresh = (/** @type {string} */ tag) => {
   const d = mkdtempSync(join(tmpdir(), `filament-dash-${tag}-`));

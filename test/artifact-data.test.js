@@ -17,11 +17,12 @@ import { PAGE_MARK, createArtifactsHandler } from "../src/http/artifacts.js";
 import { artifactView } from "../src/http/admin/artifacts.js";
 import { artifactCall } from "../src/app/agent/artifacts.js";
 import { until } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const NOW = Date.UTC(2027, 0, 15, 8, 0);
 const dirs = /** @type {string[]} */ ([]);
 after(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs) removeTreeSync(d);
 });
 
 /**

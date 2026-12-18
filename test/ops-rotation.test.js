@@ -6,10 +6,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire, syncBuiltinESMExports } from "node:module";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OpLog as OpLogClass } from "../src/services/oplog.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** The log, its options as the server passes them (the module is not type-checked: its defaults would narrow them). */
 const OpLog = /** @type {any} */ (OpLogClass);
@@ -45,7 +46,7 @@ const holding = (held) => {
 // generation before it was lost and one 20 MB generation of history was all that survived)
 test("a full operation log becomes .1 and the generations before it move down one: only the oldest kept one goes", async (t) => {
   const dir = scratch();
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeTreeSync(dir));
   const file = join(dir, "ops.jsonl");
   writeFileSync(file, "");
   truncateSync(file, MAX + 1); // past the limit without writing 20 MB
@@ -63,7 +64,7 @@ test("a full operation log becomes .1 and the generations before it move down on
 // empty and moved them down again at every operation after, until none was left)
 test("a log another program holds open takes the operations, every generation stays where it was, and it rotates at the first one once let go", async (t) => {
   const dir = scratch();
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeTreeSync(dir));
   const file = join(dir, "ops.jsonl");
   writeFileSync(file, "");
   truncateSync(file, MAX + 1);
@@ -89,7 +90,7 @@ test("a log another program holds open takes the operations, every generation st
 // nothing, and every reader of the log reads that ring)
 test("a restart fills the ring from the current file, then each rotated generation, newest first, up to keepLast", (t) => {
   const dir = scratch();
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeTreeSync(dir));
   const file = join(dir, "ops.jsonl");
   writeFileSync(`${file}.2`, lines("two", 5, 0));
   writeFileSync(`${file}.1`, lines("one", 4, 10));
@@ -108,7 +109,7 @@ test("a restart fills the ring from the current file, then each rotated generati
 // 100 MB behind it for operations it would not keep)
 test("a ring the current file fills reads no rotated generation", (t) => {
   const dir = scratch();
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeTreeSync(dir));
   const file = join(dir, "ops.jsonl");
   writeFileSync(`${file}.1`, lines("one", 4, 0));
   writeFileSync(file, lines("now", 12, 10));

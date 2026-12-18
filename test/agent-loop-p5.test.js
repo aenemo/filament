@@ -5,7 +5,7 @@
 // system prompt, skills offered by trigger. Pure pieces first, then the loop end to end against a scripted upstream.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,6 +13,7 @@ import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { SHELL } from "../src/adapters/tools/shell.js";
 import { globToRegExp, subjectsOf, ruleFor, rulesFrom, learnedRuleFor, permissionOf, describeRule, denialText } from "../src/app/agent/rules.js";
 import { hooksFor, parseHookOutput, runHook, describeHook } from "../src/app/agent/hooks.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const HOOK = `node "${fileURLToPath(new URL("./fixtures/hook.mjs", import.meta.url))}"`;
 
@@ -364,7 +365,7 @@ describe("Phase 5 mechanisms on a native session", () => {
     await shim.stop();
     await up.close();
     for (const dir of [shim.dataDir, root]) {
-      try { rmSync(dir, { recursive: true, force: true }); } catch {}
+      try { removeTreeSync(dir); } catch {}
     }
   });
   /** @param {any} [settings] */
@@ -639,6 +640,6 @@ describe("hooks, pure (HarnessV2 §5.6)", () => {
     assert.ok(after.ms < 1000, `${after.ms} ms`);
     assert.ok(!existsSync(late), "it never started");
     assert.match(describeHook(failed), /^turn-end .* → block \(exit 2, \d+ ms\) — tests failed: 1 of 3$/);
-    rmSync(cwd, { recursive: true, force: true });
+    removeTreeSync(cwd);
   });
 });

@@ -7,7 +7,7 @@
 // person stopped.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runHand, disposeBackgroundShells, peekShellExits, attendShells, onShellWake, wakeDue, shellsAttended, runningShellsOf } from "../src/adapters/tools/hands.js";
@@ -19,6 +19,7 @@ import { archivedStubs, movedResult } from "../src/ui/harness/conversation/tools
 import { transcriptTurns } from "../src/ui/harness/conversation/history.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 after(() => disposeBackgroundShells());
 const cwd = tmpdir();
@@ -151,7 +152,7 @@ describe("the run log's Background", () => {
       assert.match(/** @type {any} */ (runs.background("r1", "c1")).error, /the run has ended/);
       runs.close();
     } finally {
-      rmSync(dataDir, { recursive: true, force: true });
+      removeTreeSync(dataDir);
     }
   });
 });

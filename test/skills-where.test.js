@@ -7,11 +7,12 @@
 // place's layers once per skill; and a skill named `found` could not be opened, its page answered by the found list)
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSkillPlaces } from "../src/app/skill-places.js";
 import { startApp } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 describe("where a skill stands at every place", () => {
   /**
@@ -106,7 +107,7 @@ describe("a skill's where and its name through Filament", () => {
     await shim.stop();
     for (const dir of [shim.dataDir, root])
       try {
-        rmSync(dir, { recursive: true, force: true });
+        removeTreeSync(dir);
       } catch {}
   });
 

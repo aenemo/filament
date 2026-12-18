@@ -6,11 +6,12 @@
 // task started while the turn runs on another model starts on it.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createGraphRunner } from "../src/app/agent/graph-runner.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const CHILD = "You are a sub-agent run by Filament";
 
@@ -90,7 +91,7 @@ describe("through the app: a sub-agent the agent launches after it took another 
   after(async () => {
     await shim.stop();
     await up.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   });
 
   /** A request's newest message's text, its tool results' among it. @param {any} body */

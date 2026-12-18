@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRouter } from "../src/http/router.js";
@@ -16,6 +16,7 @@ import { MemoryService } from "../src/memory-service.js";
 import { world } from "./fixtures/memory-world.mjs";
 import { startApp } from "./helpers/app.js";
 import { mockTimers } from "./helpers/clock.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** One SSE block as `{ sse, data }`: the id it carried, its data parsed; a heartbeat is none. @param {string} block */
 const frameOf = (block) => {
@@ -99,7 +100,7 @@ function bare() {
     cfg,
     done: async () => {
       await svc.shutdown();
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     },
   };
 }

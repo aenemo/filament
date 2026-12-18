@@ -6,7 +6,7 @@
 // (fails before: yes — a task held words alone; no route took a file)
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SPACE_FILES, spaceFileName } from "../src/core/space.js";
@@ -14,6 +14,7 @@ import { SWEEP_AFTER_MS, createSpaceFiles, fileKindOf } from "../src/services/sp
 import { SPACE_BACK_MS, createSpaceStore } from "../src/services/spaces.js";
 import { spaceRoutes } from "../src/http/admin/spaces.js";
 import { createRouter } from "../src/http/router.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082", "hex");
 const YOU = /** @type {const} */ ({ kind: "you" });
@@ -24,7 +25,7 @@ const temp = () => {
   return d;
 };
 after(() => {
-  for (const d of temps) rmSync(d, { recursive: true, force: true });
+  for (const d of temps) removeTreeSync(d);
 });
 /** A file as a task holds it. @param {string} id @param {number} bytes */
 const fileRow = (id, bytes = 10) => ({ id, name: `${id}.txt`, kind: /** @type {const} */ ("text"), type: "text/plain; charset=utf-8", bytes, at: 1 });

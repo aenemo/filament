@@ -8,12 +8,13 @@
 // minute; the tools found on one PATH stand for a minute, an answer with folders unread only for a few seconds.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, delimiter } from "node:path";
 import * as environment from "../src/app/agent/environment.js";
 import { mockTimers } from "./helpers/clock.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const { pathToolsOf, captureEnvironment, environmentText, cachedCapture, createEnvironmentKeeper, ENVIRONMENT_VERSION } = environment;
 /** Every promise that can settle has, as the event loop's next turn finds them. */
@@ -50,7 +51,7 @@ const tmp = (name) => {
   return d;
 };
 after(() => {
-  for (const d of made) rmSync(d, { recursive: true, force: true });
+  for (const d of made) removeTreeSync(d);
 });
 
 // (fails before: yes — the folders were listed with readdirSync, one after another: a slow one held the loop until it

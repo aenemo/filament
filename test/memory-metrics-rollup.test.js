@@ -8,7 +8,7 @@
 // from the injection log on disk, served at GET /api/memory/metrics and drawn on Memory → Activity.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive } from "../src/services/memory/archive.js";
@@ -18,6 +18,7 @@ import { memoryMetrics, originGroup } from "../src/services/memory/metrics.js";
 import { memoryRoutes } from "../src/http/admin/memory.js";
 import { createRouter } from "../src/http/router.js";
 import { metricsView } from "../src/ui/lib/memory-metrics.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const DAY = 86400_000;
 const NOW = Date.UTC(2026, 10, 7, 12);
@@ -35,7 +36,7 @@ const withBrain = async (body) => {
   } finally {
     brain.stop();
     archive.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 };
 /** A claim filed, and its ref. @param {Archive} archive @param {string} text @param {any} [o] */

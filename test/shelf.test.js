@@ -6,7 +6,7 @@
 // by its path, and only the files the shelf lists are served.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -15,6 +15,7 @@ import { createArtifactStore } from "../src/services/artifacts.js";
 import { createArtifactsHandler } from "../src/http/artifacts.js";
 import { ARTIFACT_GUIDE } from "../src/app/agent/artifacts.js";
 import { PROMPT_VERSION } from "../src/app/agent/prompt.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const libs = shelf().libraries;
 
@@ -83,7 +84,7 @@ describe("the shelf", () => {
       assert.equal(ask(`${SHELF_AT}three@0.186/OrbitControls.js`).status, 200);
       for (const p of ["shelf.json", "README.txt", "../core/shelf.js", "%2e%2e/%2e%2e/server.js", "preact@11/nope.js"]) assert.equal(ask(`${SHELF_AT}${p}`).status, 404, p);
     } finally {
-      rmSync(d, { recursive: true, force: true });
+      removeTreeSync(d);
     }
   });
 

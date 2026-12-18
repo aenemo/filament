@@ -10,7 +10,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CliError, clientAt, readEvents } from "../src/services/machines/client.js";
@@ -23,13 +23,14 @@ import { responseHeaders } from "../src/core/wire/upstream-headers.js";
 import { createMachineAgents } from "../desktop/lib/machine-agents.js";
 import { pickRoute } from "../desktop/lib/machines.js";
 import { anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const MB = 1024 * 1024;
 const enc = new TextEncoder();
 /** A data folder of its own, removed after. @param {import("node:test").TestContext} t */
 const folder = (t) => {
   const d = mkdtempSync(join(tmpdir(), "filament-sec-wire-"));
-  t.after(() => rmSync(d, { recursive: true, force: true }));
+  t.after(() => removeTreeSync(d));
   return d;
 };
 /** Whether `p` settles within `ms`: its outcome, else "still waiting". @param {Promise<any>} p @param {number} ms */

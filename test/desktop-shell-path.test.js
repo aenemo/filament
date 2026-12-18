@@ -4,10 +4,11 @@
 // hangs leaves the app's own. The real shell's read runs where there is one (macOS, Linux).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loginShell, mergedPath, pathBetween, readShellPath, SHELL_PATH_MS } from "../desktop/lib/shell-path.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const MARK = "__FILAMENT_PATH__";
 
@@ -73,7 +74,7 @@ test("a PATH kept is given at once and the shell asked all the same, its answer 
     const other = await readShellPath({ ...o, env: { ...o.env, PATH: "/usr/bin" } });
     assert.deepEqual([other.path, other.fresh], ["/v4/bin", undefined], "started with another PATH: the shell first");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -103,6 +104,6 @@ test("a real login shell: its profile's PATH read past what the profile prints",
     assert.equal(r.shell, bash);
     assert.match(r.path, /^\/opt\/filament-test\/bin:/, r.why);
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    removeTreeSync(home);
   }
 });

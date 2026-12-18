@@ -9,7 +9,7 @@ import { toolGuide } from "../src/app/agent/tool-guides.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAgentTurns } from "../src/app/agent-inbox.js";
@@ -21,6 +21,7 @@ import { HAND_TOOLS } from "../src/adapters/tools/hands.js";
 import { THREAD_TOOL_THERE } from "../src/app/agent/thread-tool.js";
 import { anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
 import { asV116Tools, asV119Tools, asV122Tools } from "./helpers/words-then.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const sha = (/** @type {unknown} */ x) => createHash("sha256").update(JSON.stringify(x)).digest("hex");
 // The tools a Filament with no agents' machine sends, whole: main's, byte for byte (version 105's, pinned again as main's
@@ -302,7 +303,7 @@ describe("a loop turn: the store read as the turn's tools are built", () => {
     await up?.close();
     for (const dir of [shim?.dataDir, root]) {
       try {
-        if (dir) rmSync(dir, { recursive: true, force: true });
+        if (dir) removeTreeSync(dir);
       } catch {}
     }
   });

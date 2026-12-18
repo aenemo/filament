@@ -7,12 +7,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { Writable } from "node:stream";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createEventBus } from "../src/services/events.js";
 import { attachEventsStream, BACKLOG_BYTES } from "../src/http/events.js";
 import { createRunLog } from "../src/services/runs.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 test("subscribers get every event of their topic, then the wildcard ones, synchronously and in order", () => {
   const bus = createEventBus();
@@ -134,7 +135,7 @@ test("/api/events?only= sends those topics alone: another machine's desk hears h
 // (fails before: yes — a coding agent's question reached another machine's desk only at its next look)
 test("a coding agent's question that waits is said on `turns` by its chat and the ask's id, opened and settled, and so is the card an agent's turn waits on for a command on another machine; a lead's, one that does not wait or one with no id of its own is not", (t) => {
   const dataDir = mkdtempSync(join(tmpdir(), "llmshim-ask-events-"));
-  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  t.after(() => removeTreeSync(dataDir));
   const bus = createEventBus();
   /** @type {any[]} */
   const said = [];

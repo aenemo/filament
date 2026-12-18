@@ -6,10 +6,11 @@
 // the older server the registry lists.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AGY_FEED_URL, AGY_FEED_STALE_MS, agyProgram, checkRelease, createAgyFeed, feedTarget, withAgyFeed } from "../src/adapters/agents/agy-feed.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** Google's answer for Windows as it read on 11-22. */
 const RELEASE = {
@@ -99,7 +100,7 @@ test("the feed read for this computer, kept in the data folder and read back; st
     await other.refresh();
     assert.deepEqual([none.asked, other.stale(), other.view().release], [[], false, null]);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -145,7 +146,7 @@ test("laid over the registry: Antigravity's words and icon the registry's, its v
     const made = /** @type {any} */ (bare.view().agents.find((x) => x.id === "antigravity-acp"));
     assert.deepEqual([made.name, made.version, made.binary?.["windows-x86_64"]?.cmd], ["Google Antigravity", "1.5.14", "agy.exe"]);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -177,7 +178,7 @@ test("a copy gone stale whose read again fails says so on Antigravity's entry, i
     await down.refresh();
     assert.equal(/** @type {any} */ (down.view().agents[0]).unread, "Google's release feed couldn't be read (it answered 503)");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -200,6 +201,6 @@ test("Refresh reads both; a stale-only read reads the feed each hour and the reg
     // Off Windows, the program is the tarball's `antigravity`.
     assert.equal(/** @type {any} */ (over.view().agents[0]).binary["linux-x86_64"].cmd, "antigravity");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });

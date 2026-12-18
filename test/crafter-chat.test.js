@@ -6,7 +6,7 @@
 // adds its books and writes it in the open. A skill has one crafter chat: asked again, that one opens.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { craftCall, craftAtOf, CRAFT_TOOL } from "../src/app/agent/craft-tool.js";
@@ -14,6 +14,7 @@ import { crafterBrief, crafterTitle } from "../src/app/crafter-chats.js";
 import { noteFromMemory } from "../src/app/skill-from-memory.js";
 import { craftOf } from "../src/ui/harness/lib/craft.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @param {string} id @param {string} name @param {any} input */
 const toolUse = (id, name, input) => ({ type: "tool_use", id, name, input });
@@ -31,7 +32,7 @@ describe("the craft tool", () => {
   before(() => {
     dir = mkdtempSync(join(tmpdir(), "filament-craft-tool-"));
   });
-  after(() => rmSync(dir, { recursive: true, force: true }));
+  after(() => removeTreeSync(dir));
 
   test("only in a crafter chat; make once, then look and write — a SKILL.md written keeps the lines from memory", async () => {
     /** @type {Record<string, { skill: string | null }>} */
@@ -113,7 +114,7 @@ describe("a crafter chat through Filament", () => {
     await up.close();
     for (const d of [shim.dataDir, root])
       try {
-        rmSync(d, { recursive: true, force: true });
+        removeTreeSync(d);
       } catch {}
   });
 

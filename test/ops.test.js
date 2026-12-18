@@ -6,13 +6,14 @@
 // below rather than left to discipline.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, rmSync, existsSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OpLog, sanitizeDetail, OP_KIND_KEYS, OP_KINDS, NOISY_OP_KINDS, DEFAULT_OP_KINDS, WIRED_OP_KINDS } from "../src/ops.js";
 import { schemaAsJson } from "../src/schema.js";
 import { createApp } from "../src/server.js";
 import { defaultConfig } from "../src/config.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 // ---------------------------------------------------------------- the log itself
 
@@ -94,7 +95,7 @@ test("operations survive a restart via the JSONL log", async () => {
   writeFileSync(join(dir, "ops.jsonl"), `${lines[0]}\nnot json at all\n${lines[1]}\n`);
   const c = new OpLog({ dataDir: dir, options: { ops: { enabled: true, logFile: "ops.jsonl" } } });
   assert.equal(c.list({}).length, 2, "a corrupt line is skipped, not fatal");
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 test("the noisy kinds are recorded but hidden by default — the owner's choice, encoded", () => {
@@ -132,7 +133,7 @@ before(async () => {
   app = createApp({ dataDir, overrides: { port: 0 } });
   port = (await app.start()).port;
 });
-after(async () => { await app.stop(); rmSync(dataDir, { recursive: true, force: true }); });
+after(async () => { await app.stop(); removeTreeSync(dataDir); });
 
 const H = { "content-type": "application/json", "x-api-key": "k" };
 const getOps = async (qs = "") => (await (await fetch(`http://127.0.0.1:${port}/api/ops?${qs}`, { headers: H })).json());
@@ -491,5 +492,5 @@ test("the learner hook is forwarded by the service, so it survives a memory clos
     assert.ok(svc.learner && svc.learner !== first, "the learner was rebuilt by the reopen");
     svc.learner.onOp("learned from session y (idle): 3 notes", { sub: "done" });
     assert.equal(seen.length, 2, "and the rebuilt learner still routes to the same hook — this is what a boot-time assignment would lose");
-  } finally { await svc.shutdown(); rmSync(dir, { recursive: true, force: true }); }
+  } finally { await svc.shutdown(); removeTreeSync(dir); }
 });

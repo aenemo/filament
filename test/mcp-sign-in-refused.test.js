@@ -10,16 +10,17 @@
 // nothing of it was kept)
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSignInStore } from "../src/services/mcp-sign-ins.js";
 import { createMcpSignIns } from "../src/app/sessions/mcp-sign-in.js";
 import { createMcpList, rowLines, serviceName, signInLine, signInOf } from "../src/ui/harness/lib/mcp-list.js";
 import { fakeH, fakeDrawIn, textOf, buttonsOf } from "./helpers/fake-dom.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const root = mkdtempSync(join(tmpdir(), "filament-refused-"));
-after(() => rmSync(root, { recursive: true, force: true }));
+after(() => removeTreeSync(root));
 let dirs = 0;
 
 const MCP = "https://mcp.design.example/mcp";

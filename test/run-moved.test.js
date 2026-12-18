@@ -8,7 +8,7 @@
 // finish and every operation, a read a second while four agents worked)
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createEventBus } from "../src/services/events.js";
@@ -17,6 +17,7 @@ import { FOLD_TYPES } from "../src/ui/harness/lib/now.js";
 import { createNow } from "../src/ui/harness/now-list.js";
 import { fakeH, fakeDrawIn, textOf } from "./helpers/fake-dom.js";
 import { mockTimers } from "./helpers/clock.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /**
  * A run log on its own bus, with what the feed's `runs` topic was said.
@@ -28,7 +29,7 @@ function logged({ persist = false, dir = mkdtempSync(join(tmpdir(), "filament-ru
   const said = [];
   bus.subscribe("runs", (/** @type {any} */ p) => void said.push(p));
   const runs = createRunLog({ events: bus, dataDir: dir, config: () => ({ observability: { runEvents: { persist } } }) });
-  return { bus, runs, said, dir, done: () => (runs.close(), rmSync(dir, { recursive: true, force: true })) };
+  return { bus, runs, said, dir, done: () => (runs.close(), removeTreeSync(dir)) };
 }
 
 test("a run's start and end are said at once; a turn's standing at most once a beat, as it stands then; its words and output never", (t) => {

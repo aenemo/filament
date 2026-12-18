@@ -5,12 +5,13 @@
 // path, each in the sub-agent's first message after its brief. Against a scripted upstream and the fake coding agent.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAKE_ACP_AGENT, anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
 import { PROMPT } from "../src/app/agent/prompt.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** Three tiny pictures, told apart by their bytes. */
 const P1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
@@ -50,7 +51,7 @@ describe("attach on Filament's loop", () => {
   after(async () => {
     await shim.stop();
     await up.close();
-    for (const dir of [shim.dataDir, root]) rmSync(dir, { recursive: true, force: true });
+    for (const dir of [shim.dataDir, root]) removeTreeSync(dir);
   });
 
   // (fails before: yes — no picture of the person's reached a sub-agent, and attach was no field of the agent tool)
@@ -231,7 +232,7 @@ describe("attach on a coding agent's chat", () => {
   after(async () => {
     await shim.stop();
     await up.close();
-    for (const dir of [folder, logs, shim.dataDir]) rmSync(dir, { recursive: true, force: true });
+    for (const dir of [folder, logs, shim.dataDir]) removeTreeSync(dir);
   });
   const lines = (/** @type {string} */ file) => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
 

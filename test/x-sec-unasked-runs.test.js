@@ -5,7 +5,7 @@
 // ask. Each is said in words; with the grant on, they run as in the person's own chats.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AGENTS_ASK, createSubagentRegistry } from "../src/app/agent/subagents.js";
@@ -13,11 +13,12 @@ import { TASK_NOT_CHECKED, TASK_NOT_RUN } from "../src/app/agent/check.js";
 import { runAgentTurn } from "../src/app/agent/loop.js";
 import { toolSetFor } from "../src/app/agent/tools.js";
 import { createAgentPermits } from "../src/app/agent-permits.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @type {string[]} */
 const made = [];
 after(() => {
-  for (const d of made) rmSync(d, { recursive: true, force: true });
+  for (const d of made) removeTreeSync(d);
 });
 /** @param {string} name */
 const folder = (name) => {

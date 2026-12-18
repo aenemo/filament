@@ -6,7 +6,7 @@
 // while it works, one badge in its corner.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ranOnOf } from "../src/core/turn-facts.js";
@@ -21,6 +21,7 @@ import { ICONS } from "../src/ui/harness/lib/icons.js";
 import { createModelSelect, familyOn, modelTile } from "../src/ui/harness/composer/model.js";
 import { fakeH } from "./helpers/fake-dom.js";
 import { stubDocument } from "./helpers/dom-stub.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const mk = /** @type {any} */ (fakeH);
 
@@ -43,7 +44,7 @@ describe("the sessions list says what each chat's newest turn ran on", () => {
   const services = [];
   after(async () => {
     for (const s of services) { try { await s.shutdown(); } catch {} }
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 
   // (fails before: yes — the list's rows carried no `ranOn`)

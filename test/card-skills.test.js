@@ -4,11 +4,12 @@
 // invoked", and "a switch … on each skill asking load on demand vs load full in prompt").
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cardSkillsText, libraryFinder, readCardSkills } from "../src/app/agent/card-skills.js";
 import { SKILL_BODY_CAP } from "../src/app/agent/skills.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** A Library of skill folders, each a SKILL.md with its front matter and its text. @param {Record<string, { description: string, body: string }>} skills */
 function library(skills) {
@@ -21,7 +22,7 @@ function library(skills) {
     writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: ${s.description}\n---\n${s.body}`);
     byName.set(name.toLowerCase(), { name, path: dir });
   }
-  return { root, find: (/** @type {string} */ n) => byName.get(n.toLowerCase()) ?? null, done: () => rmSync(root, { recursive: true, force: true }) };
+  return { root, find: (/** @type {string} */ n) => byName.get(n.toLowerCase()) ?? null, done: () => removeTreeSync(root) };
 }
 
 // (fails before: yes — no card carried a skill)

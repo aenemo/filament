@@ -7,13 +7,14 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FILAMENT_PORT, LOCAL_PORTS, RETRY_MAX_MS, RETRY_MS, aliasOf, createTunnels, freePort, listSsh, localOf, sshArgs, sshAsked, sshCli, sshHostOf, sshOwn, sshWords, staleOf } from "../desktop/lib/ssh-route.js";
 import { batchArgs, sshTerminal } from "../desktop/lib/ssh-exec.js";
 import { MACHINES_FILE, addMachine, pickRoute, readKept, routeOf } from "../desktop/lib/machines.js";
 import { checkMachine } from "../desktop/lib/add-machine.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const ROUTE = Object.freeze({ kind: "ssh", url: "http://127.0.0.1:5555", alias: "filtest", port: 20300 });
 
@@ -128,7 +129,7 @@ describe("the address", () => {
       assert.ok(runs.tunnel.localforward?.includes("[127.0.0.1]:45555 [127.0.0.1]:20300"), "the tunnel's own forward stands");
       for (const k of /** @type {const} */ (["batch", "terminal"])) assert.deepEqual([runs[k].localforward, runs[k].remoteforward, runs[k].dynamicforward], [undefined, undefined, undefined], `${k}: none of the config's forwards`);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 

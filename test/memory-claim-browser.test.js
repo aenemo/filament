@@ -5,11 +5,12 @@
 // each with the claims it rests on (M6-D3); and their routes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, unlinkSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONFIDENCE_GATE } from "../src/services/memory/brain.js";
 import { world, adminCall } from "./fixtures/memory-world.mjs";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const RELEASE = "How to cut a release: 1. `npm version patch` 2. `git push --follow-tags` 3. `npm publish`";
 
@@ -227,7 +228,7 @@ test("a claim's files on its card: one changed is said and less sure, one gone i
       assert.deepEqual(line?.flags, ["file changed since"], JSON.stringify(d.sections));
     });
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 

@@ -9,7 +9,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { subscribe, unsubscribe } from "node:diagnostics_channel";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -17,6 +17,7 @@ import { SPAWN_CHANNEL } from "../src/adapters/git/spawn-pool.js";
 import { baseEnv, git, gitProgram } from "../src/adapters/git/snapshot.js";
 import { changedFiles } from "../src/adapters/git/worktree.js";
 import { NODE, SELF, selfEnv } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** The launcher the PATH names, and the real git beside it — or null where the PATH's git is not that launcher. */
 const place = (() => {
@@ -42,7 +43,7 @@ const made = [];
 after(() => {
   for (const d of made)
     try {
-      rmSync(d, { recursive: true, force: true });
+      removeTreeSync(d);
     } catch {}
 });
 /** @param {string} what */

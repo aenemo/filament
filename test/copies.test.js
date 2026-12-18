@@ -5,18 +5,19 @@
 // alone.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, parse, sep } from "node:path";
 import { createDevices } from "../src/services/devices.js";
 import { COPIES, GRACE_MS, IDLE_MS, copiesRootOf, createCopies, folderKeyOf, folderName } from "../src/services/copies.js";
 import { agentFolderRefusal, copiesRefusal } from "../src/http/admin/remote.js";
 import { addedFoldersOf, folderVerdict, newFolderRefusal } from "../src/app/agent/turn.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @param {import("node:test").TestContext} t @param {string} name */
 const folder = (t, name) => {
   const d = mkdtempSync(join(tmpdir(), `filament-copies-${name}-`));
-  t.after(() => rmSync(d, { recursive: true, force: true }));
+  t.after(() => removeTreeSync(d));
   return d;
 };
 
@@ -413,7 +414,7 @@ test("a let-go: what works in a copy is told and waited for while its folder is 
     removeFolder: async (f) => {
       tried.push(f);
       if (held && (held === f || held.startsWith(`${f}${sep}`))) throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
-      rmSync(f, { recursive: true, force: true });
+      removeTreeSync(f);
     },
   });
   /** @type {string[]} */
@@ -488,7 +489,7 @@ test("a let-go is kept from its start: a Filament stopped before its folders wen
   const one = copies.take(box.agents, "p");
   assert.ok(one.ok);
   copies.release(one.copy.id);
-  rmSync(one.copy.folder, { recursive: true, force: true });
+  removeTreeSync(one.copy.folder);
   const again = copies.take(box.agents, "p", { fresh: true });
   assert.ok(again.ok);
   assert.equal(again.copy.folder, join(root2, "From Build box", "p", "2"));
@@ -512,7 +513,7 @@ test("a copies.json that cannot be read for another reason than its words is lef
   assert.equal(no.ok, false);
   assert.match(no.ok ? "" : no.why, /the copies' list could not be read/);
   assert.equal(readdirSync(data).some((n) => n.startsWith("copies.json.unreadable")), false, "not set aside");
-  rmSync(join(data, "copies.json"), { recursive: true });
+  removeTreeSync(join(data, "copies.json"));
   await copies.sweep();
   const yes = copies.take(pc.agents, "p");
   assert.ok(yes.ok, "read again at the sweep");

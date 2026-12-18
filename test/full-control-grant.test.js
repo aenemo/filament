@@ -6,7 +6,7 @@
 // device runs here stops, as `agents` off stops it, and another pill moved stops nothing.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startTwoMachines } from "./helpers/two-machines.js";
@@ -14,6 +14,7 @@ import { anthropicReply, fakeUpstream } from "./helpers/app.js";
 import { pinnedFetch } from "../src/cli/pinned.js";
 import { GRANTS, UNREAD_DEVICE, createDevices, fullControl, grantEnds, heldGrant } from "../src/services/devices.js";
 import { removeDirs, scaledMs } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const JSON_TYPE = { "content-type": "application/json" };
 const OFF = { agents: false, copies: false, models: false, browser: false, unasked: false, codingAgents: false, full: false };
@@ -68,7 +69,7 @@ test("the store: Full control off by default, kept only with Agents, never carri
     assert.deepEqual(["unasked", "codingAgents", "agents"].map((g) => heldGrant(devices.get(again.device.id), /** @type {any} */ (g))), [false, false, false], "revoked: no grant held");
     assert.equal(heldGrant(null, "unasked"), false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 

@@ -6,7 +6,7 @@
 // outside folder, a write, a program it does not know.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, existsSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, existsSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
@@ -15,6 +15,7 @@ import { runAgentTurn } from "../src/app/agent/loop.js";
 import { PROMPT } from "../src/app/agent/prompt.js";
 import { SHELL } from "../src/adapters/tools/shell.js";
 import { MODES } from "../src/ui/harness/composer/mode.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const WHY = "output into a file: only /dev/null reads nothing back";
 const OUT = "../x.txt is outside the working folder";
@@ -231,7 +232,7 @@ describe("reading commands end to end", { skip: SHELL.kind === "cmd" ? "cmd.exe 
     await shim.stop();
     await up.close();
     for (const dir of [shim.dataDir, root]) {
-      try { rmSync(dir, { recursive: true, force: true }); } catch {}
+      try { removeTreeSync(dir); } catch {}
     }
   });
   /** @param {any} settings */

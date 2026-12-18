@@ -12,12 +12,13 @@
 // tail (tool-tail.test.js); one that takes it only as its next message is read here through `reach`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createEventBus } from "../src/services/events.js";
 import { createRunLog } from "../src/services/runs.js";
 import { createLaunchTurn } from "../src/app/agent-launch.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const STEP = "Waited 0 s: the developer sent you a message — Filament hands it to you next.";
 const REPLY = "Waited 0 s: the developer sent you a message, and it reaches you only as your next message: end your reply now — Filament's sub-agents keep running, and Filament wakes you with it.";
@@ -48,7 +49,7 @@ const setUp = (reachOf) => {
   const wait = async (seconds) => (await turn.call("wait", { seconds }, { patienceMs: 120_000 })).text;
   const done = () => {
     runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   };
   return { turn, mb, due, door, say, wait, done, reach };
 };

@@ -6,7 +6,7 @@
 // it plain after.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs, { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -17,6 +17,7 @@ import { EXIT } from "../src/services/machines/client.js";
 import { REMOTES_FILE, connectTo, machineAt, readRemotes } from "../src/services/machines/remotes.js";
 import { pairLinks } from "../src/http/admin/remote.js";
 import { isSealed, seal } from "../src/services/config/secrets.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** The file as it is on disk. @param {string} dataDir */
 const fileOf = (dataDir) => readFileSync(join(dataDir, REMOTES_FILE), "utf8");
@@ -126,7 +127,7 @@ test("a token is sealed as the data folder's secrets are: one plain is sealed on
     assert.ok(fileOf(plain).includes("fdt_plain"));
     assert.equal(existsSync(join(plain, "secret.key")), false, "no key made where nothing is sealed");
   } finally {
-    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+    for (const d of dirs) removeTreeSync(d);
   }
 });
 
@@ -165,7 +166,7 @@ test("a read seals a plain token only where remotes.json is still as it read it:
   } finally {
     fs.writeFileSync = real;
     syncBuiltinESMExports();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -265,7 +266,7 @@ test("connectTo: a machine at a new address that says a kept machine's id takes 
       assert.deepEqual(readRemotes(dir).map((r) => r.url), [NEW], String(keptId));
     }
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -354,6 +355,6 @@ test("connectTo: the token a claim hands out goes to the address it was claimed 
       await refused(stub({ keptId, newStatus: 403 }), /does not know the device kept for it/);
     }
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });

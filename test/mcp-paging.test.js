@@ -12,13 +12,14 @@
 //      timeout note are appended AFTER the cut.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pageResult, McpToolServer, DEFAULT_PAGE_LINES, DEFAULT_PAGE_CHARS } from "../src/mcp-server.js";
 import { RESULT_BUDGET_BYTES } from "../src/adapters/tools/hands.js";
 import { LocalHands } from "../src/local-hands.js";
 import { SCHEMAS } from "../src/schema.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 // The module's defaults must be the schema's defaults: a drift would make the number the dashboard shows a lie about
 // what actually happens, and nothing else would catch it because both files look correct on their own.
@@ -509,7 +510,7 @@ test("Grep searches where the agent says, outside the project folder too", async
     writeFileSync(join(outside, "far.txt"), "needle\n");
     assert.equal(await makeServer().call("Grep", { pattern: "needle", path: outside }, ctx({}), {}), join(outside, "far.txt"));
   } finally {
-    rmSync(outside, { recursive: true, force: true });
+    removeTreeSync(outside);
   }
 });
 
@@ -529,4 +530,4 @@ test("a failed tool call still reports the error, not a page of it", async () =>
   await assert.rejects(() => srv.call("Nope", {}, ctx({})), /unknown tool/);
 });
 
-test("cleanup", () => { rmSync(dir, { recursive: true, force: true }); });
+test("cleanup", () => { removeTreeSync(dir); });

@@ -4,13 +4,14 @@
 // /api/clones finding this machine's clones of a repository among its projects' and its chats' folders.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { arch, availableParallelism, release, tmpdir, totalmem } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { execFileSync } from "node:child_process";
 import { cloneOf, remoteKey, remoteOf, withoutCredentials } from "../src/adapters/git/inspect.js";
 import { SHELL, POWERSHELL } from "../src/adapters/tools/shell.js";
 import { startApp } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 /** @param {string} cwd @param {string[]} args */
@@ -125,7 +126,7 @@ describe("this machine's facts and its clones of a repository", { skip: !hasGit 
     shim = await startApp({ memory: true });
     const archive = /** @type {any} */ (shim.app).memory.archive;
     for (const k of ["project", "origin", "other", "plain", "gone"]) archive.ensureProject(at[k]);
-    rmSync(at.gone, { recursive: true, force: true });
+    removeTreeSync(at.gone);
     // Chats: one in a clone of its own, one in its own, one in a folder inside the project's clone.
     for (const cwd of [at.chat, at.fork, join(at.project, "src")]) {
       const r = await shim.api("/api/sessions", { method: "POST", body: { cwd } });
@@ -134,7 +135,7 @@ describe("this machine's facts and its clones of a repository", { skip: !hasGit 
   });
   after(async () => {
     await shim?.stop();
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   });
 
   test("/api/state says this machine's system, architecture, kernel, shells, path separator, CPUs and memory", async () => {

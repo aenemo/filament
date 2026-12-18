@@ -4,20 +4,21 @@
 // its calls, and the table of how models did; then the archive's table, memory's writes and reads; then end to end.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DID, OUTCOME_DAYS, addSpent, callSpend, callsIn, callsOf, countCalls, didOf, endedOf, median, outcomeTable, pricedSum, runsTests } from "../src/services/memory/outcomes.js";
 import { endedParts, spanWords, usdWords } from "../src/ui/lib/outcomes.js";
 import { Archive, SCHEMA_VERSION } from "../src/services/memory/archive.js";
 import { adminCall, world } from "./fixtures/memory-world.mjs";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-outcomes-"));
 /** @type {Archive[]} */
 const opened = [];
 after(() => {
   for (const a of opened) a.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 const DAY = 86_400_000;
 const counts = (/** @type {any} */ o = {}) => ({ tests: 0, edited: 0, ran: 0, delegated: 0, read: 0, other: 0, ...o });

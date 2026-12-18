@@ -9,12 +9,13 @@
 // the machine (a fixed 20 ms landed at a 28 ms preview's end).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { compose } from "../src/app/sessions/compose.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const TURNS = 20;
 const reply = (/** @type {number} */ n) => `Answer ${n}. ${"The reply goes over what the file says, line by line, at some length. ".repeat(1200)}`;
@@ -54,7 +55,7 @@ after(async () => {
   await shim.stop();
   await up.close();
   for (const dir of [shim.dataDir, root]) {
-    try { rmSync(dir, { recursive: true, force: true }); } catch {}
+    try { removeTreeSync(dir); } catch {}
   }
 });
 

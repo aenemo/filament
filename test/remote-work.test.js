@@ -15,6 +15,7 @@ import { removeDirs, until } from "./helpers/wait.js";
 import { createMachines } from "../src/services/machines/index.js";
 import { PLACED_MS, WORK_REF_PREFIX, createRemoteWork } from "../src/app/remote-work.js";
 import { bundleHeaderOf, bundleSnapshot } from "../src/adapters/git/send.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const JSON_TYPE = { "content-type": "application/json" };
 
@@ -320,7 +321,7 @@ test("Run on between two Filaments: asked first, sent with its uncommitted work,
 // (fails before: yes — nothing said that Git LFS's files stay here)
 test("Run on asks before a repository whose files Git LFS keeps goes, and its yes holds after", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "filament-remote-work-lfs-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeTreeSync(dir));
   gitIn(dir, "init", "-q");
   writeFileSync(join(dir, ".gitattributes"), "*.psd filter=lfs diff=lfs merge=lfs -text\n");
   writeFileSync(join(dir, "art.psd"), "version https://git-lfs.github.com/spec/v1\noid sha256:0\nsize 1\n");
@@ -340,7 +341,7 @@ test("Run on asks before a repository whose files Git LFS keeps goes, and its ye
     },
   };
   const data = mkdtempSync(join(tmpdir(), "filament-remote-work-data-"));
-  t.after(() => rmSync(data, { recursive: true, force: true }));
+  t.after(() => removeTreeSync(data));
   const s = createRemoteWork({ dataDir: data, remote: /** @type {any} */ (remote) });
   /** @type {any} */
   let ask = null;
@@ -355,7 +356,7 @@ test("Run on asks before a repository whose files Git LFS keeps goes, and its ye
 test("Run on's ask names the first files in no commit and counts them all; its yes holds for every one of them", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "filament-remote-work-many-"));
   const data = mkdtempSync(join(tmpdir(), "filament-remote-work-data-"));
-  t.after(() => (rmSync(dir, { recursive: true, force: true }), rmSync(data, { recursive: true, force: true })));
+  t.after(() => (removeTreeSync(dir), removeTreeSync(data)));
   gitIn(dir, "init", "-q");
   let untracked = Array.from({ length: 6000 }, (_, i) => `Library/cache-${String(i).padStart(5, "0")}.bin`);
   let sends = 0;
@@ -399,7 +400,7 @@ test("Run on's ask names the first files in no commit and counts them all; its y
 // (fails before: yes — the ask came once the whole bundle was built, so a question cost a bundle and a no threw it away)
 test("a send's ask comes before its bundle, with what git keeps of what goes", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "filament-remote-work-ask-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeTreeSync(dir));
   gitIn(dir, "init", "-q");
   writeFileSync(join(dir, "a.txt"), "a\n".repeat(5000));
   gitIn(dir, "add", "-A");
@@ -431,7 +432,7 @@ test("a send's ask comes before its bundle, with what git keeps of what goes", a
     },
   });
   assert.ok(outer.ok && inner?.ok, JSON.stringify({ outer, inner }));
-  t.after(() => [outer, inner].forEach((b) => b.dir && rmSync(b.dir, { recursive: true, force: true })));
+  t.after(() => [outer, inner].forEach((b) => b.dir && removeTreeSync(b.dir)));
   assert.notEqual(outer.commit, inner.commit);
   assert.deepEqual((await bundleHeaderOf(String(outer.file)))?.heads.map((h) => h.sha), [outer.commit], "its yes sends what it asked about");
   assert.deepEqual(outer.untracked, ["loose.txt"]);
@@ -462,7 +463,7 @@ test("a bring back the folder will not take is said as that failure, with no cho
   const dir = mkdtempSync(join(tmpdir(), "filament-remote-work-fail-"));
   const data = mkdtempSync(join(tmpdir(), "filament-remote-work-data-"));
   const locked = join(dir, "z.txt");
-  t.after(() => (existsSync(locked) && chmodSync(locked, 0o644), rmSync(dir, { recursive: true, force: true }), rmSync(data, { recursive: true, force: true })));
+  t.after(() => (existsSync(locked) && chmodSync(locked, 0o644), removeTreeSync(dir), removeTreeSync(data)));
   gitIn(dir, "init", "-q");
   writeFileSync(join(dir, "a.txt"), "a\n");
   writeFileSync(locked, "z\n");
@@ -507,7 +508,7 @@ test("a bring back the folder will not take is said as that failure, with no cho
 test("past the most records kept, the oldest brought back or gone goes; a record still in use never does", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "filament-remote-work-trim-"));
   const data = mkdtempSync(join(tmpdir(), "filament-remote-work-data-"));
-  t.after(() => (rmSync(dir, { recursive: true, force: true }), rmSync(data, { recursive: true, force: true })));
+  t.after(() => (removeTreeSync(dir), removeTreeSync(data)));
   gitIn(dir, "init", "-q");
   writeFileSync(join(dir, "a.txt"), "a\n");
   gitIn(dir, "add", "-A");
@@ -562,7 +563,7 @@ test("a workspace that expired during a restart releases its refs once the archi
 test("a record whose chat is never named goes with its ref once its copy there waits for a chat no more, after a restart too; one named stays", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "filament-remote-work-lapse-"));
   const data = mkdtempSync(join(tmpdir(), "filament-remote-work-data-"));
-  t.after(() => (rmSync(dir, { recursive: true, force: true }), rmSync(data, { recursive: true, force: true })));
+  t.after(() => (removeTreeSync(dir), removeTreeSync(data)));
   gitIn(dir, "init", "-q");
   writeFileSync(join(dir, "a.txt"), "a\n");
   gitIn(dir, "add", "-A");

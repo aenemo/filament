@@ -14,6 +14,7 @@ import { spawn as spawnChild, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const ALIAS = "me@box";
 const ID = "m-box";
@@ -454,7 +455,7 @@ test("authorized_keys, by a real sh: the key added once, on a line of its own af
     assert.equal(failed.stdout, "", "never said added");
     assert.match(failed.stderr, /This computer's key is not added there: .*authorized_keys could not be written\./);
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    removeTreeSync(home);
   }
 });
 
@@ -654,7 +655,7 @@ test("this computer's public key, ed25519's first, read as a line", () => {
     writeFileSync(join(home, ".ssh", "id_ed25519.pub"), "-----BEGIN OPENSSH PRIVATE KEY-----\n");
     assert.equal(publicKeyHere(home), "ssh-rsa AAAAB3Nza me@desk", "a file that holds no public key is none");
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    removeTreeSync(home);
   }
 });
 
@@ -839,7 +840,7 @@ test("a Windows host, its scripts run by a real Windows PowerShell: every step d
     assert.equal(JSON.parse(readFileSync(state, "utf8")).codes, 1, "no code made again");
   } finally {
     server.close();
-    rmSync(home, { recursive: true, force: true });
+    removeTreeSync(home);
   }
 });
 
@@ -869,7 +870,7 @@ test("a Windows host's key, by a real Windows PowerShell: added once, on a line 
     assert.equal(failed.stdout.trim(), "", "never said added");
     assert.match(failed.stderr, /This computer's key is not added there: /);
   } finally {
-    rmSync(home, { recursive: true, force: true });
+    removeTreeSync(home);
   }
 });
 
@@ -888,6 +889,6 @@ test("a Windows host's administrator's key with no %ProgramData%\\ssh, by a real
     assert.ok(r.stderr.includes(`This computer's key is not added there: ${join(data, "ssh")} is not there: Windows' OpenSSH server keeps its host keys and settings there, so another SSH server lets you in: add this computer's key where that one reads keys\r\n`), r.stderr);
     assert.equal(existsSync(join(data, "ssh")), false, "nothing made");
   } finally {
-    rmSync(data, { recursive: true, force: true });
+    removeTreeSync(data);
   }
 });

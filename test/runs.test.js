@@ -4,13 +4,14 @@
 // admin rows against a real app.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import fs, { mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync, utimesSync, readdirSync } from "node:fs";
+import fs, { mkdtempSync, readFileSync, writeFileSync, existsSync, utimesSync, readdirSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createEventBus } from "../src/services/events.js";
 import { createRunLog, RUN_EVENT_FIELDS, RUN_EVENT_TYPE_LIST } from "../src/services/runs.js";
 import { startApp, parseSse } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const scratch = () => mkdtempSync(join(tmpdir(), "filament-runs-"));
 const knobs = (over = {}) => () => ({ observability: { runEvents: { persist: true, retentionDays: 7, maxPerRun: 100, keepRuns: 50, ...over } } });
@@ -41,7 +42,7 @@ describe("run log: numbering and gaps", () => {
     assert.ok(a.events[1].seq > a.events[0].seq, "the bus seq rides along");
     assert.equal(a.events[0].runId, "a");
     runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 
   test("a ring that dropped older events reports the first number it can still serve instead of skipping silently", () => {
@@ -61,7 +62,7 @@ describe("run log: numbering and gaps", () => {
     assert.equal(inside.gap, null);
     assert.equal(inside.events[0].n, 61);
     runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 });
 
@@ -96,7 +97,7 @@ describe("run log: persistence", () => {
     assert.equal(page.gap, null);
     assert.ok(again.listRuns().some((r) => r.id === "p1"));
     again.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 
   // (fails before: yes — the bug hunt of 10-30, L3: a run file the disk listed but would not stat as the log started —
@@ -130,7 +131,7 @@ describe("run log: persistence", () => {
     const listed = again.listRuns().find((r) => r.id === "held1");
     assert.ok(listed && listed.startedAt > 0, "and listed by its file's time");
     again.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 
   test("the file fills what the ring dropped, so a viewer asking from 0 gets everything and no gap", () => {
@@ -144,7 +145,7 @@ describe("run log: persistence", () => {
     assert.equal(page.events.length, 150);
     assert.equal(page.events[0].n, 1);
     runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 
   test("with persistence off nothing is written and a dropped prefix is an announced gap", async () => {
@@ -155,7 +156,7 @@ describe("run log: persistence", () => {
     await runs.settled();
     assert.equal(existsSync(join(dir, "runs", "m.jsonl")), false);
     runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 });
 
@@ -183,7 +184,7 @@ describe("run log: subscription, ends, sweep, operations", () => {
     bus.publish("run:s", { type: "e" });
     assert.deepEqual(seen, [3, 4]);
     runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 
   test("endRun is idempotent and a start after events keeps the numbering", () => {
@@ -210,7 +211,7 @@ describe("run log: subscription, ends, sweep, operations", () => {
     );
     assert.equal(runs.endRun("nope"), null);
     runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 
   test("the sweep removes files past retention and leaves a running run alone", async () => {
@@ -228,7 +229,7 @@ describe("run log: subscription, ends, sweep, operations", () => {
     assert.equal(removed, 1);
     assert.deepEqual(readdirSync(join(dir, "runs")), ["live.jsonl"]);
     runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 
   test("operations carry counts and ids only — never a payload", () => {
@@ -246,7 +247,7 @@ describe("run log: subscription, ends, sweep, operations", () => {
     assert.equal(ours[1].detail.events, 3);
     assert.equal(ours[1].ref.requestId, "o");
     runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 });
 
@@ -271,7 +272,7 @@ describe("run log: the edges the viewer will hit", () => {
     utimesSync(join(dir, "runs", "old.jsonl"), ancient, ancient);
     assert.equal(await again.sweep(), 1, "an ended run's file is swept even after someone looked at it");
     again.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 
   test("a producer that reuses an id after a restart continues the numbering instead of overlapping the file", async () => {
@@ -290,7 +291,7 @@ describe("run log: the edges the viewer will hit", () => {
     assert.equal(page.run.status, "running", "the new start makes the run live again");
     assert.equal(page.gap, null);
     second.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 
   test("a malformed or truncated line in the file is skipped; the rest is served", async () => {
@@ -306,7 +307,7 @@ describe("run log: the edges the viewer will hit", () => {
     assert.ok(page);
     assert.deepEqual(page.events.map((e) => e.type), ["run-start", "run-end"]);
     again.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 
   // (fails before: yes — the 10-29 speed pass: a run's file was parsed whole at every read once it grew, so a long
@@ -346,7 +347,7 @@ describe("run log: the edges the viewer will hit", () => {
     assert.deepEqual(types(), [[1, "run-start"], [2, "run-end"], [3, "note"], [4, "note"]], "the cut line once whole, once");
     assert.equal(again.getRun("long")?.events, 4);
     again.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 
   test("a failing append or a throwing op recorder never reaches the producer's publish", () => {
@@ -370,7 +371,7 @@ describe("run log: the edges the viewer will hit", () => {
     assert.equal(page.events.length, 7, "the run lives on in memory");
     assert.equal(page.run.persisted, false);
     runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 
   test("the mailbox: a waiting decision window wakes on the first message, an empty one elapses to []", async () => {
@@ -400,7 +401,7 @@ describe("run log: the edges the viewer will hit", () => {
     assert.deepEqual([long.ok && long.message.text.length, long.ok && long.message.text.endsWith("END")], [12_003, true], "a note goes whole");
     assert.equal(/** @type {any} */ ((runs.events("m", { since: 0 })?.events || []).at(-1)).text.length, 12_003, "and the run's log has all of it");
     runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 
   // (fails before: yes — the mailbox took words only: a picture sent while a turn ran had nowhere to go, so the page
@@ -439,7 +440,7 @@ describe("run log: the edges the viewer will hit", () => {
       assert.equal(runs.mailbox("p").size(), 0, "a refused message is not queued");
     } finally {
       runs.close();
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -469,7 +470,7 @@ describe("run log: the edges the viewer will hit", () => {
     } finally {
       await runs.close();
       await none.close();
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -510,7 +511,7 @@ describe("run log: the edges the viewer will hit", () => {
     assert.ok(evts.findIndex((e) => e.type === "steer-unread") < evts.findIndex((e) => e.type === "run-end"), "before run-end");
     assert.equal(late.mailbox("v").size(), 0);
     late.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 
   // (fails before: no — a guard the mutation pass asked for: no message another kind's stood before the one a pick
@@ -544,7 +545,7 @@ describe("run log: the edges the viewer will hit", () => {
     const how = (runs.events("p", { since: 0 })?.events || []).filter((e) => e.type === "steer-read").slice(2).map((e) => /** @type {any} */ (e).after);
     assert.deepEqual(how, [true, undefined], "the event says the one that ran next, and nothing of one taken into the turn");
     runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 
   // (fails before: yes — `next` took no pick: any message ended the wait, and at once while any stood queued, so a
@@ -575,7 +576,7 @@ describe("run log: the edges the viewer will hit", () => {
     assert.equal(ended, 2, "the run's end ends a wait, with a pick or without");
     await box.next(words);
     runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 
   // (fails before: yes — an outgoing turn could still read notes waiting for the selected model)
@@ -712,7 +713,7 @@ describe("run log: the edges the viewer will hit", () => {
     assert.deepEqual(said("c"), [["steer-sent", [n.message.id]]]);
     assert.equal(runs.editSteer("nobody", "x", { text: "y" }).ok, false);
     runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 
   test("a question the run waits on: settled once by an answer that fits it, by its signal, or by the run's end (AC2-4)", async () => {
@@ -739,7 +740,7 @@ describe("run log: the edges the viewer will hit", () => {
     assert.equal(await runs.awaitAnswer("nope", "q1"), null);
     assert.deepEqual(runs.answer("nope", "q1", {}), gone("no loop is running under that id"));
     runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 
   // (fails before: yes — the ring kept the event as published while the run ran, and other agents read a running run's
@@ -762,7 +763,7 @@ describe("run log: the edges the viewer will hit", () => {
     assert.ok(!/verysecretkeyvalue/.test(file), "the key does not outlive the turn on disk");
     assert.ok(/tool-end/.test(file), "the event itself is there");
     runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 });
 

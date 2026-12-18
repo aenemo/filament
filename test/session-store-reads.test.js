@@ -5,7 +5,7 @@
 // while the first composes it, and the one walk every sessions answer goes through.
 import { test, after, describe } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MemoryService } from "../src/services/memory/index.js";
@@ -18,6 +18,7 @@ import { resolveChainSettings, redactorForChain, resolveSettings, harnessGlobalL
 import { maskAnswer } from "../src/services/mcp-servers.js";
 import { createFinish } from "../src/app/finish.js";
 import { newGoal } from "../src/services/memory/goal.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-store-reads-"));
 const folder = mkdtempSync(join(dir, "project-"));
@@ -37,7 +38,7 @@ after(async () => {
   await memory.shutdown();
   for (let i = 0; i < 10; i++) {
     try {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
       break;
     } catch {
       await new Promise((r) => setTimeout(r, 200));

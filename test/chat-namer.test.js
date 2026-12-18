@@ -5,7 +5,7 @@
 // scripted memory, the archive's mark, and end to end through Filament with a fake provider.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +15,7 @@ import { NAME_CHARS, NAME_MAX, NAME_PROMPT, NAME_TRIES, FIRST_TURNS, cleanName, 
 import { sessionStartBody } from "../src/ui/harness/session-start.js";
 import { startApp, fakeUpstream, anthropicReply, anthropicStream, FAKE_ACP_AGENT } from "./helpers/app.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const HOOK = `node "${fileURLToPath(new URL("./fixtures/hook.mjs", import.meta.url))}"`;
 
@@ -279,7 +280,7 @@ describe("the archive: Filament's mark on a name it gave", () => {
   const opened = [];
   after(() => {
     for (const a of opened) a.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 
   // (fails before: yes — nothing told a name Filament gave from one the person gave)
@@ -352,7 +353,7 @@ describe("end to end: a chat named by the side model", () => {
   after(async () => {
     await shim.stop();
     await up.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   });
   const create = async () => {
     const r = await shim.api("/api/sessions", { method: "POST", body: sessionStartBody({}, root, "brain-model") });

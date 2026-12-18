@@ -6,13 +6,14 @@
 // there and numbered as it was — today's read, its older graphs left out, and nothing else.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, unlinkSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, unlinkSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createEventBus } from "../src/services/events.js";
 import { createRunLog } from "../src/services/runs.js";
 import { stubDocument } from "./helpers/dom-stub.js";
 import { startApp } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const scratch = () => mkdtempSync(join(tmpdir(), "filament-graphs-last-"));
 /** @param {{ persist?: boolean }} [o] */
@@ -86,7 +87,7 @@ test("an ended run's graphs but its last come without their graph: every event t
   assert.deepEqual(fresh.events("r", { since: 0, graphs: "last" })?.events, got);
   assert.deepEqual(paged(fresh, "r", 2, "last"), got);
   fresh.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 // (fails before: yes — the older graphs came whole)
@@ -114,7 +115,7 @@ test("the last graph is the last that carries one: an envelope whose body could 
   const fresh = createRunLog({ events: createEventBus(), dataDir: dir, config: knobs() });
   assert.deepEqual(fresh.events("lost", { since: 0, graphs: "last" })?.events.filter((/** @type {any} */ e) => e.type === "graph"), got, "from the file alone the same");
   fresh.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 // (fails before: no — a guard: where the last's body is gone, the graph before it must not be left out)
@@ -145,8 +146,8 @@ test("none goes without where the last graph's body, kept beside the file, is go
   await mixed.settled();
   assert.deepEqual(mixed.events("m", { since: 0, graphs: "last" })?.events, mixed.events("m", { since: 0 })?.events);
   mixed.close();
-  rmSync(dir, { recursive: true, force: true });
-  rmSync(dir2, { recursive: true, force: true });
+  removeTreeSync(dir);
+  removeTreeSync(dir2);
 });
 
 // (fails before: yes — every graph came whole)
@@ -162,7 +163,7 @@ test("a run kept in memory alone (persistence off) is read from its ring the sam
   assert.deepEqual(got, olderLeftOut(all));
   assert.equal(got?.filter((/** @type {any} */ e) => e.graph).length, 1);
   runs.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 // (fails before: yes — the route read no `graphs`)
@@ -254,6 +255,6 @@ test("the page's ended turn, read with its last graph alone, draws as read whole
     for (const k of added) delete g[k];
     dom.restore();
     runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });

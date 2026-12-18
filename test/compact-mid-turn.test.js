@@ -7,7 +7,7 @@
 import { roundCompactionWords } from "../src/ui/harness/lib/labels.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp, fakeUpstream, anthropicReply, parseSse } from "./helpers/app.js";
@@ -15,6 +15,7 @@ import { until, gate, removeDirs } from "./helpers/wait.js";
 import { createEventBus } from "../src/services/events.js";
 import { estimateBodyTokens } from "../src/core/tokens.js";
 import { createRunLog } from "../src/services/runs.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const toolUse = (id, name, input) => ({ type: "tool_use", id, name, input });
 const sysOf = (b) => (Array.isArray(b.system) ? b.system.map((x) => x?.text ?? "").join("\n") : String(b.system || ""));
@@ -39,7 +40,7 @@ describe("the compact steer", () => {
       assert.match(String(refused.error), /agent turn/);
     } finally {
       runs.close();
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 });

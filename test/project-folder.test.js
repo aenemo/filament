@@ -6,7 +6,6 @@
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -17,6 +16,7 @@ import { normalizeCwd, projectIdOf } from "../src/core/project-id.js";
 import { taskWorktreePath } from "../src/adapters/git/worktree.js";
 import { callAgentMemoryTool } from "../src/app/memory-tools.js";
 import { world } from "./fixtures/memory-world.mjs";
+import { removeTree } from "../src/files/remove-tree.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 /** @param {string} cwd @param {string[]} args */
@@ -33,7 +33,7 @@ const hasGit = (() => {
 const made = [];
 // git's objects are read-only: the promise form, which Electron's Node removes too (HarnessV3-Native NA1).
 after(async () => {
-  for (const d of made.reverse()) await rm(d, { recursive: true, force: true });
+  for (const d of made.reverse()) await removeTree(d);
 });
 /** @param {string} prefix */
 const fresh = (prefix) => {

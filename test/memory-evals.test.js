@@ -5,7 +5,7 @@
 // (the ratchet), and a scenario that breaks for any other reason (a setup error, another finding) fails at once.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { executeMemoryTool } from "../src/memory-tools.js";
@@ -13,6 +13,7 @@ import { sidecarEnv } from "../src/adapters/sidecar/client.js";
 import { MemoryLearner, LEARN_PROMPT } from "../src/services/memory/learn.js";
 import { MERGE_PROMPT, KEY_PROMPT, DOSSIER_PROMPT } from "../src/services/memory/curator.js";
 import { world, memoryLines, lineWith, servedAs } from "./fixtures/memory-world.mjs";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 // What today's code gets wrong, by scenario, with the finding it fails on. Remove an entry when its fix lands.
 // M1 closed F1–F6 (2026-10-02), M4 closed F8 and M5 closed MD-14 (2026-10-03): none waits now. A gap found later is
@@ -302,7 +303,7 @@ scenario("a fact about a file is flagged once the file changes", async () => {
       gap("MD-4", !line || /changed since/i.test(line), `a fact about a file that has changed was served as current: ${line}`);
     });
   } finally {
-    rmSync(proj, { recursive: true, force: true });
+    removeTreeSync(proj);
   }
 });
 
@@ -365,7 +366,7 @@ scenario("unfinished work comes back on its file in a later session, and no more
       gap("MD-15", !(await d.ran("Read", { file_path: guide }, { result: "# Migration" })).back.includes("open thread"), "a finished thread still came back");
     });
   } finally {
-    rmSync(proj, { recursive: true, force: true });
+    removeTreeSync(proj);
   }
 });
 

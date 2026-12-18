@@ -12,12 +12,13 @@ import assert from "node:assert/strict";
 import childProcess, { execFileSync, spawn } from "node:child_process";
 import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { syncBuiltinESMExports } from "node:module";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { git, gitProgram } from "../src/adapters/git/snapshot.js";
 import { SPAWN_CHANNEL } from "../src/adapters/git/spawn-pool.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const hasGit = (() => {
   try {
@@ -33,7 +34,7 @@ const made = [];
 after(() => {
   for (const d of made)
     try {
-      rmSync(d, { recursive: true, force: true });
+      removeTreeSync(d);
     } catch {}
 });
 /** A throwaway repository with one commit. */

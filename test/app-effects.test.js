@@ -5,7 +5,7 @@
 // let agents press that button. And an app's builder's words for agents: `howto` and `state`.
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { actionKept, grantOf, sameGrant, sourcesOf } from "../src/core/dashboard-sources.js";
@@ -17,10 +17,11 @@ import { createDashboardRunner } from "../src/services/dashboard-runner.js";
 import { artifactCall } from "../src/app/agent/artifacts.js";
 import { dashboardWords, pressStandIn } from "../src/app/agent/space-dashboard.js";
 import { PRESS_GROUPS, keepLines } from "../src/ui/harness/lib/space-dashboards.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dirs = /** @type {string[]} */ ([]);
 after(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs) removeTreeSync(d);
 });
 
 const SOURCES = { posts: { command: ["node", "posts.mjs"], rows: "posts", key: "id" } };

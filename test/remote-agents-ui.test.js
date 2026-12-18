@@ -8,7 +8,7 @@
 // (services/machines `keep`), switches its grant there, and the page hears the outcome alone. A browser shows nothing new.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeH, textOf, buttonsOf } from "./helpers/fake-dom.js";
@@ -18,6 +18,7 @@ import { createMachines } from "../src/services/machines/index.js";
 import { REMOTES_FILE, readRemotes } from "../src/services/machines/remotes.js";
 import { isSealed } from "../src/services/config/secrets.js";
 import { createMachineAgents } from "../desktop/lib/machine-agents.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const T0 = Date.parse("2026-11-08T12:00:00Z");
 const PRINT = `${"AB:".repeat(31)}CD`;
@@ -27,7 +28,7 @@ const settle = async () => {
 /** A data folder of its own, removed after. @param {import("node:test").TestContext} t */
 const folder = (t) => {
   const d = mkdtempSync(join(tmpdir(), "filament-agents-ui-"));
-  t.after(() => rmSync(d, { recursive: true, force: true }));
+  t.after(() => removeTreeSync(d));
   return d;
 };
 

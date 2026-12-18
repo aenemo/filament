@@ -1,11 +1,12 @@
 // A template and a manual save record the same flattened, redacted configuration diff.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/server.js";
 import { defaultConfig } from "../src/config.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 let app, port, dataDir;
 const H = { "content-type": "application/json", "x-api-key": "k", "x-filament-ui": "1" };
@@ -18,7 +19,7 @@ before(async () => {
 });
 after(async () => {
   try { if (app) await app.stop(); } catch {}
-  for (let i = 0; i < 10; i++) { try { rmSync(dataDir, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 200)); } }
+  for (let i = 0; i < 10; i++) { try { removeTreeSync(dataDir); break; } catch { await new Promise((r) => setTimeout(r, 200)); } }
 });
 
 const configOps = async (sub) => (await (await fetch(`http://127.0.0.1:${port}/api/ops?limit=100&kinds=config`, { headers: H })).json()).ops.filter((o) => o.sub === sub);

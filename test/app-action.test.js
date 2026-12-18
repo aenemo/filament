@@ -9,7 +9,7 @@
 // naming a row each time, and read no run's log)
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createArtifactStore } from "../src/services/artifacts.js";
@@ -21,10 +21,11 @@ import { APP_CALL, pressFieldsOf, pressStandIn } from "../src/app/agent/space-da
 import { gate, toolSetFor } from "../src/app/agent/tools.js";
 import { runAgentTurn } from "../src/app/agent/loop.js";
 import { createAgentTools } from "../src/app/agent-tools.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dirs = /** @type {string[]} */ ([]);
 after(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs) removeTreeSync(d);
 });
 const fresh = () => {
   const d = mkdtempSync(join(tmpdir(), "filament-app-action-"));

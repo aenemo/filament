@@ -9,7 +9,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CURSOR_SDK, KNOWN_AGENTS, PROBED_AGENTS, RETIRED_SEEDS } from "../src/core/catalogues.js";
@@ -27,6 +27,7 @@ import { bundleSnapshot, leftOutWhy } from "../src/adapters/git/send.js";
 import { heldBack } from "../src/app/sessions/changes-view.js";
 import { triggerFields, watchEventOf } from "../src/core/watchers.js";
 import { removeDirs } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const BASH = ["git-bash", "bash", "sh"].includes(SHELL.kind);
 /** The PATH a command is read with: the system's own folders, none relative to the folder it runs in. */
@@ -227,7 +228,7 @@ test("a copy sent to another machine leaves an agent's sign-in folder here, and 
     gitIn(dir, "add", "-A");
     gitIn(dir, "commit", "-q", "-m", "first");
     const b = await bundleSnapshot(dir, { machine: "m", project: "dots" });
-    t.after(() => b.ok && b.dir && rmSync(b.dir, { recursive: true, force: true }));
+    t.after(() => b.ok && b.dir && removeTreeSync(b.dir));
     assert.equal(b.ok, false, top);
     assert.match(b.ok ? "" : b.error, /a credentials folder, or holds one: no copy of it is sent$/, top);
   }

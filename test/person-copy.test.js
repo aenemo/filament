@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bundleSnapshot, captureCopy, checkoutCopy, importBundle, mirrorHas, mirrorHaves } from "../src/adapters/git/send.js";
@@ -21,6 +21,7 @@ import { startTwoMachines } from "./helpers/two-machines.js";
 import { anthropicReply, fakeUpstream } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
 import { pinnedFetch } from "../src/cli/pinned.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const JSON_TYPE = { "content-type": "application/json" };
 const HOUR = 3600_000;
@@ -72,7 +73,7 @@ test("a copy placed for the person: kept past 2 h idle and a new launch, never l
   const s = createTransfers({ copies, take: importBundle, haves: mirrorHaves, has: mirrorHas, checkout: checkoutCopy, capture: captureCopy });
   const b = await bundleSnapshot(dir, { machine: "m", project: "widgets", haves: [] });
   assert.ok(b.ok && b.file);
-  t.after(() => b.ok && b.dir && rmSync(b.dir, { recursive: true, force: true }));
+  t.after(() => b.ok && b.dir && removeTreeSync(b.dir));
   const device = laptop.agents;
   const opened = await s.open(device, { project: "widgets", bytes: b.bytes, sha256: b.sha256 });
   assert.ok("id" in opened);
@@ -157,7 +158,7 @@ test("the app paired again takes its machine's copies and the person's chats in 
   const s = createTransfers({ copies, take: importBundle, haves: mirrorHaves, has: mirrorHas, checkout: checkoutCopy, capture: captureCopy });
   const b = await bundleSnapshot(dir, { machine: "m", project: "widgets", haves: [] });
   assert.ok(b.ok && b.file);
-  t.after(() => b.ok && b.dir && rmSync(b.dir, { recursive: true, force: true }));
+  t.after(() => b.ok && b.dir && removeTreeSync(b.dir));
   const f1 = app(LAPTOP);
   const a1 = mint(f1);
   const opened = await s.open(a1, { project: "widgets", bytes: b.bytes, sha256: b.sha256 });

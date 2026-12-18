@@ -10,7 +10,7 @@
 // (fails before: yes — the owner's of 11-04: every note went straight into the loop; nothing weighed one aside)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createEventBus } from "../src/services/events.js";
@@ -25,6 +25,7 @@ import { applyPlan, applyTasks, graphView, helperTook, proposeTasks, sideBySide 
 import { alignEvents, envelopeFrom, envelopeOpenedWords, steerWords } from "../src/ui/harness/lib/labels.js";
 import { KNOBS } from "../src/services/session-settings.js";
 import { until } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const root = tmpdir();
 /** Every step queued so far, and the microtasks they queue, run. */
@@ -55,7 +56,7 @@ function runOf() {
   const asides = (id) => said.filter((e) => e.type === "steer-aside" && e.id === id);
   const done = () => {
     runs.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   };
   return { runs, mb, said, say, asides, done };
 }

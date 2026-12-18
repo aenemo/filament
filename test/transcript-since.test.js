@@ -7,7 +7,7 @@
 // question answered, a turn that goes, a run the sweep removed, a Reload that lands while a turn's end is read.
 import { test, after, describe } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, utimesSync } from "node:fs";
+import { existsSync, mkdtempSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createEventBus } from "../src/services/events.js";
@@ -22,6 +22,7 @@ import { transcriptWhole, writtenSince } from "../src/ui/harness/lib/transcript-
 import { lift } from "./helpers/app-lift.js";
 import { transcriptTurns, withReadWork, mergedTurns, newestOnRecord } from "../src/ui/harness/conversation/history.js";
 import { withReadRuns } from "../src/ui/harness/lib/turn-reads.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-transcript-since-"));
 const folder = mkdtempSync(join(dir, "project-"));
@@ -40,7 +41,7 @@ after(async () => {
   await memory.shutdown();
   for (let i = 0; i < 10; i++) {
     try {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
       break;
     } catch {
       await new Promise((r) => setTimeout(r, 200));

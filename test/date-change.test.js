@@ -5,7 +5,7 @@
 // only, never in the system prompt, as Claude Code tells its own model.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DATE_MARK, dateHeardIn, dateToSay, dateWords } from "../src/core/date-words.js";
@@ -17,6 +17,7 @@ import { agentOwnContext } from "../src/core/catalogues.js";
 import { clockOf } from "../src/app/agent/environment.js";
 import { startApp, fakeUpstream, anthropicReply, FIXTURES } from "./helpers/app.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const FAKE_ACP = join(FIXTURES, "fake-acp-agent.mjs");
 
@@ -167,7 +168,7 @@ describe("the date changed, end to end on a native session", () => {
     await shim.stop();
     await up.close();
     for (const dir of [shim.dataDir, root]) {
-      try { rmSync(dir, { recursive: true, force: true }); } catch {}
+      try { removeTreeSync(dir); } catch {}
     }
   });
   const create = async () => {
@@ -264,7 +265,7 @@ describe("the date changed, on a coding agent whose own program never says it", 
   });
   after(async () => {
     await shim.stop();
-    try { rmSync(root, { recursive: true, force: true }); } catch {}
+    try { removeTreeSync(root); } catch {}
   });
   /** The prompt the agent was sent with the person's `words`, whole. @param {string} words */
   const sentWith = (words) => {
@@ -337,7 +338,7 @@ describe("the day by this machine's clock, where no test fixes it", () => {
   });
   after(async () => {
     await shim.stop();
-    try { rmSync(root, { recursive: true, force: true }); } catch {}
+    try { removeTreeSync(root); } catch {}
   });
 
   test("a coding agent's turns run, its prompt's environment stating today by this machine's clock, and no note of another day", async () => {
@@ -387,7 +388,7 @@ describe("the date changed, on a chat with memory off", () => {
     await shim.stop();
     await up.close();
     for (const dir of [shim.dataDir, root]) {
-      try { rmSync(dir, { recursive: true, force: true }); } catch {}
+      try { removeTreeSync(dir); } catch {}
     }
   });
 

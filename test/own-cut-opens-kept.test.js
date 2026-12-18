@@ -9,11 +9,12 @@
 // (fails before: yes — every cut opened the turn's whole work)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive } from "../src/services/memory/archive.js";
 import { afterOwnCompaction, copyTurns, ROUNDS_LINE, ownCompactionMark } from "../src/app/sessions/compaction.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** A turn's work of `calls` rounds: the model's call, then its result; the person's words ride with one result. @param {number} calls @param {string} tag */
 const rounds = (calls, tag) =>
@@ -34,7 +35,7 @@ function archiveWith(calls) {
   const get = a.getMessage.bind(a);
   a.getMessage = (/** @type {string} */ h) => (count.opened++, get(h));
   const listed = () => a.turnBodies(chain)[0];
-  return { a, chain, turnId, count, listed, done: () => (a.close(), rmSync(dir, { recursive: true, force: true })) };
+  return { a, chain, turnId, count, listed, done: () => (a.close(), removeTreeSync(dir)) };
 }
 
 /** A compaction's head made during turn 1, its summary ending after the call `cutAfter`. @param {string | null} cutAfter */

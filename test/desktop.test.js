@@ -6,7 +6,7 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,6 +20,7 @@ import { trayRows, trayTip } from "../desktop/lib/tray.js";
 import { createLog, serverTail } from "../desktop/lib/log.js";
 import { defaultConfig } from "../src/config.js";
 import { SELF, selfEnv } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const fresh = () => mkdtempSync(join(tmpdir(), "filament-desktop-"));
@@ -40,7 +41,7 @@ describe("what the app finds on Filament's port", () => {
       writeFileSync(join(dir, "config.json"), JSON.stringify({ server: { port: 70000 } }));
       assert.equal(portOf(dir), fallback, "no port at all");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -76,7 +77,7 @@ describe("what the app finds on Filament's port", () => {
         assert.equal(hostOf(dir), seen, given);
       }
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
     const json = (/** @type {any} */ body) => /** @type {any} */ (async (/** @type {string} */ url) => ({ ok: true, status: 200, url, json: async () => body }));
     const theirs = { version: "0.1.0", dataDir: "C:\\Users\\x\\AppData\\Roaming\\filament", supervisor: "tray" };
@@ -659,7 +660,7 @@ describe("where its windows open", () => {
       writeFileSync(file, "[1, 2]");
       assert.deepEqual(readPlaces(file), {});
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 });
@@ -762,7 +763,7 @@ test("the server's log: its lines and the app's, started again past its size wit
     await new Promise((r) => setTimeout(r, 20));
     assert.equal(readFileSync(bFile, "utf8"), "zero first second", "in order, each once");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -803,7 +804,7 @@ describe("Filament as the app runs it", () => {
       assert.match(String(lines.at(-1)), /^Filament failed to start: .*config\.json is not valid JSON/);
       assert.doesNotMatch(broken.out, /^\s+at /m, "no stack");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 });

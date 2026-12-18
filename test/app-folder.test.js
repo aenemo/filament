@@ -5,16 +5,17 @@
 // app has its types taken out as it is published, so the browser runs it with no build step.
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createArtifactStore } from "../src/services/artifacts.js";
 import { artifactCall } from "../src/app/agent/artifacts.js";
 import { CONTENT_JSON, artifactTypeOf, isTextFile } from "../src/core/artifacts.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dirs = /** @type {string[]} */ ([]);
 after(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs) removeTreeSync(d);
 });
 const fresh = () => {
   const d = mkdtempSync(join(tmpdir(), "filament-app-folder-"));

@@ -26,6 +26,7 @@ import { wsAcceptKey } from "../src/http/ws.js";
 import { createRouter } from "../src/http/router.js";
 import { remoteRoutes } from "../src/http/admin/remote.js";
 import { createDevices } from "../src/services/devices.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @type {any} */
 const NETS = { eth0: [{ address: "192.168.1.20", family: "IPv4", internal: false }], lo: [{ address: "127.0.0.1", family: "IPv4", internal: true }] };
@@ -79,7 +80,7 @@ test("the certificate is made the first time and kept: one fingerprint across st
     try {
       assert.equal(new X509Certificate(lanIdentity(odd, { name: "My PC", nets: {}, host: () => "My PC_1" }).cert).subjectAltName, "DNS:localhost, IP Address:127.0.0.1");
     } finally {
-      rmSync(odd, { recursive: true, force: true });
+      removeTreeSync(odd);
     }
     // (fails before: yes — s4g: a renewal made a new key, and every device pinned to the old one paired again)
     const late = lanIdentity(dir, { now: first.notAfter - 29 * 86_400_000, nets: NETS });
@@ -117,7 +118,7 @@ test("the certificate is made the first time and kept: one fingerprint across st
     assert.equal(lanIdentity(dir, { nets: NETS }).keyPrint, keyless.keyPrint, "and kept");
     assert.notEqual(lanIdentity(dir, { nets: NETS, held: keyless.key, newKey: true }).keyPrint, keyless.keyPrint);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -174,7 +175,7 @@ test("server.lan.port: one lanPortOf for the listener and its artifacts, which t
     }
   } finally {
     await Promise.all([lan.close(), art.close()]);
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
   const errs = (/** @type {any} */ lan, port = 20300) => validateConfig({ server: { port, lan }, upstreams: [], routes: [] }).errors.filter((/** @type {string} */ e) => e.startsWith("server.lan"));
   for (const port of [0, 1, 20343, 20301, 65534]) assert.deepEqual(errs({ enabled: true, port }), [], String(port));
@@ -248,7 +249,7 @@ test("the listener: on at its port with the kept certificate; its door keeps the
   } finally {
     await listener.close();
     busy.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -291,7 +292,7 @@ test("a renewal keeps the key: a fetch and a socket pinned to the first certific
     assert.match(String(await dial(first)), /not the one this app paired with/);
   } finally {
     await listener.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -350,7 +351,7 @@ test("a pinned fetch takes the connection its last request to that machine finis
     cut();
     await new Promise((r) => relay.close(() => r(undefined)));
     await listener.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -445,7 +446,7 @@ test("a listener that runs renews its certificate once it is due, served from th
     held?.destroy();
     await main.close();
     await art.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -490,7 +491,7 @@ test("the key book: kept in the data folder it is told, learned only from a conn
     assert.equal(many.keyFor(a.fingerprint), a.keyPrint, "in use: kept");
     assert.equal(many.keyFor(other.fingerprint), "", "unused since: put out");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -675,7 +676,7 @@ test("WSL 2 behind its NAT: its addresses are said to open from this computer al
     assert.equal(p.links.length, 1);
   } finally {
     await listener.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 

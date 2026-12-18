@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { PAGES_PER_PART, booksIn, bySize, createSkillLibrary, findInLibrary, firstWords, pageRanges, passageOf, pdfChapters, splitPdf, splitText } from "../src/app/skill-library.js";
 import { PDFTOTEXT } from "../src/adapters/tools/pdf.js";
 import { skillAnswer } from "../src/app/agent/skills.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /**
  * A PDF of the pages given, with a true cross-reference table: what pdftotext reads. A line written "# words" is a
@@ -157,7 +158,7 @@ describe("a skill's books", () => {
     writeFileSync(join(root, "photo.png"), "x");
   });
   after(() => {
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   });
 
   test("added from paths: a file a book, a folder's text files one book; INDEX.md a line a part; refused in words; find ranks the parts", async () => {

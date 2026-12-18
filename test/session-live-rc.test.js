@@ -2,13 +2,14 @@
 // stop branch, and the transcript's rewound decorations.
 import { test, describe, before, after, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { until, upstreamControls, readEvents } from "./helpers/wait.js";
 import { textOpen, textDelta, textsOf } from "./helpers/sse.js";
 import { chainKeyForConversationId } from "../src/services/memory/brain.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const SYS = { role: "system", content: "You help." };
 const person = (text) => ({ role: "user", content: [{ type: "text", text }] });
@@ -47,7 +48,7 @@ describe("the review's re-checks (3E findings)", () => {
     await shim.stop();
     await up.close();
     for (const dir of [shim.dataDir, root]) {
-      try { rmSync(dir, { recursive: true, force: true }); } catch {}
+      try { removeTreeSync(dir); } catch {}
     }
   });
   const { hold, feed, letGo } = upstreamControls();

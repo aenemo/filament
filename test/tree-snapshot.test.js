@@ -5,13 +5,14 @@
 // Every repository here is a throwaway under the temp folder — never this one.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { snapshotTree, addWorktree, listSnapshots, snapshotExists, refNameOf, repoOf, noSparse, SNAPSHOT_REF_PREFIX } from "../src/adapters/git/snapshot.js";
 import { Archive } from "../src/services/memory/archive.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 /** @param {string} cwd @param {string[]} args */
@@ -82,7 +83,7 @@ describe("the snapshot adapter against a throwaway repository", { skip: !hasGit 
         run(dir, ["worktree", "remove", "--force", w]);
       } catch {}
     }
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 
   test("a tree equal to HEAD is no snapshot; a write becomes a commit on the hidden ref with HEAD, the index and status untouched", async () => {
@@ -166,7 +167,7 @@ describe("the snapshot adapter against a throwaway repository", { skip: !hasGit 
         if (v === undefined) delete process.env[k];
         else process.env[k] = v;
       }
-      rmSync(own, { recursive: true, force: true });
+      removeTreeSync(own);
     }
   };
 
@@ -193,8 +194,8 @@ describe("the snapshot adapter against a throwaway repository", { skip: !hasGit 
       run(own, ["worktree", "add", "-q", "--detach", join(beside, "control"), String(s.commit)]);
       assert.equal(existsSync(join(beside, "control", "hook-ran")), true, "git's own worktree add runs it");
     } finally {
-      rmSync(beside, { recursive: true, force: true });
-      rmSync(own, { recursive: true, force: true });
+      removeTreeSync(beside);
+      removeTreeSync(own);
     }
   });
 
@@ -223,8 +224,8 @@ describe("the snapshot adapter against a throwaway repository", { skip: !hasGit 
       assert.deepEqual(readdirSync(beside), ["fork"], "nothing beside the fork");
       assert.deepEqual(made.hooks, [], "the hooks' folder went with the command, LFS's hooks with it");
     } finally {
-      rmSync(beside, { recursive: true, force: true });
-      rmSync(own, { recursive: true, force: true });
+      removeTreeSync(beside);
+      removeTreeSync(own);
     }
   });
 
@@ -245,7 +246,7 @@ describe("the snapshot adapter against a throwaway repository", { skip: !hasGit 
     } finally {
       if (saved === undefined) delete process.env.GIT_DIR;
       else process.env.GIT_DIR = saved;
-      rmSync(other, { recursive: true, force: true });
+      removeTreeSync(other);
     }
   });
 
@@ -273,7 +274,7 @@ describe("the snapshot adapter against a throwaway repository", { skip: !hasGit 
       assert.equal(run(sparse, ["show", `${s.commit}:outside/o.txt`]).replace(/\r/g, ""), "out of cone");
       assert.equal(run(sparse, ["show", `${s.commit}:a.txt`]).replace(/\r/g, ""), "one", "a tracked file outside the cone survives, not deleted");
     } finally {
-      rmSync(sparse, { recursive: true, force: true });
+      removeTreeSync(sparse);
     }
   });
 
@@ -290,7 +291,7 @@ describe("the snapshot adapter against a throwaway repository", { skip: !hasGit 
       assert.equal(s.changed, true);
       assert.equal(existsSync(mark), false, "the configured fsmonitor did not run");
     } finally {
-      rmSync(own, { recursive: true, force: true });
+      removeTreeSync(own);
     }
   });
 
@@ -318,7 +319,7 @@ describe("the snapshot adapter against a throwaway repository", { skip: !hasGit 
       assert.equal(refused.repo, null);
       assert.match(refused.error, /^git refuses the repository this folder is in: fatal: not a git repository/);
     } finally {
-      rmSync(plain, { recursive: true, force: true });
+      removeTreeSync(plain);
     }
   });
 });
@@ -331,7 +332,7 @@ describe("the archive: a snapshot per turn, the fork carries the one in force", 
   const a = new (/** @type {any} */ (Archive))({ file: join(dir, "a.db"), now: () => (clock += 1000) });
   after(() => {
     a.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
   const user = (t) => ({ role: "user", content: [{ type: "text", text: t }] });
   const final = (t) => ({ role: "assistant", content: [{ type: "text", text: t }] });
@@ -425,10 +426,10 @@ describe("the agent loop snapshots after writing rounds; a fork rewinds conversa
       try {
         run(root, ["worktree", "remove", "--force", w]);
       } catch {}
-      rmSync(w, { recursive: true, force: true });
+      removeTreeSync(w);
     }
-    rmSync(root, { recursive: true, force: true });
-    rmSync(plainRoot, { recursive: true, force: true });
+    removeTreeSync(root);
+    removeTreeSync(plainRoot);
   });
   const SESSION = { "x-filament-cwd": "", "x-session-id": "j2-session" };
   const ask = async (content, headers) => {

@@ -10,7 +10,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pairMachines, startTwoMachines } from "./helpers/two-machines.js";
@@ -21,6 +21,7 @@ import { EXEC_KEPT_CHARS, EXEC_LIVE_IN_ALL, EXEC_LIVE_PER_CALLER, execRoutes } f
 import { createRouter } from "../src/http/router.js";
 import { SHELL, STOP_MS } from "../src/adapters/tools/shell.js";
 import { folderKeyOf } from "../src/services/copies.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const JSON_TYPE = { "content-type": "application/json" };
 
@@ -832,7 +833,7 @@ test("Filament's stop halts what another machine's agents run here in the part t
     assert.equal(atStop.length, 1, "the exec rows stop with Filament");
     await Promise.all(atStop.map((fn) => fn()));
     // No retries: a held folder throws.
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
     assert.equal(existsSync(dir), false);
     await c.done;
     const after = (await json("GET", `/exec/${c.id()}`)).body;
@@ -858,7 +859,7 @@ test("a copy let go waits for the stop of a command in it that another stop had 
     assert.equal(cleared.length, 1, "the exec rows hear a copy let go");
     await Promise.all(cleared.map((fn) => fn({ keys: [folderKeyOf(dir)] })));
     // No retries: a held folder throws.
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
     assert.equal(existsSync(dir), false);
     await stopping.done;
     await c.done;

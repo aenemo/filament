@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp } from "./helpers/app.js";
@@ -15,6 +15,7 @@ import { VIEW_ROUTES, pairLinks, viewReads } from "../src/http/admin/remote.js";
 import { cookiesOf, deviceTokenOf, callerAddress, hostAllowed, sealedWay, whoIs } from "../src/http/guards.js";
 import { lanAddresses, lanIps, lanNames } from "../src/services/lan-tls.js";
 import { LAPSED_WORDS, createDevices } from "../src/services/devices.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const FAR = { "x-forwarded-for": "100.101.102.103" };
 
@@ -334,7 +335,7 @@ test("a browser here is this computer's owner at this Filament's own name alone:
   assert.deepEqual(createDevices({ dataDir: dir, pageHost: () => H }).strays(), ["d-gone"], "a name this Filament no longer has");
   writeFileSync(join(dir, "devices.json"), JSON.stringify({ version: 1, unusedFrom: Date.now(), devices: [row("d-own", { at: H })] }));
   assert.deepEqual(createDevices({ dataDir: dir, pageHost: () => H }).strays(), [], "its own name, kept");
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
   const none = createDevices();
   assert.equal(none.pageHost(), "", "a store with no page name");
   const c = none.startPairing({ scope: "full", here: true }).code;

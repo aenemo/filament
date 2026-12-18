@@ -7,7 +7,7 @@
 // the learner's minute, a backup's checksum and the claims streams' pages cost what they need.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs, { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
@@ -20,6 +20,7 @@ import { BackupManager } from "../src/services/memory/backup.js";
 import { memoryRoutes } from "../src/http/admin/memory.js";
 import { createRouter } from "../src/http/router.js";
 import { world } from "./fixtures/memory-world.mjs";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const BIG = 300_000;
 const CC_UA = { "user-agent": "claude-cli/2.1.258 (external, cli)" };
@@ -94,7 +95,7 @@ async function withArchive(fn) {
     a.close();
     for (let i = 0; i < 10; i++) {
       try {
-        rmSync(dir, { recursive: true, force: true });
+        removeTreeSync(dir);
         break;
       } catch {
         await new Promise((r) => setTimeout(r, 150));
@@ -543,7 +544,7 @@ test("a check run takes its stats ahead, off the loop, and checks as a cold run 
     assert.deepEqual(got.value, want, "the same states");
     assert.deepEqual(want.map((s) => s.state), ["ok", "changed", "ok", "gone"]);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -668,7 +669,7 @@ test("a backup hashes each copy as it writes it: the same digest, the file never
     assert.equal((await bk.verify(m.dir)).ok, true);
   } finally {
     archive.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
 });
 

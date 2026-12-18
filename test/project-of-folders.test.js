@@ -4,12 +4,13 @@
 // rule a chat's create files it under — never its own guess at git.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, realpathSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { startApp } from "./helpers/app.js";
 import { projectIdOf } from "../src/core/project-id.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 /** @param {string} cwd @param {string[]} args */
@@ -50,7 +51,7 @@ describe("the project each folder stands in", { skip: !hasGit && "git is not on 
   });
   after(async () => {
     await shim?.stop();
-    rmSync(base, { recursive: true, force: true });
+    removeTreeSync(base);
   });
   /** @param {unknown[]} paths */
   const ask = async (paths) => {

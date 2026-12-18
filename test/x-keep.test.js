@@ -5,17 +5,18 @@
 // what the person's chat keeps, never in Filament's data folder. The person's own chat keeps as before.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { graphNoteSources } from "../src/app/agent/graph-notes.js";
 import { agentFileRefusal } from "../src/http/admin/remote.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 // (fails before: yes — a chat of another machine's agents kept any file the folder rules let the person's agent read:
 // with no roots listed, a key in ~/.ssh, then read it back with `tasks read`)
 test("another machine's agents' chat keeps files from its own folder alone, never a credentials folder in it; with Full control, never the data folder; the person's chat as before", (t) => {
   const base = mkdtempSync(join(tmpdir(), "filament-x-keep-"));
-  t.after(() => rmSync(base, { recursive: true, force: true }));
+  t.after(() => removeTreeSync(base));
   const project = join(base, "project");
   const elsewhere = join(base, "elsewhere");
   const data = join(base, "data");

@@ -3,7 +3,7 @@
 // and recall asks the engine by the person's own sentence for its rows nearest by meaning beside those sharing words.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +11,7 @@ import { sidecarEnv } from "../src/adapters/sidecar/client.js";
 import { engineState, EMBEDDING_MODEL } from "../src/memory-install.js";
 import { world } from "./fixtures/memory-world.mjs";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-sidecar.mjs", import.meta.url));
 const MULTI = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2";
@@ -33,7 +34,7 @@ test("the engine runs on the model its install warmed; none named, its own; embe
     writeFileSync(join(dataDir, "memory-engine", "engine.json"), JSON.stringify({ installed: true }));
     assert.equal(engineState(dataDir).embeddingModel, "");
   } finally {
-    rmSync(dataDir, { recursive: true, force: true });
+    removeTreeSync(dataDir);
   }
 });
 

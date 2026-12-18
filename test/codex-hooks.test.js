@@ -7,7 +7,7 @@
 // fake-codex-app-server.mjs, which runs the hooks its flags give where a thread's config trusts them, as Codex 0.163 does.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +17,7 @@ import { SLEEP_REFUSAL, SLEEP_REFUSAL_REASON } from "../src/app/agent/tools.js";
 import { parseSse, startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 const FAKE_CODEX = join(FIXTURES, "fake-codex-app-server.mjs");
@@ -126,7 +127,7 @@ describe("a Codex turn with Filament's hooks (s4-midturn)", () => {
   };
   /** `~hooked`'s ticks reset: its turn runs until the test writes `done`. */
   const fresh = () => {
-    rmSync(ticks, { recursive: true, force: true });
+    removeTreeSync(ticks);
     mkdirSync(ticks);
   };
   const done = () => writeFileSync(join(ticks, "done"), "");

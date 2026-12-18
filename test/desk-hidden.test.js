@@ -6,12 +6,13 @@
 // read again where another write moved it meanwhile.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DESK_HIDDEN, deskHiddenAfter, deskHiddenOf, deskMachineId, deskMachineName, deskMachinesOf, moveDeskHidden } from "../src/core/desk-hidden.js";
 import { fieldLeaf } from "../src/app/config-fields.js";
 import { configMoved, deskHidden, onConfigMoved, setDeskHidden, state } from "../src/ui/harness/state.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 describe("the machines left out (src/core/desk-hidden.js)", () => {
   // (fails before: yes — the left bar kept the machines it left out in one page's own storage: the app's menu, Settings
@@ -37,7 +38,7 @@ describe("the machines left out (src/core/desk-hidden.js)", () => {
       writeFileSync(join(dir, "machines.json"), JSON.stringify(file));
       assert.deepEqual(readKept(join(dir, "machines.json")).map((m) => ({ id: m.id, name: m.name, off: m.off === true })), deskMachinesOf(file));
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 

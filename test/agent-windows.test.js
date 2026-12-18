@@ -6,7 +6,7 @@
 // for its model, below the operator's row; an account that has run no turn yet borrows its agent's other accounts'.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createModelCache } from "../src/app/models.js";
@@ -16,6 +16,7 @@ import { aggregateModels } from "../src/core/routing.js";
 import { agentWindowWords } from "../src/ui/harness/lib/labels.js";
 import { contextWidget } from "../src/ui/harness/widgets/context.js";
 import { fakeH, fakeDrawIn, textOf } from "./helpers/fake-dom.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 test("a window's tiers: the operator's row, then the window the agent named, then the provider's list", () => {
   const row = { "fake-agent-model": { contextTokens: 300_000 } };
@@ -92,7 +93,7 @@ test("the window an agent named is its model's: its account's word, else the sma
     two.close();
     assert.deepEqual(JSON.parse(readFileSync(join(dir, "models-cache.json"), "utf8")).agentWindows, { cc: { opus: 1_000_000 } });
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -127,7 +128,7 @@ test("a coding agent's own window, where it differs from the one said for the mo
     assert.deepEqual([of("cur/grok-5")?.agent_window, of("cur/grok-5")?.agent_window_add], [256_000, undefined], "another agent's says it, with no name of Claude's");
     cache.close();
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -157,7 +158,7 @@ test("the name that runs a model in 1M is offered only where the model has a 1M 
     assert.deepEqual(told("cc/claude-fable-5-2"), [1_000_000, 200_000, "claude-fable-5-2[1m]"], "a name typed on the card, which Claude Code's list says nothing of, is told its name");
     cache.close();
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 

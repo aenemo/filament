@@ -7,7 +7,7 @@
 // agents' own (test/agents-ask-ui.test.js); the Sub Agents tab still starts one at once (test/agents-api.test.js).
 import { test, describe, before, after, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSubagentRegistry } from "../src/app/agent/subagents.js";
@@ -22,6 +22,7 @@ import { stubDocument } from "./helpers/dom-stub.js";
 import { fakeUpstream, anthropicReply, startApp } from "./helpers/app.js";
 import { until } from "./helpers/wait.js";
 import { OWN_CARDS, saveOwnCards } from "./helpers/flow-cards.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const store = createAgentCardStore({ dataDir: null });
 // The person's own cards named here, beside the ones that ship (helpers/flow-cards.js).
@@ -315,7 +316,7 @@ describe("through the app", () => {
     await up.close();
     for (const dir of [shim.dataDir, folder]) {
       try {
-        rmSync(dir, { recursive: true, force: true });
+        removeTreeSync(dir);
       } catch {}
     }
   });

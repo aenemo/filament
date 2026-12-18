@@ -7,7 +7,7 @@
 // over Filament's MCP server.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GUIDE, SHOW_VISUAL_TOOL, VISUALS_OFF, VISUAL_GUIDE_TOOL, VISUAL_KINDS, showVisual, tooBigWords, visualGuide, visualOf, visualsKeptOn } from "../src/app/agent/visuals.js";
@@ -27,6 +27,7 @@ import { Archive } from "../src/services/memory/archive.js";
 import { scriptNode } from "../src/adapters/agents/agent-process.js";
 import { FAKE_ACP_AGENT, anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** A drawing whose code says a word nothing else in a test does: a reader that shows the code shows the word. */
 const SVG = '<svg viewBox="0 0 680 120" width="100%"><rect x="20" y="20" width="200" height="60" rx="8" fill="var(--blue-fill)"/><text x="120" y="50">IN_THE_CODE</text></svg>';
@@ -35,7 +36,7 @@ const NOW = 1_800_000_000_000;
 
 const dirs = /** @type {string[]} */ ([]);
 after(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs) removeTreeSync(d);
 });
 /** A fresh archive with one chain and one turn, its message cap `cap`. @param {number} [cap] */
 const archiveWithTurn = (cap = 1048576) => {

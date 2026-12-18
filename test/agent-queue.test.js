@@ -6,7 +6,7 @@
 // FAKE_ACP_QUEUE_GATE).
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +15,7 @@ import { removeDirs, until } from "./helpers/wait.js";
 import { createQueued } from "../src/adapters/agents/acp/queued.js";
 import { agentTakesWords } from "../src/ui/harness/lib/labels.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const FAKE_ACP = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
 
@@ -68,7 +69,7 @@ describe("Claude takes what is typed while it works as Claude Code does (Harness
   });
   /** A `~queue` turn's gates, all shut. */
   const shut = () => {
-    rmSync(gates, { recursive: true, force: true });
+    removeTreeSync(gates);
     mkdirSync(gates);
   };
   /** Lets a `~queue` turn's step (`q1`, `q2`) or its result (`end`) come. @param {string} step */

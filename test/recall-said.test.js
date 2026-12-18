@@ -5,7 +5,7 @@
 // nothing else back. A switch's handover names the tool in a letter's line only to an agent that has it.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compose } from "../src/app/sessions/compose.js";
@@ -15,6 +15,7 @@ import { resolveSettings } from "../src/services/session-settings.js";
 import { envelopeAnswer, openedText } from "../src/app/agent/envelopes.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { gate, until } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const SENDER = 'the chat "Ops" (c_ops)';
 /** A letter that asked no reply, opened as the agent's envelope tool gives it. @param {string} id */
@@ -152,7 +153,7 @@ describe("a fold of the loop's, read back in a later turn", () => {
     await up?.close();
     for (const dir of [shim?.dataDir, root]) {
       try {
-        if (dir) rmSync(dir, { recursive: true, force: true });
+        if (dir) removeTreeSync(dir);
       } catch {}
     }
   });

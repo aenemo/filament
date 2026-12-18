@@ -4,12 +4,13 @@
 // how many sessions said it; a turn block carries at most two quotes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync, appendFileSync, mkdirSync, unlinkSync } from "node:fs";
+import { mkdtempSync, writeFileSync, appendFileSync, mkdirSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { confidenceOf } from "../src/services/memory/brain.js";
 import { localDay } from "../src/services/daily-usage.js";
 import { world, memoryLines, servedAs } from "./fixtures/memory-world.mjs";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const DAY = 86400000;
 const NOW = Date.UTC(2026, 9, 2);
@@ -147,7 +148,7 @@ test("the first rule always shows, however long its line against the smallest br
       assert.ok(line.length > 1200 * 0.25, `longer than its quarter (${line.length}), and shown`);
     });
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -165,7 +166,7 @@ test("a rule held back by its files stays out of the constitution; search still 
       assert.deepEqual([hit?.held, hit?.flags], [true, ["file gone"]]);
     });
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -226,7 +227,7 @@ test("a claim whose file changed since ranks below one whose file did not", asyn
       ]);
     });
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 

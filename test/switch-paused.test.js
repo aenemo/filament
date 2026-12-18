@@ -8,11 +8,12 @@
 // written on and the provider they came from, and weighs it the same.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @param {any} cfg @param {string} root @param {string} url */
 const configure = (cfg, root, url) => {
@@ -67,7 +68,7 @@ describe("a paused turn answered after the chat's model was switched", () => {
   after(async () => {
     await shim.stop();
     await up.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   });
   /** @param {any} model */
   const chat = async (model) => {

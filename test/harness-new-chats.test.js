@@ -4,7 +4,7 @@
 // routes answer (the real routes are driven in test/at-home-defaults.test.js), and the new chat's model and mode.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeH, textOf } from "./helpers/fake-dom.js";
@@ -17,6 +17,7 @@ import { MODES } from "../src/ui/harness/composer/mode.js";
 import { state, startModel, startPickNow, setNewChatModelPref, rememberModel } from "../src/ui/harness/state.js";
 import { MemoryBrain } from "../src/services/memory/brain.js";
 import { Archive } from "../src/services/memory/archive.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
@@ -456,7 +457,7 @@ describe("Settings › Memory › a project", () => {
     } finally {
       brain.stop();
       archive.close();
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 

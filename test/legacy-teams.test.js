@@ -6,7 +6,7 @@
 // (fails before: yes — nothing moved a team or a team-led chat: their work was lost with Teams)
 import { describe, test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeDirs } from "./helpers/wait.js";
@@ -20,6 +20,7 @@ import { checkFlow, flowOf, isMetaBox, writes as boxWrites } from "../src/core/f
 import { stepsInput } from "../src/app/flow-runner.js";
 import { KNOBS } from "../src/services/session-settings.js";
 import { createConfigStore } from "../src/services/config/store.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dirs = /** @type {string[]} */ ([]);
 const scratch = () => {
@@ -475,7 +476,7 @@ test("what Teams left stays in the config and the agents file, whatever they sav
   assert.equal(agents.shipped?.product?.goodFor, "Shaping things.", "a shipped card's set as the store writes it");
   assert.equal(JSON.parse(readFileSync(file, "utf8")).experimental?.teams, true, "the switch kept as the file held it");
   // The next start keeps what Teams left, as the first would have.
-  rmSync(record, { recursive: true });
+  removeTreeSync(record);
   const kept = keepTeamsBefore({ dataDir, teamsOn: createConfigStore({ dataDir }).loaded.retired.teams });
   assert.equal(kept.source?.teamsOn, true);
   assert.deepEqual(kept.source?.leadSets, { huntlead: { thinks: "Hunt my way." } });

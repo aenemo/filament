@@ -10,7 +10,7 @@
 // mid-run twice tonight.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,6 +21,7 @@ import { WIRED_OP_KINDS, DEFAULT_OP_KINDS, NOISY_OP_KINDS } from "../src/ops.js"
 import { createApp } from "../src/server.js";
 import { defaultConfig } from "../src/config.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-sidecar.mjs", import.meta.url));
 
@@ -32,7 +33,7 @@ const FORBIDDEN = [CONTENT, QUERY];
 let dir;
 const services = [];
 before(() => { dir = mkdtempSync(join(tmpdir(), "filament-firehose-")); });
-after(async () => { for (const s of services) { try { await s.shutdown(); } catch {} } rmSync(dir, { recursive: true, force: true }); });
+after(async () => { for (const s of services) { try { await s.shutdown(); } catch {} } removeTreeSync(dir); });
 
 // A real MemoryService with the fake sidecar as its engine, so remember/recall produce real engine calls.
 const svcWithEngine = () => {
@@ -130,7 +131,7 @@ before(async () => {
   writeFileSync(join(srvDir, "config.json"), JSON.stringify(cfg));
   app = createApp({ dataDir: srvDir, overrides: { port: 0 } }); port = (await app.start()).port;
 });
-after(async () => { await app.stop(); rmSync(srvDir, { recursive: true, force: true }); });
+after(async () => { await app.stop(); removeTreeSync(srvDir); });
 
 test("the server injects all three firehose recorders, and each lands through /api/ops", async () => {
   assert.equal(typeof app.memory.onSearchOp, "function", "search recorder injected");

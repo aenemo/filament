@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtempSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultConfig } from "../src/config.js";
@@ -11,6 +11,7 @@ import { Archive } from "../src/archive.js";
 import { runHand } from "../src/hands.js";
 import { SHELL } from "../src/adapters/tools/shell.js";
 import { mockTimers } from "./helpers/clock.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 // Regression pins for the W1 remediation batch (see vault: Remediation Plan.md).
 
@@ -92,7 +93,7 @@ test("1.15 deleting a chain or project purges its FTS rows (the index must not g
   assert.ok(count(ch2.id) >= 1);
   a.deleteProject(ch2.project_id);
   assert.equal(count(ch2.id), 0, "deleteProject purged them as well");
-  a.close(); rmSync(dir, { recursive: true, force: true });
+  a.close(); removeTreeSync(dir);
 });
 
 test("1.2 the bash hand does not inherit Filament's secrets from the process environment", async () => {
@@ -111,7 +112,7 @@ test("1.2 the bash hand does not inherit Filament's secrets from the process env
     assert.ok(!out.includes("OPENAI_API_KEY"), "provider key names do not even appear");
   } finally {
     delete process.env.OPENAI_API_KEY; delete process.env.FILAMENT_TEST_TOKEN; delete process.env.FILAMENT_HANDS_CUSTOM;
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
 });
 
@@ -128,7 +129,7 @@ test("1.13 bash spill files are cleaned up after the call, not left in the temp 
   assert.ok(existsSync(named), "the spill file exists while the result is in hand");
   await new Promise((r) => setTimeout(r, 700)); // the injected 300 ms sweeper removes it
   assert.ok(!existsSync(named), "and is swept afterwards");
-  rmSync(root, { recursive: true, force: true });
+  removeTreeSync(root);
 });
 
 test("1.8 the grep fallback cannot be handed an unbounded pattern (ReDoS guard)", async () => {
@@ -140,7 +141,7 @@ test("1.8 the grep fallback cannot be handed an unbounded pattern (ReDoS guard)"
   // a normal long-but-sane pattern still works
   const ok = await runHand("grep", { pattern: "a{10}b" }, { root, noRg: true });
   assert.match(ok, /a\.txt:1/);
-  rmSync(root, { recursive: true, force: true });
+  removeTreeSync(root);
 });
 
 test("1.9 a local memory failure is a 500, not a 502 (nothing upstream was involved)", async () => {
@@ -153,7 +154,7 @@ test("1.9 a local memory failure is a 500, not a 502 (nothing upstream was invol
   const r = await fetch(`http://127.0.0.1:${port}/api/memory/learn/whatever`, { method: "POST", headers: { "content-type": "application/json", "x-filament-ui": "1" }, body: "{}" });
   assert.equal(r.status, 500, `a local failure must be 500 (got ${r.status})`);
   assert.match((await r.text()), /memory is off|error/);
-  await app.stop(); rmSync(dir, { recursive: true, force: true });
+  await app.stop(); removeTreeSync(dir);
 });
 
 test("1.10 auto-fit does not fire on the Responses passthrough wire (it would resend the same oversized body and lie in the record)", async () => {
@@ -177,7 +178,7 @@ test("1.10 auto-fit does not fire on the Responses passthrough wire (it would re
   assert.ok(!(rec.changes || []).some((c) => /auto-fit/.test(c)), `no false auto-fit claim: ${JSON.stringify(rec.changes)}`);
   assert.equal(rec.autofit, undefined, "and no autofit bookkeeping");
   assert.equal(hits, 1, "the oversized body was not sent twice");
-  await app.stop(); fake.close(); rmSync(dir, { recursive: true, force: true });
+  await app.stop(); fake.close(); removeTreeSync(dir);
 });
 
 test("1.4 the injection id junction is written, indexed and used (no more instr() table scans)", async () => {
@@ -208,7 +209,7 @@ test("1.4 the injection id junction is written, indexed and used (no more instr(
   a.deleteChain(ch.id);
   assert.equal(a.db.prepare("SELECT COUNT(*) AS n FROM injections").get().n, 0);
   assert.equal(a.db.prepare("SELECT COUNT(*) AS n FROM injection_ids").get().n, 0, "no orphaned junction rows");
-  a.close(); rmSync(dir, { recursive: true, force: true });
+  a.close(); removeTreeSync(dir);
 });
 
 test("contextWindowFor: the model's window comes from the upstream's table by longest prefix, then the built-ins", async () => {

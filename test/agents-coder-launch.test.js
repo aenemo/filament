@@ -35,6 +35,7 @@ import { FAKE_ACP_AGENT, FIXTURES, TEST_ENVIRONMENT, anthropicReply, fakeUpstrea
 import { besideIn } from "./helpers/fake-calls.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const root = tmpdir();
 /** @type {import("../src/app/agent/tools.js").Askable[]} */
@@ -594,7 +595,7 @@ describe("through the app", () => {
     gate.resolve();
     await shim.stop();
     await up.close();
-    for (const dir of [folder, logs, shim.dataDir]) rmSync(dir, { recursive: true, force: true });
+    for (const dir of [folder, logs, shim.dataDir]) removeTreeSync(dir);
   });
 
   /** A side agent's answer, kept with the developer, in a session that names nothing for its agent. @param {string} model */

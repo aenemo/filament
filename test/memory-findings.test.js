@@ -5,12 +5,13 @@
 // same. Where nothing is filed, the learner's trace says why.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { world } from "./fixtures/memory-world.mjs";
 import { FINDINGS_MAX, FINDINGS_PROMPT, LEARN_PROMPT } from "../src/services/memory/learn.js";
 import { executeMemoryTool, memoryToolCtx } from "../src/app/memory-tools.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const TASK = "Find where the API server takes its port, and how the tests run.";
 const REPORT = "The API server reads its port from config/server.json. The tests run with `bun test`; `npm test` fails here.";
@@ -64,7 +65,7 @@ async function findingsWorld(body) {
       body(w, { answer: (a) => (answer = a), prompts, hold, live: () => live, most: () => most }),
     );
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 }
 

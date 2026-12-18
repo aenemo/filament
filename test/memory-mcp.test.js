@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +18,7 @@ import { houseAuth } from "../src/services/house.js";
 import { projectOf, dateOf } from "../src/services/memory/brain.js";
 import { world } from "./fixtures/memory-world.mjs";
 import { startApp } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const CWD = "C:\\evals";
 
@@ -737,7 +738,7 @@ test("M7-D40: what pitfalls says is logged as shown — the pitfall and the open
       w.svc.archive.inbox.add({ projectId: rpid, kind: "retire", key: "test:q", itemIds: [Number(fact.slice(1))], proposal: { action: "retire", id: Number(fact.slice(1)) }, reason: "asked in the test" });
       assert.equal(answer(await c.tool("questions")).questions.length, 1, "an open question is asked");
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      removeTreeSync(root);
     }
   }));
 test("M7-D45: the opening — the guide, then the brief for no task in its own small budget; with memory off the guide alone; one whose brief cannot be built is the guide", () =>

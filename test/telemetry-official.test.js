@@ -6,7 +6,7 @@
 // test reaches the network.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildFacts } from "../desktop/lib/build-info.js";
@@ -16,6 +16,7 @@ import { INSTALL_NO, createTelemetry, officialBuild, takeInstallChoice } from ".
 import { createEventBus } from "../src/services/events.js";
 import { normalizeConfig, sparseConfig } from "../src/services/config/store.js";
 import { telemetrySwitchOn, telemetryWords } from "../src/ui/harness/settings/data-privacy.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "filament-telemetry-official-"));
 const NOW = new Date("2026-11-21T10:00:00.000Z");
@@ -45,7 +46,7 @@ test("the build's facts say official only where FILAMENT_OFFICIAL_BUILD=1 is set
     assert.equal(marker.file, "filament-server-1.2.3-linux-x64.tar.gz");
     assert.equal("official" in markerOf({ ...o, facts: facts(root, {}) }), false, "an unofficial server build says nothing");
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
 });
 
@@ -76,7 +77,7 @@ test("npm run dist packs desktop/build-info.json with official: true where the v
       assert.equal(packed?.official === true, env === OFFICIAL, JSON.stringify(packed));
       if (env !== OFFICIAL) assert.equal("official" in packed, false);
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      removeTreeSync(root);
     }
   }
 });
@@ -116,7 +117,7 @@ test("an official build is one whose build-info.json says official: true, a serv
     assert.equal(officialBuild(roots.checkout), false);
     assert.equal(officialBuild(join(at, "nowhere")), false);
   } finally {
-    rmSync(at, { recursive: true, force: true });
+    removeTreeSync(at);
   }
 });
 
@@ -156,7 +157,7 @@ test("the default: on in an official build, off in an unofficial packaged build 
       assert.equal((await sendsFrom(roots[name], true)).sent, 1, `${name}, turned on`);
     }
   } finally {
-    rmSync(at, { recursive: true, force: true });
+    removeTreeSync(at);
   }
 });
 
@@ -204,7 +205,7 @@ test("the Windows installer's no: taken once from the data folder, made the sett
     assert.equal(existsSync(join(dir, INSTALL_NO)), false, "read once: the file goes");
     assert.equal(takeInstallChoice(dir), false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
   const server = readFileSync("src/server.js", "utf8");
   const wired = server.indexOf('if (takeInstallChoice(dataDir) && typeof config.get()?.telemetry?.enabled !== "boolean") changeFields(config, { set: { "telemetry.enabled": false } });');

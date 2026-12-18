@@ -22,11 +22,12 @@ import { worksIn } from "../src/core/flow.js";
 import { flowRoutes } from "../src/http/admin/flows.js";
 import { createRouter } from "../src/http/router.js";
 import { BRING_WORDS, bringNote, createFlowList, worksWords } from "../src/ui/harness/lib/flow.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @type {string[]} */
 const made = [];
 after(() => {
-  for (const d of made.reverse()) rmSync(d, { recursive: true, force: true });
+  for (const d of made.reverse()) removeTreeSync(d);
 });
 /** @param {string} cwd @param {string[]} args */
 const run = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.autocrlf=false", ...args], { cwd, encoding: "utf8", windowsHide: true }).trim();

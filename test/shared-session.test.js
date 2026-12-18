@@ -5,7 +5,7 @@
 // and a Cursor agent (X5); and Cursor's agents, which it keeps by folder, are listed and resumed in theirs (X6).
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -19,6 +19,7 @@ import { FORK_SUMMARY_INSTRUCTION } from "../src/app/sessions/compactor.js";
 import { FAKE_ACP_AGENT, FIXTURES } from "./helpers/app.js";
 import { until } from "./helpers/wait.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const quiet = () => {};
 /** @param {string} text */
@@ -53,7 +54,7 @@ describe("two chats on one agent session", () => {
   before(() => {
     dir = mkdtempSync(join(tmpdir(), "filament-shared-"));
   });
-  after(() => rmSync(dir, { recursive: true, force: true }));
+  after(() => removeTreeSync(dir));
   /** @param {string} id @param {Record<string, string>} [env] */
   const up = (id, env = {}) => ({
     id,
@@ -419,7 +420,7 @@ describe("two chats on one Codex thread (the bug report's X5)", () => {
   });
   after(() => {
     b.shutdown();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
   /** An upstream on the fake Codex, what it hears logged to `<dir>/<id>.jsonl`. @param {string} id */
   const up = (id) => ({ id, name: id, type: "codex", acp: { command: NODE, args: [CODEX], env: { FAKE_CODEX_CALLS: join(dir, `${id}.jsonl`) }, cwdDefault: dir, permissions: "allow-all" } });
@@ -527,7 +528,7 @@ describe("two chats on one Cursor agent, and the agents Cursor keeps by folder (
   });
   after(() => {
     b.shutdown();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
   /** An upstream on the fake SDK, its folder `folder`. @param {string} id @param {string} [folder] */
   const up = (id, folder = dir) => ({ id, name: id, type: "cursor-sdk", apiKey: "ck-test", acp: { cwdDefault: folder, permissions: "allow-all" } });

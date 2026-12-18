@@ -3,18 +3,19 @@
 // a checkpoint [s:<id>]" two weeks on as the state now, though memory lines elsewhere in the briefing carry their day.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MemoryBrain, dateOf, signalsOf } from "../src/services/memory/brain.js";
 import { Archive } from "../src/services/memory/archive.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "memory-dossier-age-"));
 /** @type {any[]} */
 const opened = [];
 after(() => {
   for (const a of opened) a.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 const HOME = join(tmpdir(), "dossier-age-app");

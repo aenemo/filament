@@ -2,7 +2,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { createHash } from "node:crypto";
-import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/server.js";
@@ -10,6 +10,7 @@ import { defaultConfig, loadConfig } from "../src/config.js";
 import { deobfuscate, QODER, obfuscate, cosyHeaders, buildPayload, startDeviceLogin, parseExpiry, qoderEndpoints, chatBase, pollDeviceLogin, listModels, chat, isSignatureRejection, qoderDestination } from "../src/qoder.js";
 import { watchDispatches } from "./helpers/dispatch.js";
 import { applyImport } from "../src/migrate.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 test("obfuscate keeps length, uses the substituted alphabet, and pads with $", () => {
   const out = obfuscate(JSON.stringify({ a: 1 }));
@@ -157,7 +158,7 @@ before(async () => {
   writeFileSync(join(dataDir, "config.json"), JSON.stringify(cfg));
   app = createApp({ dataDir, overrides: { port: 0 } }); port = (await app.start()).port;
 });
-after(async () => { await app.stop(); fake.close(); rmSync(dataDir, { recursive: true, force: true }); });
+after(async () => { await app.stop(); fake.close(); removeTreeSync(dataDir); });
 const H = { "content-type": "application/json", authorization: "Bearer k" };
 
 test("Anthropic-format request to a Qoder model is translated, signed, obfuscated and streamed back as Anthropic SSE", async () => {

@@ -11,7 +11,7 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startTwoMachines } from "./helpers/two-machines.js";
@@ -28,6 +28,7 @@ import { ANSWERED_THERE } from "../src/app/agent/remote-agents.js";
 import { createAgentPermits } from "../src/app/agent-permits.js";
 import { disposeBackgroundShells, keepRemoteShell, runHand } from "../src/adapters/tools/hands.js";
 import { ANY_WAKE_LINE, WAKE_LINE } from "../src/app/sessions/wake.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const JSON_TYPE = { "content-type": "application/json" };
 const ORIGIN = "https://github.com/acme/widgets.git";
@@ -659,7 +660,7 @@ describe("a background command on another machine, its exec stream as that machi
   const owner = { session: "s-scripted", agent: null };
   /** @param {any} [o] */
   const how = (o = {}) => ({ folder, owner, ask: async () => null, ...o });
-  after(() => rmSync(folder, { recursive: true, force: true }));
+  after(() => removeTreeSync(folder));
 
   // (fails before: yes — the start waited on GET /exec/:id after the exec event, and every event behind it: with the read
   // hanging, the call never answered, its output held unbounded)

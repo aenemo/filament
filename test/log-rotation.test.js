@@ -10,6 +10,7 @@ import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync, truncateS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { UsageStore, rotateLog, MAX_LOG_BYTES, LOG_GENERATIONS, logGenerationFiles } from "../src/services/records.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const scratch = () => mkdtempSync(join(tmpdir(), "filament-logrot-"));
 const fsp = createRequire(import.meta.url)("node:fs/promises");
@@ -51,7 +52,7 @@ test("a rotation shifts every generation down one and drops only the oldest", as
     assert.equal(readFileSync(`${path}.2`, "utf8"), "current\n");
     assert.equal(existsSync(`${path}.3`), false, "the gap moved down with the rest");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -80,7 +81,7 @@ test("a current file another program holds open moves nothing: each generation s
     for (let i = 2; i <= LOG_GENERATIONS; i++) assert.equal(readFileSync(`${path}.${i}`, "utf8"), `gen${i - 1}\n`, `.${i} holds what .${i - 1} held`);
     assert.deepEqual(readdirSync(dir).sort(), Array.from({ length: LOG_GENERATIONS }, (_, i) => `requests.jsonl.${i + 1}`), "the oldest went, and nothing else is there");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -103,7 +104,7 @@ test("a generation another program holds open stops the rotation whole: nothing 
     assert.deepEqual(files(dir), before, "every move it made was undone");
     assert.equal(moved, false);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -117,7 +118,7 @@ test("the log's files are listed oldest first: .N … .1, then the current one, 
     writeFileSync(path, "c\n");
     assert.deepEqual(logGenerationFiles(path), [`${path}.3`, `${path}.1`, path]);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -139,7 +140,7 @@ test("the request log's writer rotates a full log before it appends: the full on
     assert.equal(lines.length, 1, "the new record starts a fresh log");
     assert.equal(JSON.parse(lines[0]).id, "r-new");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -169,6 +170,6 @@ test("the request log's writer, its full log held open: the records go on into i
     assert.equal(readFileSync(`${path}.2`, "utf8"), "older\n");
     assert.deepEqual(readFileSync(path, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l).id), ["r-3"]);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });

@@ -6,7 +6,7 @@
 // the system prompt and the tools byte for byte as they were.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { runAgentTurn, switchedLine } from "../src/app/agent/loop.js";
@@ -14,6 +14,7 @@ import { toolSetFor } from "../src/app/agent/tools.js";
 import { switchWords } from "../src/core/switch-kind.js";
 import { startApp, fakeUpstream, anthropicReply, TEST_ENVIRONMENT } from "./helpers/app.js";
 import { readEvents, until } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** What a turn runs on, at a level, speed and tier. @param {string | null} effort @param {boolean} [fast] @param {boolean} [flex] */
 const on = (effort, fast = false, flex = false) => ({ upstream: "m", agent: false, agentKey: null, base: "brain-model", effort, fast, flex, window: null });
@@ -135,7 +136,7 @@ describe("through the app: the effort changed while round one's call is out", ()
   after(async () => {
     await shim.stop();
     await up.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   });
   /** A chat on the loop at `effort`, and its admin path. @param {string} effort */
   const chat = async (effort) => {

@@ -4,7 +4,7 @@
 // over a real Filament and a fake provider. No key ever comes back in an answer, and every one is sealed on disk.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { seal } from "../src/services/config/secrets.js";
 import { tmpdir } from "node:os";
@@ -15,6 +15,7 @@ import { createConfigStore, redactConfig } from "../src/services/config/store.js
 import { testUpstream } from "../src/app/upstream-test.js";
 import { defaultConfig } from "../src/config.js";
 import { createProviders } from "../src/app/providers.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const KEY = "sk-test-0123456789abcdef";
 
@@ -127,7 +128,7 @@ test("a rotate whose save fails says why, and the keys are as they were: in use,
     assert.deepEqual((await call(shim, "/api/keys")).body.keys, ["sk-filament-first-key-0001"]);
     assert.equal((await call(shim, "/api/state")).body.configVersion, version);
   } finally {
-    rmSync(join(shim.dataDir, "config.json.tmp"), { recursive: true, force: true });
+    removeTreeSync(join(shim.dataDir, "config.json.tmp"));
     await shim.stop();
   }
 });

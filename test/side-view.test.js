@@ -15,6 +15,7 @@ import { fakeUpstream, anthropicReply, startApp } from "./helpers/app.js";
 import { until } from "./helpers/wait.js";
 import { parseSubagentCommand } from "../src/app/commands/parse.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const FAKE_ACP = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
 const CHILD = "You are a sub-agent run by Filament";
@@ -100,7 +101,7 @@ after(async () => {
   await up.close();
   for (const dir of [shim.dataDir, folder, stepGate]) {
     try {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     } catch {}
   }
 });

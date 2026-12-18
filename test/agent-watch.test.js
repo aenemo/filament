@@ -5,17 +5,18 @@
 // told after them; a pattern that does not compile is refused before anything starts.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runHand, peekShellExits, takeShellExits, tellShellExits, untellShellExits, attendShells, onShellWake, wakeKindOf, disposeBackgroundShells } from "../src/adapters/tools/hands.js";
 import { runAgentTurn } from "../src/app/agent/loop.js";
 import { toolSetFor } from "../src/app/agent/tools.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "watch-"));
 after(async () => {
   await disposeBackgroundShells();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 /** A command that prints four lines 80 ms apart, then ends: tick, ERROR, tick, ERROR (with a secret in the last). */
 const PRINTS = `node -e "let i=0;const t=setInterval(()=>{i++;console.log(i===4?'ERROR 4 key=sk-abc123':i%2?'tick '+i:'ERROR '+i);if(i>=4)clearInterval(t)},80)"`;

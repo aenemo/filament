@@ -14,13 +14,14 @@ import { join } from "node:path";
 import { applyTaskWork, captureTaskWork, openTaskWorktree, removeTaskWorktree } from "../src/adapters/git/worktree.js";
 import { appliedResult, createSubagentRegistry } from "../src/app/agent/subagents.js";
 import { createAgentCardStore } from "../src/services/agent-cards.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @type {string[]} */
 const made = [];
 after(() => {
   for (const d of made)
     try {
-      rmSync(d, { recursive: true, force: true });
+      removeTreeSync(d);
     } catch {}
 });
 /** @param {string} cwd @param {string[]} args */

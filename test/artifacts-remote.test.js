@@ -14,7 +14,7 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import https from "node:https";
 import vm from "node:vm";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as core from "../src/core/artifacts.js";
@@ -27,6 +27,7 @@ import { startApp } from "./helpers/app.js";
 import {
   NO_NETWORK_WORDS, artifactAddress, artifactOrigin, frameableAt, sentTo, spokenOrigin, stillAddress, stillOrigin, useArtifactsAt, versionAddress,
 } from "../src/ui/harness/lib/artifacts.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const { NETWORK_SANDBOX, STILL_SANDBOX, artifactOfPath, artifactPath, artifactPolicy, artifactsAt, artifactsOnNetwork, harnessOrigins, isArtifactOrigin, pageFramePolicy, rootedUnder, servedPage } = core;
 
@@ -516,7 +517,7 @@ describe("the network's artifacts address, over TLS", () => {
       await assert.rejects(askTls(port, `/${name}/`), /ECONNREFUSED|ECONNRESET/);
     } finally {
       await net.close();
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -578,7 +579,7 @@ describe("the network's artifacts address, over TLS", () => {
       assert.equal((await askTls(port, `${base}/_filament/v/1/_filament/web/${kept}`, { headers: PAGE })).status, 403);
     } finally {
       await net.close();
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -606,7 +607,7 @@ describe("the network's artifacts address, over TLS", () => {
     } finally {
       await net.close();
       await shim.stop();
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 

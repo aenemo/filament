@@ -7,10 +7,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire, syncBuiltinESMExports } from "node:module";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createArtifactStore } from "../src/services/artifacts.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const fs = createRequire(import.meta.url)("node:fs");
 
@@ -47,7 +48,7 @@ function storeOn(dataDir = mkdtempSync(join(tmpdir(), "filament-art-reads-"))) {
 // (fails before: yes — every list read and parsed every artifact's record: 40 reads for four lists of ten)
 test("the list reads each artifact's record off the disk once, not at each ask", (t) => {
   const first = storeOn();
-  t.after(() => rmSync(first.dir, { recursive: true, force: true }));
+  t.after(() => removeTreeSync(first.dir));
   for (let i = 0; i < 10; i++) first.publish({ title: `Page ${i}`, files: files({ "index.html": `<p>${i}</p>` }), by: maker("c1"), who: "c1" });
   // A restart: a store that has read nothing yet.
   const store = createArtifactStore({ dataDir: join(first.dir, "..") });
@@ -69,7 +70,7 @@ test("the list reads each artifact's record off the disk once, not at each ask",
 test("after each kind of write the store makes, its answers are what a read of the disk gives", (t) => {
   const store = storeOn();
   const dataDir = join(store.dir, "..");
-  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  t.after(() => removeTreeSync(dataDir));
   const fresh = () => createArtifactStore({ dataDir });
   const same = (/** @type {string} */ why) => {
     const disk = fresh();
@@ -105,7 +106,7 @@ test("after each kind of write the store makes, its answers are what a read of t
 // (fails before: no — a guard: each answer was a fresh read, so changing one changed nothing of the store's)
 test("what the store hands out is the caller's: changing it changes nothing the store says next", (t) => {
   const store = storeOn();
-  t.after(() => rmSync(join(store.dir, ".."), { recursive: true, force: true }));
+  t.after(() => removeTreeSync(join(store.dir, "..")));
   const name = /** @type {any} */ (store.publish({ title: "Board", files: files({ "index.html": "1" }), by: maker("c1"), who: "c1" })).artifact.name;
   const listed = store.list()[0];
   listed.title = "changed";

@@ -8,7 +8,7 @@
 // went (the plan's p8).
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSubagentRegistry } from "../src/app/agent/subagents.js";
@@ -25,6 +25,7 @@ import { fakeUpstream, anthropicReply, startApp } from "./helpers/app.js";
 import { until } from "./helpers/wait.js";
 import { OWN_CARDS, saveOwnCards } from "./helpers/flow-cards.js";
 import { whoTag } from "../src/ui/harness/lib/side.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const root = tmpdir();
 /** @type {import("../src/app/agent/tools.js").Askable[]} */
@@ -564,7 +565,7 @@ describe("the line that names whom the agent may ask is the turn's own model's a
       assert.ok(text.includes(`User: ${WORDS}`) && !text.includes("[Filament: the developer named saved agents"), text);
     } finally {
       a.close();
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 });
@@ -656,7 +657,7 @@ describe("through the app", () => {
     await up.close();
     for (const dir of [shim.dataDir, folder]) {
       try {
-        rmSync(dir, { recursive: true, force: true });
+        removeTreeSync(dir);
       } catch {}
     }
   });

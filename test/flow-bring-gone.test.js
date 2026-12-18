@@ -4,16 +4,17 @@
 // started in a folder that does not exist fails as a missing git does (ENOENT), so git's words say which: the folder.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { git } from "../src/adapters/git/snapshot.js";
 import { leftBehind } from "../src/adapters/git/places.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** A folder that was there and is gone. */
 const goneFolder = () => {
   const dir = mkdtempSync(join(tmpdir(), "filament-bring-gone-"));
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
   return dir;
 };
 

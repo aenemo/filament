@@ -7,7 +7,7 @@
 // card, and two chats on one app-server kept apart; and everything Filament sends or reads held to the pinned protocol.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FIXTURES } from "./helpers/app.js";
@@ -23,6 +23,7 @@ import { createAgentPermits } from "../src/app/agent-permits.js";
 import { classifyFailure } from "../src/adapters/agents/acp/failures.js";
 import { commandLine } from "../src/core/catalogues.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const FAKE = join(FIXTURES, "fake-codex-app-server.mjs");
 const quiet = () => {};
@@ -1150,7 +1151,7 @@ describe("Codex's bridge against a fake app-server", () => {
       const ruled = await send(fake("cx-ps-rule", {}, env), "~ps-approve", { conversationId: "c-ps-rule", permits: switchAt("auto", [{ tool: "bash", pattern: "Remove-Item *", verdict: "deny" }]) });
       assert.equal(ruled.out.text, "decision: decline");
     } finally {
-      rmSync(outside, { recursive: true, force: true });
+      removeTreeSync(outside);
     }
   });
 

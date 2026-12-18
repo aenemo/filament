@@ -2,11 +2,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { estimateBodyTokens, estimateTokens } from "../src/core/tokens.js";
 import { fakeUpstream, anthropicReply, startApp } from "./helpers/app.js";
 import { gate, until } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const hour = (/** @type {any} */ call) => {
   const marks = JSON.stringify(call.body).match(/"cache_control":\{[^}]*\}/g) || [];
@@ -29,7 +30,7 @@ async function lifetimeApp(t, reply) {
     finally {
       globalThis.fetch = real;
       await up.close();
-      rmSync(cwd, { recursive: true, force: true });
+      removeTreeSync(cwd);
     }
   });
   globalThis.fetch = (input, init) => {

@@ -5,13 +5,14 @@
 // chat's id) and no topic of the chat's own, and a session has no live stream of its own to follow.
 import { test, describe, before, after, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { until, upstreamControls, readEvents } from "./helpers/wait.js";
 import { textOpen, textDelta, textClose, toolOpen, toolInput, toolClose, textsOf } from "./helpers/sse.js";
 import { chainKeyForConversationId } from "../src/services/memory/brain.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const SYS = { role: "system", content: "You help." };
 const person = (text) => ({ role: "user", content: [{ type: "text", text }] });
@@ -69,7 +70,7 @@ describe("the stop, and a chat's live news on the events feed alone (D16)", () =
     await shim.stop();
     await up.close();
     for (const dir of [shim.dataDir, root]) {
-      try { rmSync(dir, { recursive: true, force: true }); } catch {}
+      try { removeTreeSync(dir); } catch {}
     }
   });
   const { feed, letGo } = upstreamControls();
@@ -239,7 +240,7 @@ describe("a chat's coding agent's tasks ride the events feed alone", () => {
     await shim.stop();
     await up.close();
     for (const dir of [shim.dataDir, root]) {
-      try { rmSync(dir, { recursive: true, force: true }); } catch {}
+      try { removeTreeSync(dir); } catch {}
     }
   });
   const newChat = async () => {

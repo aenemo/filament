@@ -3,7 +3,7 @@
 // The service-level tests (the live fold, the transcript's facts) ride the app helper below.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { billedByChildren, booksOnSession, foldTurnFacts, lineageParentOf, ownAgentCall } from "../src/core/turn-facts.js";
@@ -229,7 +229,7 @@ describe("turn facts over a real memory service", () => {
   const services = [];
   after(async () => {
     for (const s of services) { try { await s.shutdown(); } catch {} }
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 
   /** A finished record as `persist` writes it; times are absolute ms. */
@@ -371,6 +371,7 @@ import { localDay } from "../src/services/daily-usage.js";
 import { createFinish } from "../src/app/finish.js";
 import { SessionTurns } from "../src/services/session-turns.js";
 import { upstreamControls, readEvents } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 describe("one agent-loop parent against all three sites: the rollup, the spend booking and the fold (FA 3)", () => {
   test("the parent bills nowhere; a plain request bills everywhere; memory's call and Filament's answer book nowhere", async () => {
@@ -427,7 +428,7 @@ describe("one agent-loop parent against all three sites: the rollup, the spend b
       assert.deepEqual([...new Set(booked)], ["plain-1"], "neither books on the session");
       assert.deepEqual(folded, ["agent-parent", "plain-1"], "neither reaches the fold");
     } finally {
-      rmSync(dir3, { recursive: true, force: true });
+      removeTreeSync(dir3);
     }
   });
 });
@@ -465,7 +466,7 @@ describe("turn facts through the real pipeline (FA 4, 5, 6, 8, 11, 14, 15, 16)",
     letGo.open();
     await shim.stop();
     await up.close();
-    try { rmSync(shim.dataDir, { recursive: true, force: true }); } catch {}
+    try { removeTreeSync(shim.dataDir); } catch {}
   });
 
   const chainOf = (sid) => /** @type {any} */ (shim.app.memory.archive).chainIdForKey(chainKeyForConversationId(sid));
@@ -640,7 +641,7 @@ describe("the review round on the live app: facts at the end on the streaming an
     controls.letGo();
     await shim.stop();
     await up.close();
-    try { rmSync(shim.dataDir, { recursive: true, force: true }); } catch {}
+    try { removeTreeSync(shim.dataDir); } catch {}
   });
 
   const chainOf = (sid) => /** @type {any} */ (shim.app.memory.archive).chainIdForKey(chainKeyForConversationId(sid));

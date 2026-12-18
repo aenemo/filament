@@ -20,6 +20,7 @@ import { factsOf } from "../src/ui/harness/conversation/tools/layout.js";
 import { startApp } from "./helpers/app.js";
 import { PAST_A_LINE, writeWithLongLine } from "./helpers/long-line.js";
 import { until } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-import-cursor-"));
 let seq = 0;
@@ -35,7 +36,7 @@ after(() => {
       a.close();
     } catch {}
   }
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 // ---- made-up Cursor transcripts --------------------------------------------------------------------------------------

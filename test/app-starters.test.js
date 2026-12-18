@@ -7,7 +7,7 @@
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,10 +21,11 @@ import { SHELF_AT, shelf } from "../src/services/shelf.js";
 import { spaceRoutes } from "../src/http/admin/spaces.js";
 import { createRouter } from "../src/http/router.js";
 import { stubDocument } from "./helpers/dom-stub.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dirs = /** @type {string[]} */ ([]);
 after(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs) removeTreeSync(d);
 });
 const fresh = () => {
   const d = mkdtempSync(join(tmpdir(), "filament-starters-"));

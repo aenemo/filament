@@ -9,7 +9,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as tg from "../src/core/task-graph.js";
@@ -22,13 +22,14 @@ import { cardRunsProblem, checkCommandsProblem } from "../src/app/agent/grants.j
 import { REPORT_TOOL, TASKS_TOOL, CODER_TASKS_TOOL, SUBAGENT_OFF, loopToolArgs } from "../src/app/agent/tools.js";
 import { PROMPT_VERSION, TOOL_TEXT } from "../src/app/agent/prompt.js";
 import { until } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @type {string[]} */
 const made = [];
 after(() => {
   for (const d of made)
     try {
-      rmSync(d, { recursive: true, force: true });
+      removeTreeSync(d);
     } catch {}
 });
 

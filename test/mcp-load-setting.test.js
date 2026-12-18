@@ -8,7 +8,7 @@
 // (fails before: yes — a server had no load: every tool rode every request in full)
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LOADS, isPick, loadOf, mergeServers, serversOn, withLoad } from "../src/services/mcp-servers.js";
@@ -21,6 +21,7 @@ import { createSessions } from "../src/app/sessions/service.js";
 import { createMcpServers } from "../src/app/sessions/mcp-servers.js";
 import { mcpServerRoutes } from "../src/http/admin/mcp-servers.js";
 import { createRouter } from "../src/http/router.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const github = { name: "github", command: "npx", args: ["-y", "gh-mcp"], env: { LOG_LEVEL: "info" } };
 const linear = { name: "linear", url: "https://mcp.linear.app/mcp" };
@@ -109,7 +110,7 @@ describe("one place's servers' load, through the admin rows", () => {
     await memory.shutdown();
     for (let i = 0; i < 10; i++) {
       try {
-        rmSync(dir, { recursive: true, force: true });
+        removeTreeSync(dir);
         break;
       } catch {
         await new Promise((r) => setTimeout(r, 200));

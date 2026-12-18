@@ -6,7 +6,7 @@
 // does: no prompt cache is written anew unasked.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAKE_ACP_AGENT, startApp } from "./helpers/app.js";
@@ -18,6 +18,7 @@ import { confirmedOf } from "../src/core/catalogues.js";
 import { TOOLS_OFF_WORDS, handOffWords } from "../src/core/tools-off.js";
 import { UPDATE_HEAD } from "../src/adapters/agents/context.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 // The answer an agent gives `initialize`, as far as the profile reads it: Claude's adapter, which takes Filament's
 // session options (`_meta.claudeCode`), or another agent.
@@ -85,7 +86,7 @@ describe("what a switched-off tool holds back as the session opens", () => {
       again.load();
       assert.deepEqual([again.get("one")?.toolsHandsOff, again.get("two")?.toolsHandsOff], ["Bash,Grep", undefined]);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 

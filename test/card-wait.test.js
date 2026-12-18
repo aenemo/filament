@@ -7,7 +7,7 @@
 // and a coding agent's card held its turn as long)
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,6 +25,7 @@ import { blankFold, foldEvents, nowRows, unansweredWords } from "../src/ui/harne
 import { startApp, fakeUpstream, anthropicReply, parseSse } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
 const MINUTE = 60_000;
@@ -110,7 +111,7 @@ describe("the run counts the cards nobody answered", () => {
       assert.equal(/** @type {any} */ (runs.listRuns().find((m) => m.id === "r")?.summary)?.unanswered, 2);
     } finally {
       runs.close();
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -129,7 +130,7 @@ describe("the run counts the cards nobody answered", () => {
       assert.equal(await forever, null, "no wait: until the person answers, or the run ends");
     } finally {
       runs.close();
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 });
@@ -292,7 +293,7 @@ describe("cards nobody answers, through a running Filament", () => {
     // Still open's read of the chat's folder, which its turn began and did not wait for, has landed: on Windows a folder
     // a process works in cannot be removed, and its git works there.
     await shim.app.stillOpen.refresh(id);
-    rmSync(folder, { recursive: true, force: true });
+    removeTreeSync(folder);
     keptAsked(id, 11 * MINUTE);
     assert.ok(shim.app.sessions.watchCardWaits() >= 1, "its wait is over");
     const nos = async () => ((await transcript(id)).turns || []).filter((/** @type {any} */ x) => x.by === "unanswered").length;

@@ -21,6 +21,7 @@ import { toolSetFor } from "../src/app/agent/tools.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { stubDocument } from "./helpers/dom-stub.js";
 import { removeDirs } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 /** @param {string} cwd @param {string[]} args */
@@ -1414,7 +1415,7 @@ describe("a pause on the archive, across a restart", { skip: !hasGit && "git is 
     } finally {
       await shim.stop();
       await up.close();
-      rmSync(dataDir, { recursive: true, force: true });
+      removeTreeSync(dataDir);
     }
   });
 

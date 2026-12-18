@@ -8,7 +8,7 @@
 // AH-D11: a config built from nothing, and a session made from it, have every at-home default at once.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,6 +25,7 @@ import { createModeSwitch as createModeSwitchTyped, ruleWords } from "../src/ui/
 import { viewSettingsOf } from "../src/ui/harness/view-settings.js";
 import { knobRow } from "../src/ui/lib/settings/editor.js";
 import { placeSettings } from "../src/ui/harness/lib/place-settings.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** The module, untyped: a test names what P1 adds before it exists, and fails on its own line, not on the import. */
 const SS = /** @type {any} */ (S);
@@ -35,7 +36,7 @@ const dir = mkdtempSync(join(tmpdir(), "filament-at-home-"));
 after(() => {
   for (let i = 0; i < 10; i++) {
     try {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
       break;
     } catch {}
   }

@@ -4,7 +4,7 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/server.js";
@@ -16,6 +16,7 @@ import { settingsSetReply, settingsListReply } from "../src/app/commands/setting
 import { parseKnobText, formatKnobText, knobByName } from "../src/services/session-settings.js";
 import { startApp, anthropicReply } from "./helpers/app.js";
 import { countedUpstream } from "./helpers/counted-upstream.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 describe("Phase 2B: the value grammar and name matching (D10/D9)", () => {
   test("parseKnobText for every type and edge case; formatKnobText round-trips", () => {
@@ -90,7 +91,7 @@ describe("Phase 2B: the command replies", () => {
   after(async () => {
     await svc.shutdown();
     for (let i = 0; i < 10; i++) {
-      try { rmSync(dir, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 150)); }
+      try { removeTreeSync(dir); break; } catch { await new Promise((r) => setTimeout(r, 150)); }
     }
   });
 
@@ -197,7 +198,7 @@ describe("Phase 2B: the commands through the real pipeline", () => {
     await app.stop();
     up.close();
     for (let i = 0; i < 10; i++) {
-      try { rmSync(dataDir, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 150)); }
+      try { removeTreeSync(dataDir); break; } catch { await new Promise((r) => setTimeout(r, 150)); }
     }
   });
   const chat = (messages, extra = {}) =>
@@ -266,7 +267,7 @@ async function harnessChat({ leftOut = false } = {}) {
   const close = async () => {
     await shim.stop();
     await up.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   };
   return { up, shim, id, turn, leaveOut, close };
 }

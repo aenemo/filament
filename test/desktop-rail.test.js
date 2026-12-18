@@ -5,7 +5,7 @@
 // pieces — views made, shown, moved, closed, its keys, its looks, its popover.
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
@@ -16,6 +16,7 @@ import { BAR_H } from "../desktop/lib/frame.js";
 import { lanIdentity } from "../src/services/lan-tls.js";
 import { PEER_BYTES, PEER_MS, PEERS_MAX, cappedJson, tailnetFilaments } from "../desktop/lib/tailnet-peers.js";
 import { chatRoute } from "../desktop/lib/watch.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const ORIGIN = "http://127.0.0.1:20300";
 const T0 = Date.UTC(2026, 10, 6, 12, 0);
@@ -24,7 +25,7 @@ const machine = (id, name, routes) => ({ id, name, routes, partition: partitionO
 const BOX = machine("m-box", "Workstation", [{ kind: "url", url: "http://localhost:20310" }, { kind: "url", url: "https://box.tail1234.ts.net" }]);
 const MAC = machine("m-mac", "Mac mini", [{ kind: "url", url: "https://mac.tail1234.ts.net" }]);
 const made = /** @type {string[]} */ ([]);
-after(() => made.forEach((d) => rmSync(d, { recursive: true, force: true })));
+after(() => made.forEach((d) => removeTreeSync(d)));
 const RAIL_PRELOAD = "H:\\webshop\\desktop\\rail-preload.cjs";
 const MACHINE_PRELOAD = "H:\\webshop\\desktop\\machine-preload.cjs";
 /** What a page's chip last heard (lib/rail.js `pageState`). @param {any} wc */

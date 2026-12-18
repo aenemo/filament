@@ -2,11 +2,12 @@
 // chain kinds, the one-statement session list and the harness's project rows.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive, CHAIN_KINDS, PREVIEW_CHARS } from "../src/services/memory/archive.js";
 import { normalizeCwd, projectIdOf, projectNameOf, NO_PROJECT_ID } from "../src/core/project-id.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-identity-"));
 let seq = 0;
@@ -20,7 +21,7 @@ const open = (opts = {}) => {
 };
 after(() => {
   for (const a of opened) a.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 const user = (text) => ({ role: "user", content: [{ type: "text", text }] });
 const final = (text) => ({ role: "assistant", content: [{ type: "text", text }] });

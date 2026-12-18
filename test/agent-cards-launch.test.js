@@ -9,7 +9,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createSubagentRegistry } from "../src/app/agent/subagents.js";
 import { PROMPT, PROMPT_VERSION, systemPromptFor } from "../src/app/agent/prompt.js";
@@ -19,6 +19,7 @@ import { workerWords } from "../src/app/agent-worker.js";
 import { parseSubagentCommand } from "../src/app/commands/parse.js";
 import { createAgentCardStore, SHIPPED_CARDS } from "../src/services/agent-cards.js";
 import { readCardSkills } from "../src/app/agent/card-skills.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const root = tmpdir();
 
@@ -310,7 +311,7 @@ describe("the skills a saved agent's card carries", () => {
       assert.ok(coder.endsWith("\n</filament-context>"));
       await /** @type {any} */ (r).done;
     } finally {
-      rmSync(lib.dir, { recursive: true, force: true });
+      removeTreeSync(lib.dir);
     }
   });
 
@@ -326,7 +327,7 @@ describe("the skills a saved agent's card carries", () => {
       assert.doesNotMatch(loopSystem({ cfg: { agentLoop: {} }, doc: null, root: "R", off: SUBAGENT_OFF, host }).prompt, /# Your skills/);
       await /** @type {any} */ (r).done;
     } finally {
-      rmSync(lib.dir, { recursive: true, force: true });
+      removeTreeSync(lib.dir);
     }
   });
 });

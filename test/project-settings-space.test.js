@@ -5,10 +5,11 @@
 // every chat of the project got them (session-settings.js `resolveChainSettings`).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @type {Awaited<ReturnType<typeof startApp>>} */
 let shim;
@@ -21,7 +22,7 @@ before(async () => {
 after(async () => {
   await shim.stop();
   try {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   } catch {}
 });
 

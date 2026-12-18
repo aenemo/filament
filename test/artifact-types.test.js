@@ -8,7 +8,7 @@
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import {
@@ -40,6 +40,7 @@ import { slideAt, splitSlides } from "../src/ui/artifacts/deck.js";
 import * as markdownPage from "../src/ui/artifacts/markdown-page.js";
 import * as harnessLib from "../src/ui/harness/lib/artifacts.js";
 import { TILES } from "../src/ui/harness/artifacts-page.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** A moment the words name: 2027-01-15 08:00 UTC. */
 const NOW = Date.UTC(2027, 0, 15, 8, 0);
@@ -48,7 +49,7 @@ const uiText = (/** @type {string} */ p) => readFileSync(join(UI, ...p.split("/"
 
 const dirs = /** @type {string[]} */ ([]);
 after(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs) removeTreeSync(d);
 });
 /** A store in a fresh data folder: the clock moves a minute a call; new names take the four letters given. */
 const storeOf = (/** @type {string[]} */ fours = []) => {

@@ -5,7 +5,7 @@
 // The model is scripted.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PAGE_PROMPT, DOSSIER_PROMPT, capPage, slugOf } from "../src/services/memory/curator.js";
@@ -13,6 +13,7 @@ import { idsInView } from "../src/services/memory/brain.js";
 import { executeMemoryTool } from "../src/memory-tools.js";
 import { memoryMcpCall } from "../src/app/memory-mcp.js";
 import { world } from "./fixtures/memory-world.mjs";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const CHECKOUT = {
   pay: "Checkout payments go through Stripe; the webhook handler is src/payments/stripe-webhook.ts.",
@@ -222,7 +223,7 @@ test("topics by folder: claims naming files of one folder of the project are one
       assert.equal(w.svc.archive.pages.list(projectId).length, 1);
     });
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 

@@ -5,13 +5,14 @@
 // the SKILL.md again, the lines that still stood in it are put back where the new draft dropped them.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { keepFromMemory, noteFromMemory, fromMemoryOf } from "../src/app/skill-from-memory.js";
 import { withLines, holdsLines } from "../src/core/skill-sections.js";
 import { eventWords } from "../src/ui/lib/claims.js";
 import { startApp } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const BEFORE = "---\nname: release\n---\n\n# Release\n\n## Rules\n\n- Run the full suite.\n- Tag only from main.\n\n## How to work\n\n### How to cut a release\n1. Bump.\n2. Tag.\n";
 const DRAFT = "---\nname: release\ndescription: Releases\n---\n\n# Release\n\n## Rules\n\n- Run the full suite before a tag.\n\n## Where to look\n\n- docs/RELEASE.md\n";
@@ -22,7 +23,7 @@ describe("kept from memory", () => {
   before(() => {
     dir = mkdtempSync(join(tmpdir(), "filament-from-memory-"));
   });
-  after(() => rmSync(dir, { recursive: true, force: true }));
+  after(() => removeTreeSync(dir));
 
   // (fails before: yes — the crafter's draft replaced the SKILL.md whole, and the lines from memory went with it)
   test("a new draft gets back the lines from memory it dropped, under their section; one taken out by hand since is not put back", () => {

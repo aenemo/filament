@@ -7,11 +7,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitFaultsHere } from "./helpers/git-fault.js";
 import { createRemoteWork } from "../src/app/remote-work.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** Git calls held in this process, armed before the pool starts its first thread. */
 const armed = gitFaultsHere();
@@ -27,7 +28,7 @@ const SEVEN = "1\n2\n3\n4\n5\n6\n7\n";
  */
 const repoWith = (t, files, there) => {
   const dir = mkdtempSync(join(tmpdir(), "filament-remote-work-local-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeTreeSync(dir));
   gitIn(dir, "init", "-q");
   gitIn(dir, "config", "core.autocrlf", "false");
   for (const [p, words] of Object.entries(files)) writeFileSync(join(dir, p), words);
@@ -48,7 +49,7 @@ const repoWith = (t, files, there) => {
  */
 const sentFrom = async (t, dir, head) => {
   const data = mkdtempSync(join(tmpdir(), "filament-remote-work-local-data-"));
-  t.after(() => rmSync(data, { recursive: true, force: true }));
+  t.after(() => removeTreeSync(data));
   const remote = {
     placeForPerson: async (/** @type {string} */ m, /** @type {any} */ o) => {
       o.sent.has("machine-1", dir);

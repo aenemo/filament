@@ -10,7 +10,7 @@
 // and a note sent again says it is one, with no press (the owner's follow-up of 11-09).
 import { test, describe, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stubDocument } from "./helpers/dom-stub.js";
@@ -27,6 +27,7 @@ import { createRunLog } from "../src/services/runs.js";
 import { runRoutes } from "../src/http/admin/runs.js";
 import { fakeH, fakeDrawIn, textOf, buttonsOf } from "./helpers/fake-dom.js";
 import { lift, APP_SRC } from "./helpers/app-lift.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const g = /** @type {any} */ (globalThis);
 const settle = async () => {
@@ -322,7 +323,7 @@ describe("the row a message went by (via)", () => {
       assert.deepEqual(said.map((e) => /** @type {any} */ (e).via ?? null), [{ row: "next-step", by: "key" }, null, { row: "unread-note", by: "auto" }, { row: "veto", by: "click" }]);
     } finally {
       runs.close();
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 

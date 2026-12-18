@@ -9,7 +9,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, openSync, closeSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, openSync, closeSync, readFileSync, writeFileSync } from "node:fs";
 import fsp from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -19,6 +19,7 @@ import { sessionRoutes } from "../src/http/admin/sessions.js";
 import { createRouter } from "../src/http/router.js";
 import { createAgentCardStore } from "../src/services/agent-cards.js";
 import { gitFaultsHere } from "./helpers/git-fault.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 // What the tests do to git and count of the folder, in one place: a git call held, or another program run in its place,
 // and the reads of the work counted by the stat each makes of its file. Git starts on the spawn pool's threads, which
@@ -69,7 +70,7 @@ const made = [];
 after(() => {
   for (const d of made)
     try {
-      rmSync(d, { recursive: true, force: true });
+      removeTreeSync(d);
     } catch {}
 });
 /** @param {string} cwd @param {string[]} args */

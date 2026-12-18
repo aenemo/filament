@@ -7,7 +7,7 @@
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createConnectorDoor } from "../src/http/mcp-connector.js";
@@ -18,13 +18,14 @@ import { chatKeyOf } from "../src/adapters/agents/chat-servers.js";
 import { readBody } from "../src/http/guards.js";
 import { startOAuthMcp, pressAllow } from "./helpers/oauth-mcp-fake.js";
 import { startApp } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const root = mkdtempSync(join(tmpdir(), "filament-connector-"));
 /** @type {{ close: () => Promise<unknown> }[]} */
 const open = [];
 after(async () => {
   await Promise.all(open.map((x) => x.close()));
-  rmSync(root, { recursive: true, force: true });
+  removeTreeSync(root);
 });
 let dirs = 0;
 /** Every token the fake hands out, as they look. */

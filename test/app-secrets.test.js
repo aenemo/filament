@@ -26,10 +26,11 @@ import { spaceRoutes } from "../src/http/admin/spaces.js";
 import { createArtifactsHandler } from "../src/http/artifacts.js";
 import { createRouter } from "../src/http/router.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dirs = /** @type {string[]} */ ([]);
 after(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs) removeTreeSync(d);
 });
 function fresh() {
   const d = mkdtempSync(join(tmpdir(), "filament-app-secrets-"));

@@ -8,12 +8,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import net from "node:net";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runDoctor } from "../src/cli/doctor.js";
 import { startApp } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** Whether this system listens at [::1] at all: one with no IPv6 reaches no name over it either. */
 const v6 = await new Promise((resolve) => {
@@ -147,6 +148,6 @@ test("a code for a browser here waits until Filament knows whose [::1] at its po
     assert.ok(line, "doctor says it");
     assert.equal(line.level, "warn");
   } finally {
-    rmSync(dataDir, { recursive: true, force: true });
+    removeTreeSync(dataDir);
   }
 });

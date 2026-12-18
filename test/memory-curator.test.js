@@ -4,13 +4,14 @@
 // the real service on the fake engine, with a scripted model where one is needed.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive } from "../src/services/memory/archive.js";
 import { KEY_PROMPT, MERGE_PROMPT, VERIFY_PROMPT, DOSSIER_PROMPT } from "../src/services/memory/curator.js";
 import { world } from "./fixtures/memory-world.mjs";
 import { until } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const DAY = 86_400_000;
 
@@ -85,7 +86,7 @@ test("the curator's events carry its run; an undone one is kept and no longer co
       b.close();
     }
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 

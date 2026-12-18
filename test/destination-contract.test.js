@@ -6,7 +6,7 @@
 // body and a cleanup for a shaped request, and a sentence plus a retry rule for a connection failure.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -19,6 +19,7 @@ import { CodexBridge } from "../src/adapters/agents/codex/bridge.js";
 import { CursorSdkBridge } from "../src/adapters/agents/cursor-sdk.js";
 import { fakeUpstream, FAKE_ACP_AGENT, FIXTURES } from "./helpers/app.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @typedef {import("../src/core/ports.js").Destination} Destination */
 
@@ -220,7 +221,7 @@ describe("Destination contract: an ACP agent", () => {
   });
   after(() => {
     bridge.shutdown();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 
   test("identity, one capability, models from the agent, test, the bridge surface", async () => {
@@ -253,7 +254,7 @@ describe("Destination contract: Codex", () => {
   });
   after(() => {
     bridge.shutdown();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
 
   test("identity, one capability, models from Codex, test, the bridge surface", async () => {

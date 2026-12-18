@@ -6,7 +6,7 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAKE_ACP_AGENT, startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
@@ -16,6 +16,7 @@ import { ruleFor, subjectsOf } from "../src/app/agent/rules.js";
 import { PROMPT, systemPromptFor } from "../src/app/agent/prompt.js";
 import { NO_HOST } from "../src/app/browser/host.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 describe("the browser tool's gate and words", () => {
   test("looking runs in every mode; acting is refused in read-only, runs in Full access, and asks once per site in Edit", () => {
@@ -183,7 +184,7 @@ describe("the browser tool through the loop", () => {
     await shim.stop();
     await up.close();
     try {
-      rmSync(root, { recursive: true, force: true });
+      removeTreeSync(root);
     } catch {}
   });
   /** @param {any} settings */
@@ -446,7 +447,7 @@ describe("the browser tool through a coding agent", () => {
     await up.close();
     for (const d of [root, logs])
       try {
-        rmSync(d, { recursive: true, force: true });
+        removeTreeSync(d);
       } catch {}
   });
   /** @param {any} settings */

@@ -13,7 +13,7 @@
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -52,11 +52,12 @@ import { changeWords, fixWords } from "../src/ui/harness/space/dashboards.js";
 import { agoWords as ysAgoWords, asOfWords as ysAsOfWords } from "../src/ui/harness/lib/your-space.js";
 import { until } from "./helpers/wait.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const MIN = 60_000;
 const dirs = /** @type {string[]} */ ([]);
 after(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs) removeTreeSync(d);
 });
 const fresh = (/** @type {string} */ tag) => {
   const d = mkdtempSync(join(tmpdir(), `filament-sd-${tag}-`));

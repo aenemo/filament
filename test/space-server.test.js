@@ -7,7 +7,7 @@
 // (fails before: yes — the Space kept nothing; its page drew lanes alone; S1: claims, no line of Filament's own)
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -47,6 +47,7 @@ import { createAgentTools } from "../src/app/agent-tools.js";
 import { createRouter } from "../src/http/router.js";
 import { serverInstructions } from "../src/http/mcp.js";
 import { boardColumns } from "../src/ui/harness/lib/space-view.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** Moments in the week of Monday 12 October 2026, on this machine's clock. */
 const MON = new Date(2026, 9, 12, 0, 0).getTime();
@@ -275,7 +276,7 @@ describe("a Space's words and checks", () => {
 describe("the store", () => {
   const dirs = /** @type {string[]} */ ([]);
   after(() => {
-    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+    for (const d of dirs) removeTreeSync(d);
   });
   const tmp = () => {
     const d = mkdtempSync(join(tmpdir(), "filament-spaces-"));
@@ -926,7 +927,7 @@ describe("a sync", () => {
       const c2 = readerNames({ nameOf, apart: (c) => c === "c2" }, "c2");
       assert.equal(logWords([told], c2.nameOf, c2.apart), `- 2026-10-14 10:00 Sync: ${told.text}`, "its own chat reads its own name");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 

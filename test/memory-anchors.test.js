@@ -4,12 +4,13 @@
 // next turn, and a claim proved right is anchored afresh.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, unlinkSync, utimesSync, statSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync, unlinkSync, utimesSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { namedPaths, namedSymbols, holdsSymbol, anchorsFor, AnchorCheck, gitHead, worstOf, HASH_LIMIT } from "../src/services/memory/anchors.js";
 import { executeMemoryTool } from "../src/memory-tools.js";
 import { world, memoryLines, lineWith } from "./fixtures/memory-world.mjs";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** A fresh project folder with these files (a name ending in "/" is a folder), removed after `fn`. @param {Record<string, string>} files @param {(dir: string) => Promise<void> | void} fn */
 async function project(files, fn) {
@@ -25,7 +26,7 @@ async function project(files, fn) {
     }
     await fn(dir);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 }
 
@@ -71,7 +72,7 @@ test("the check: untouched, touched with the same bytes, changed, a symbol gone,
     unlinkSync(a.path);
     assert.deepEqual(cache.run()(a), { state: "gone" });
     assert.deepEqual(cache.run()(folder), { state: "ok" });
-    rmSync(join(dir, "lib"), { recursive: true });
+    removeTreeSync(join(dir, "lib"));
     assert.deepEqual(cache.run()(folder), { state: "gone" });
     assert.deepEqual(worstOf([{ state: "ok" }, { state: "changed" }]), { state: "changed" });
     assert.equal(worstOf([{ state: "changed" }, { state: "symbol", symbol: "x" }]).state, "symbol");
@@ -113,7 +114,7 @@ test("the git HEAD is read from .git: a loose ref, a packed one, a detached head
     assert.equal(gitHead(dir), "b".repeat(40));
     writeFileSync(join(dir, ".git", "HEAD"), `${"c".repeat(40)}\n`);
     assert.equal(gitHead(dir), "c".repeat(40));
-    rmSync(join(dir, ".git"), { recursive: true });
+    removeTreeSync(join(dir, ".git"));
     assert.equal(gitHead(dir), null);
   }));
 

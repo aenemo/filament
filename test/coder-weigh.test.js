@@ -22,6 +22,7 @@ import { FORK_REFUSALS, WEIGH_REFUSALS } from "../src/app/agent/tools.js";
 import { CODER_STEER_FORK_NOTE, coderForkPrompt, coderSteerGate, readVerdict } from "../src/app/agent/steer-fork.js";
 import { STEER_FORK_NOTE, STEER_FORK_VERDICTS } from "../src/app/agent/subagents.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 
@@ -147,7 +148,7 @@ describe("a fork of Claude's session weighs the person's note while it works (k1
   };
   /** Every gate shut: each test's steps, and the fork's verdict, wait for their own. */
   const fresh = () => {
-    rmSync(gates, { recursive: true, force: true });
+    removeTreeSync(gates);
     mkdirSync(gates);
     rmSync(weighGate, { force: true });
   };

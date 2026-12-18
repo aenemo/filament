@@ -9,7 +9,7 @@
 import { countedUpstream } from "./helpers/counted-upstream.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { foldTurnFacts } from "../src/core/turn-facts.js";
@@ -18,6 +18,7 @@ import { createRunLog, RUN_EVENT_FIELDS, RUN_EVENT_TYPE_LIST } from "../src/serv
 import { factsLine } from "../src/ui/harness/lib/labels.js";
 import { startApp, fakeUpstream, anthropicReply, TEST_ENVIRONMENT } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 let seq = 0;
 /** A finished record. @param {any} o */
@@ -119,7 +120,7 @@ describe("the run of a turn that took another model", () => {
       assert.equal((await again.openOnDisk("agent-turn")).find((o) => o.id === "turn-2")?.meta?.model, "other-model", "the turn left open, as a restart reads it");
       await again.close();
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 });
@@ -206,7 +207,7 @@ describe("through the app: a turn that took another model, and the turns after i
   after(async () => {
     await shim.stop();
     await up.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   });
 
   // (fails before: yes — the record, the facts, the row and the run named brain-model, the model the turn began on, in

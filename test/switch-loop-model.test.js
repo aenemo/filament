@@ -8,7 +8,7 @@
 // when asked again; and a larger window, which a level switched after it keeps.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { runAgentTurn, switchedLine } from "../src/app/agent/loop.js";
@@ -16,6 +16,7 @@ import { toolSetFor } from "../src/app/agent/tools.js";
 import { switchWords } from "../src/core/switch-kind.js";
 import { startApp, fakeUpstream, anthropicReply, openaiReply, TEST_ENVIRONMENT } from "./helpers/app.js";
 import { readEvents, until } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** What a turn runs on. @param {string} base @param {Partial<import("../src/core/switch-kind.js").RunsOn>} [o] */
 const on = (base, o = {}) => ({ upstream: "m", agent: false, agentKey: null, base, effort: null, fast: false, flex: false, window: null, ...o });
@@ -237,7 +238,7 @@ describe("through the app: another model answered step while a round's call is o
   after(async () => {
     await shim.stop();
     await up.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   });
   /** A chat on the loop on brain-model, and its admin path. @param {any} [settings] */
   const chat = async (settings = {}) => {

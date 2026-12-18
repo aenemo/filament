@@ -8,7 +8,7 @@ import "./helpers/clean-env.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
-import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { AcpProcess } from "../src/acp.js";
 import { useTaskkill } from "../src/adapters/tools/kill-tree.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
 /** The process module carries no types of its own. */
@@ -63,7 +64,7 @@ test("a kill that taskkill fails to carry out, or that cannot start taskkill, st
   t.after(() => {
     useTaskkill(null);
     process.env.PATH = path;
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
   const failed = await agent(t);
   await failed.p.kill();
@@ -97,7 +98,7 @@ test("a tree's end that works ends the agent and says nothing; an agent already 
   useTaskkill(join(dir, "taskkill.exe"));
   t.after(() => {
     useTaskkill(null);
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
   await ended.p.kill();
   assert.deepEqual(ended.lines, []);

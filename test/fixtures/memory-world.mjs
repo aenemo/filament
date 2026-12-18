@@ -12,6 +12,7 @@ import { MemoryService } from "../../src/memory-service.js";
 import { memoryRoutes } from "../../src/http/admin/memory.js";
 import { createRouter } from "../../src/http/router.js";
 import { NODE } from "../helpers/runtime.js";
+import { removeTreeSync } from "../../src/files/remove-tree.js";
 
 const FAKE = fileURLToPath(new URL("./fake-sidecar.mjs", import.meta.url));
 const CC_UA = { "user-agent": "claude-cli/2.1.258 (external, cli)" };
@@ -203,7 +204,7 @@ export async function world({ engineRows = [], cwd = "C:\\evals", models = {}, c
     svc.stop();
     for (let i = 0; i < 10; i++) {
       try {
-        rmSync(dir, { recursive: true, force: true });
+        removeTreeSync(dir);
         break;
       } catch {
         await new Promise((r) => setTimeout(r, 100));

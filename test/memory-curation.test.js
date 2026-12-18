@@ -14,6 +14,7 @@ import { memoryCommand } from "../src/app/commands/mem.js";
 import { world, memoryLines } from "./fixtures/memory-world.mjs";
 import { fileURLToPath } from "node:url";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const DAY = 86_400_000;
 
@@ -57,7 +58,7 @@ async function inFolder(body) {
   try {
     await body(dir);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 }
 

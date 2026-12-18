@@ -5,7 +5,7 @@
 // agent-loop.test.js's, a summary of the chat's compactor.test.js's.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive } from "../src/services/memory/archive.js";
@@ -14,6 +14,7 @@ import { createSubagentRegistry } from "../src/app/agent/subagents.js";
 import { until } from "./helpers/wait.js";
 import { blockPlan, reattachBlock } from "../src/app/sessions/reattach.js";
 import { cancelComeBack, comeBackLater, disposeBackgroundShells, disposeSpills, startCommandShell, stopShell } from "../src/adapters/tools/hands.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 after(async () => {
   await disposeBackgroundShells();
@@ -92,7 +93,7 @@ test("the archive keeps the chats whose commands ran, each with its record, unti
     assert.deepEqual(a.shellsRunning(), [{ id: c.id, shells: ["bg_1"] }]);
   } finally {
     a.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 

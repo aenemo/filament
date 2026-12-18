@@ -7,10 +7,10 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { letGoCopy, letGoOfCopies, letGoTaskWork, openTaskWorktree, pruneTaskWorktrees, sweepTaskWorktrees } from "../src/adapters/git/worktree.js";
+import { removeTree } from "../src/files/remove-tree.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 /** @param {string} cwd @param {string[]} args */
@@ -18,7 +18,7 @@ const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8",
 /** @type {string[]} */
 const made = [];
 after(async () => {
-  for (const d of made.reverse()) await rm(d, { recursive: true, force: true }).catch(() => {});
+  for (const d of made.reverse()) await removeTree(d).catch(() => {});
 });
 /** A repository with one commit. */
 const repo = () => {

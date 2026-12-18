@@ -6,18 +6,19 @@
 // (the memory plan's e1): the room is the dossier's and recall's, what only memory holds.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MemoryBrain, RELATED_HEAD, dateOf, signalsOf } from "../src/services/memory/brain.js";
 import { Archive } from "../src/services/memory/archive.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "memory-briefing-layers-"));
 /** @type {any[]} */
 const opened = [];
 after(() => {
   for (const a of opened) a.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 const HOME = join(tmpdir(), "briefing-layers-app");

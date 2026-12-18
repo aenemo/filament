@@ -15,6 +15,7 @@ import { SPAWN_CHANNEL } from "../src/adapters/git/spawn-pool.js";
 import { applyTaskWork, captureTaskWork, foundWhole, openTaskWorktree, previewApply, removeTaskWorktree } from "../src/adapters/git/worktree.js";
 import { gitFaultsHere, withGitFault } from "./helpers/git-fault.js";
 import { gitRuns, wordsOf } from "./helpers/git-runs.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** A git call answered otherwise in this process, armed before the pool starts its first thread. */
 const armed = gitFaultsHere();
@@ -36,7 +37,7 @@ const made = [];
 after(() => {
   for (const d of made)
     try {
-      rmSync(d, { recursive: true, force: true });
+      removeTreeSync(d);
     } catch {}
 });
 /** @param {string} cwd @param {string[]} args */

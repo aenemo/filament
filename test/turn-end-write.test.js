@@ -5,10 +5,11 @@
 // row of an earlier answer is looked for only where the turn had one.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive } from "../src/services/memory/archive.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @param {(a: any) => void | Promise<void>} fn */
 async function withArchive(fn) {
@@ -18,7 +19,7 @@ async function withArchive(fn) {
     await fn(a);
   } finally {
     a.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 }
 /** @param {string} text */

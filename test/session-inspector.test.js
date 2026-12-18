@@ -2,7 +2,7 @@
 // override rows and their audit; the request list; and what a session without records still shows.
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive } from "../src/services/memory/archive.js";
@@ -10,6 +10,7 @@ import { SessionPolicies } from "../src/services/memory/policy.js";
 import { sessionTruth, trafficOf } from "../src/services/memory/truth.js";
 import { chainKeyForConversationId } from "../src/services/memory/brain.js";
 import { startApp, fakeUpstream } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-truth-"));
 let seq = 0;
@@ -23,7 +24,7 @@ const open = () => {
 };
 after(() => {
   for (const a of opened) a.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 const user = (text) => ({ role: "user", content: [{ type: "text", text }] });
 const final = (text) => ({ role: "assistant", content: [{ type: "text", text }] });

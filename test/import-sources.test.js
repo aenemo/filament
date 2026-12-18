@@ -31,6 +31,7 @@ import { pageTurns } from "./helpers/held-transcript.js";
 import { fakeH, textOf } from "./helpers/fake-dom.js";
 import { PAST_A_LINE, writeWithLongLine } from "./helpers/long-line.js";
 import { until } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-import-src-"));
 let seq = 0;
@@ -46,7 +47,7 @@ after(() => {
       a.close();
     } catch {}
   }
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 // ---- made-up Claude Code chats ---------------------------------------------------------------------------------------

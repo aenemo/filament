@@ -4,11 +4,12 @@
 // cut or squashed. A client of Filament's that gets memory's results on its next request gets them whole too.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeUpstream, startApp, anthropicReply } from "./helpers/app.js";
 import { deferMemoryResults } from "../src/app/memory-tools.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @type {Awaited<ReturnType<typeof fakeUpstream>>} */
 let up;
@@ -45,7 +46,7 @@ after(async () => {
   await up.close();
   for (const dir of [shim.dataDir, root]) {
     try {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     } catch {}
   }
 });

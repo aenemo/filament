@@ -5,12 +5,13 @@
 // it holds that hash already (it wrote it), one read at a time.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { until, readEvents } from "./helpers/wait.js";
 import { settingsFollower } from "../src/ui/harness/live-topic.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 describe("the page's follower", () => {
   // (fails before: n/a — new)
@@ -76,7 +77,7 @@ describe("the server says it on the events feed", () => {
   after(async () => {
     await shim.stop();
     await up.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   });
 
   // (fails before: yes — no settings message ever reached the feed)

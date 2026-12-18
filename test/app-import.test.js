@@ -5,7 +5,7 @@
 // draft, with no chat: nothing runs until it is kept, and it carries no secret's value.
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32 } from "node:zlib";
@@ -21,10 +21,11 @@ import { ARTIFACT_GUIDE, artifactCall, publishFolderApp } from "../src/app/agent
 import { downloadOf } from "../src/http/admin/artifacts.js";
 import { spaceRoutes } from "../src/http/admin/spaces.js";
 import { createRouter } from "../src/http/router.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dirs = /** @type {string[]} */ ([]);
 after(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs) removeTreeSync(d);
 });
 function fresh() {
   const d = realpathSync(mkdtempSync(join(tmpdir(), "filament-app-import-")));

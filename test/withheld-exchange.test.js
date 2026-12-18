@@ -6,7 +6,7 @@
 // missed from that message on. The exchange is now recorded when the reply ends and put back, exactly, on the wire.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describeExchange, restoreMessages, anchorsOf } from "../src/core/withheld.js";
@@ -15,6 +15,7 @@ import { withheld } from "../src/app/pipeline/stages/withheld.js";
 import { requestHistory } from "../src/app/agent/request-history.js";
 import { sseToJson } from "../src/core/wire/sse.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const thinkA = { type: "thinking", thinking: "I should look this up first.", signature: "SIG_A_the_first_round" };
 const thinkB = { type: "thinking", thinking: "Found it; now run the command.", signature: "SIG_B_the_second_round" };
@@ -243,7 +244,7 @@ describe("the withheld exchange, through the front door", () => {
     await up.close();
     for (const dir of [shim.dataDir, root]) {
       try {
-        rmSync(dir, { recursive: true, force: true });
+        removeTreeSync(dir);
       } catch {}
     }
   });
@@ -424,7 +425,7 @@ describe("the withheld exchange: BUG-11b, a reply that stopped at the round limi
   after(async () => {
     await shim.stop();
     await up.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   });
   const ask = (/** @type {string} */ sid, /** @type {any[]} */ messages, /** @type {boolean} */ stream) =>
     shim.post("/v1/messages", { model: "m-1", max_tokens: 2048, stream, thinking: { type: "enabled", budget_tokens: 1024 }, messages }, { "x-session-id": sid, "x-filament-cwd": root, "user-agent": "opencode/1.0" });

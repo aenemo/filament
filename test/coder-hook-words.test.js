@@ -7,7 +7,7 @@
 // settings give after each step and as its turn would end.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { peekShellExits, tellLater } from "../src/adapters/tools/hands.js";
@@ -15,6 +15,7 @@ import { FAKE_ACP_AGENT, parseSse, startApp } from "./helpers/app.js";
 import { callsIn, hookedIn, queuedIn } from "./helpers/fake-calls.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 describe("Filament's words reach Claude with its hooks (k3)", () => {
   /** @type {Awaited<ReturnType<typeof startApp>>} */
@@ -52,7 +53,7 @@ describe("Filament's words reach Claude with its hooks (k3)", () => {
   };
   /** `~queue`'s gates shut: each test's steps wait for their own. */
   const fresh = () => {
-    rmSync(gates, { recursive: true, force: true });
+    removeTreeSync(gates);
     mkdirSync(gates);
   };
   /** Lets a `~queue` turn's step (`q1`, `q2`), its result (`end`) or its failure (`fail`) come. @param {string} g */
@@ -407,7 +408,7 @@ describe("Filament's words reach Claude with its hooks (k3)", () => {
     // Its own compaction may have taken it: told again as its work reaches there.
     const after = await step("~compactthen ~readslashed ui/nav.js");
     assert.ok(hookedIn(calls).slice(after.from.h).some((w) => w.startsWith('<folder-instructions file="ui/AGENTS.md">\nTold as you read ui/nav.js')), hookedIn(calls).slice(after.from.h).join("\n----\n"));
-    rmSync(join(folder, ".claude"), { recursive: true, force: true });
+    removeTreeSync(join(folder, ".claude"));
   });
 
   // (fails before: yes — k3's MT-07: a file it read that the person changed was named only at its next turn's start)

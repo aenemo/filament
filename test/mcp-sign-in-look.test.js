@@ -7,7 +7,7 @@
 // (fails before: yes — nothing asked a server until a test or a sign-in, so a row never said it wanted one)
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSignInStore } from "../src/services/mcp-sign-ins.js";
@@ -15,9 +15,10 @@ import { createMcpSignIns } from "../src/app/sessions/mcp-sign-in.js";
 import { createMcpServers } from "../src/app/sessions/mcp-servers.js";
 import { createMcpList, rowLines, signInOf } from "../src/ui/harness/lib/mcp-list.js";
 import { fakeH, fakeDrawIn, textOf, buttonsOf } from "./helpers/fake-dom.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const root = mkdtempSync(join(tmpdir(), "filament-look-"));
-after(() => rmSync(root, { recursive: true, force: true }));
+after(() => removeTreeSync(root));
 let dirs = 0;
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
 /** A list's row by its name. @param {any} list @param {string} name @returns {any} */

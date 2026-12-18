@@ -6,7 +6,7 @@
 // ran the call the person had just denied.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
@@ -16,6 +16,7 @@ import { answerControls, questionChoices, questionOf } from "../src/ui/harness/c
 import { askWords } from "../src/ui/harness/lib/agent-words.js";
 import { queueState, queueAdd, queuedAnswer } from "../src/ui/harness/composer/queue.js";
 import { keptQueues } from "../src/ui/harness/composer/kept-queue.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const text = (/** @type {any[]} */ blocks) => (blocks || []).filter((b) => b?.type === "text").map((b) => b.text).join("");
 const toolUse = (/** @type {string} */ id, /** @type {string} */ name, /** @type {any} */ input) => ({ type: "tool_use", id, name, input });
@@ -216,7 +217,7 @@ describe("the loop runs a waiting call on the press alone", () => {
   after(async () => {
     await shim.stop();
     await up.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   });
   const create = async () => {
     const r = await shim.api("/api/sessions", { method: "POST", body: { cwd: root, model: "agent/brain-model", preset: "plain" } });

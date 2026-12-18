@@ -4,7 +4,7 @@
 // procedure` keeps the steps on the lines under it (d3's review).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive } from "../src/archive.js";
@@ -13,6 +13,7 @@ import { survivorOrder } from "../src/services/memory/curator.js";
 import { userBacked } from "../src/services/memory/brain.js";
 import { memoryCommand } from "../src/app/commands/mem.js";
 import { world } from "./fixtures/memory-world.mjs";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** An archive in a temp folder, closed and removed whatever the body does. @param {(file: string) => void} body */
 function inFolder(body) {
@@ -20,7 +21,7 @@ function inFolder(body) {
   try {
     body(join(dir, "archive.db"));
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 }
 

@@ -6,7 +6,7 @@
 // the graph. `/graph` shows it, and no form of the command switches it.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp, anthropicReply } from "./helpers/app.js";
@@ -15,6 +15,7 @@ import { PROMPT } from "../src/app/agent/prompt.js";
 import { COMPACTION_SYSTEM } from "../src/app/sessions/compaction.js";
 import { IDLE_AT_END_MARK, WHERE_ROOM, applyTasks, idleAtEndLine, showText, whereText } from "../src/core/task-graph.js";
 import { RUN_EVENT_FIELDS, RUN_EVENT_TYPE_LIST } from "../src/services/runs.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const toolUse = (/** @type {string} */ id, /** @type {string} */ name, /** @type {any} */ input) => ({ type: "tool_use", id, name, input });
 const reply = (/** @type {any[]} */ blocks, stop = "end_turn") => anthropicReply("", { model: "brain-model", stop, blocks, usage: { input_tokens: 30, output_tokens: 7 } });
@@ -70,7 +71,7 @@ describe("the task graph, end to end on a native session", () => {
     await up.close();
     for (const dir of [shim.dataDir, root]) {
       try {
-        rmSync(dir, { recursive: true, force: true });
+        removeTreeSync(dir);
       } catch {}
     }
   });

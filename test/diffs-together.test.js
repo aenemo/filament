@@ -19,6 +19,7 @@ import { SPAWN_CHANNEL } from "../src/adapters/git/spawn-pool.js";
 import { changesView } from "../src/app/sessions/changes-view.js";
 import { fewAtOnce } from "../src/core/at-once.js";
 import { removeDirs } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 /** @param {string} cwd @param {string[]} args */
@@ -124,7 +125,7 @@ describe("a change's files read together, each as alone", { skip: !hasGit && "ne
     run(dir, ["rm", "-q", "--cached", "staged-del.txt", "ren-old.txt", "was-folder/inner.txt"]);
     run(dir, ["add", "ren-new.txt", "staged-add.txt", "was-folder"]);
   });
-  after(() => rmSync(dir, { recursive: true, force: true }));
+  after(() => removeTreeSync(dir));
 
   // (fails before: no — the same patches; it pins them, each against its own call)
   test("each uncommitted file's diff is the one its own call reads, byte for byte", async () => {

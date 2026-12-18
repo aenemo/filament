@@ -7,7 +7,7 @@
 import { toolGuide } from "../src/app/agent/tool-guides.js";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { ATTACH_LIMITS, attachments, fileBlocks, openingPictures, readJudge } from "../src/app/agent/attach.js";
@@ -18,11 +18,12 @@ import { AGENT_TOOL, agentToolFor, coderAgentToolFor, toolSetFor } from "../src/
 import { PROMPT_VERSION, TOOL_TEXT } from "../src/app/agent/prompt.js";
 import { watched } from "./helpers/registry.js";
 import { until } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @type {string[]} */
 const made = [];
 after(() => {
-  for (const d of made) rmSync(d, { recursive: true, force: true });
+  for (const d of made) removeTreeSync(d);
 });
 /** A folder of its own, with these files in it. @param {Record<string, string | Buffer>} [files] */
 const folder = (files = {}) => {

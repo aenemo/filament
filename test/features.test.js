@@ -5,7 +5,7 @@
 import { countedUpstream } from "./helpers/counted-upstream.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
@@ -13,6 +13,7 @@ import { featureBoard } from "../src/app/features.js";
 import { SECTIONS } from "../src/ui/harness/settings/page.js";
 import { sideOf, totalsOf } from "../src/app/sessions/replay-compare.js";
 import { RUN_EVENT_TYPE_LIST } from "../src/services/runs.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 describe("featureBoard — pure", () => {
   const cfg = {
@@ -135,7 +136,7 @@ describe("replay-compare — end to end", () => {
     await shim.stop();
     await up.close();
     for (const dir of [shim.dataDir, root]) {
-      try { rmSync(dir, { recursive: true, force: true }); } catch {}
+      try { removeTreeSync(dir); } catch {}
     }
   });
   /** @param {Record<string, any>} [settings] */

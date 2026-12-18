@@ -8,9 +8,10 @@ import assert from "node:assert/strict";
 import { startApp, fakeUpstream } from "./helpers/app.js";
 import { testProvider } from "../src/adapters/providers/http.js";
 import { createModelCache } from "../src/app/models.js";
-import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const IDS = ["zeta-5", "zeta-5-fast", "zeta-5-mini", "zeta-embed-1"];
 /** @type {any} */
@@ -223,7 +224,7 @@ test("an upstream is 'unasked' while nothing has asked it: an agent CLI until a 
     const page = readFileSync("src/ui/pages/destinations.js", "utf8");
     assert.match(page, /info\.unasked \? `Not asked yet: Filament asks \$\{u\.name \|\| u\.id\} for its models when you press Refresh list/, "the card says so");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -245,7 +246,7 @@ test("Codex speed offers survive restart but stay with the account that reported
     assert.equal(discoveredCapsFor("other", "astra")?.codexSpeed, undefined);
   } finally {
     cache.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -272,7 +273,7 @@ test("an agent's own words for its models are kept with its list, go with it to 
     assert.equal(two.labelsFor("nobody"), null);
     two.close();
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -291,7 +292,7 @@ test("an agent removed from the configuration: its model list goes from models-c
     cache.close();
     assert.deepEqual(JSON.parse(readFileSync(join(dir, "models-cache.json"), "utf8")).local, { kept: { at: 1, names: ["a"] } });
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -319,7 +320,7 @@ test("a Refresh asks each agent and tells the open pages what it answered, as Co
     cache.close();
     assert.deepEqual(said, [{ upstream: "ok", ok: true, count: 2 }, { upstream: "broken", ok: false, error: "it did not start" }]);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 

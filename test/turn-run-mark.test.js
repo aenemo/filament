@@ -6,12 +6,13 @@
 // and the page asks for a run only where one was said to exist.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { createRunLog } from "../src/services/runs.js";
 import { createEventBus } from "../src/services/events.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 describe("the reply's head and the transcript say which turns have a run", () => {
   /** @type {Awaited<ReturnType<typeof fakeUpstream>>} */
@@ -38,7 +39,7 @@ describe("the reply's head and the transcript say which turns have a run", () =>
     await shim.stop();
     await up.close();
     try {
-      rmSync(root, { recursive: true, force: true });
+      removeTreeSync(root);
     } catch {}
   });
   /** @param {string} model */
@@ -103,7 +104,7 @@ test("the run log has a run exactly where getRun would answer: in memory, on dis
     }
   } finally {
     for (const l of logs) l.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 

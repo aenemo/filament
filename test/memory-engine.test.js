@@ -4,7 +4,7 @@ import childProcess from "node:child_process";
 import { EventEmitter } from "node:events";
 import { syncBuiltinESMExports } from "node:module";
 import { PassThrough } from "node:stream";
-import { mkdtempSync, readFileSync, existsSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +15,7 @@ import { useTaskkill } from "../src/adapters/tools/kill-tree.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { mockTimers } from "./helpers/clock.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-sidecar.mjs", import.meta.url));
 const SIDECAR = fileURLToPath(new URL("../sidecar/mnemosyne_sidecar.py", import.meta.url));
@@ -442,7 +443,7 @@ test("sidecarEnv and config.yaml: paths inside the folders, secrets only in the 
   assert.ok(!yaml.includes("sk-secret-123") && !yaml.includes("llm_api_key"), "no secret in config.yaml");
   assert.ok(yaml.includes("no_embeddings: true"));
   const on = sidecarEnv({ memoryFolder: dir, engineDir: dir, embeddings: true }); assert.equal(on.MNEMOSYNE_NO_EMBEDDINGS, undefined); assert.equal(on.MNEMOSYNE_LLM_ENABLED, "false"); assert.equal(on.MNEMOSYNE_LLM_BASE_URL, undefined);
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 // Real sidecar, only when a Python with mnemosyne is available (the managed engine or FILAMENT_MEMORY_PYTHON).

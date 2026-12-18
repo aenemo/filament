@@ -4,7 +4,7 @@
 // fence set aside that are word for word old items are offered back; the first reply's cue names open questions.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, unlinkSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { KEY_PROMPT, MERGE_PROMPT, ADOPT_PROMPT } from "../src/services/memory/curator.js";
@@ -12,6 +12,7 @@ import { cueText } from "../src/services/memory/brain.js";
 import { memoryCommand } from "../src/app/commands/mem.js";
 import { questionWords } from "../src/ui/lib/claims.js";
 import { world } from "./fixtures/memory-world.mjs";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const DAY = 86_400_000;
 /** A scripted model that keys every "port" note to the api's port, and judges no pair the same. */
@@ -27,7 +28,7 @@ async function inFolder(body) {
   try {
     await body(dir);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 }
 /** The @mem reply to a command typed in a session. @param {any} w @param {any} sit @param {string} text */

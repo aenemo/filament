@@ -4,11 +4,12 @@
 // to end: a native session's turn answered by a scripted upstream, its report fetched by request id.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { compositionReport } from "../src/app/sessions/composition.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 describe("compositionReport — pure", () => {
   test("a native session's record: shapes, the result policy, memory's blocks, the settings hash and the notes in order", () => {
@@ -98,7 +99,7 @@ describe("GET /api/requests/:id/composition — end to end", () => {
     await shim.stop();
     await up.close();
     for (const dir of [shim.dataDir, root]) {
-      try { rmSync(dir, { recursive: true, force: true }); } catch {}
+      try { removeTreeSync(dir); } catch {}
     }
   });
   test("a native session's turn has a report: composed view with per-turn shapes, the session and turn, the settings hash, the notes; an unknown id is a 404", async () => {

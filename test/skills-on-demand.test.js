@@ -8,12 +8,13 @@
 import { countedUpstream } from "./helpers/counted-upstream.js";
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadSkills, skillsSections, skillAnswer, triggeredSkills, withCalled, calledWords, calledNotes, SKILLS_LIST_BUDGET, SKILL_BODY_CAP, SKILL_FIND_ON, SKILL_TOOL } from "../src/app/agent/skills.js";
 import { createSkillStore } from "../src/app/skill-store.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @param {string} dir @param {string} name @param {string} description @param {string} [body] @param {string} [extra] */
 const skillAt = (dir, name, description, body = `Do ${name}.`, extra = "") => {
@@ -39,7 +40,7 @@ describe("the skills list and the skill tool, however many skills", () => {
     const pdf = skillAt(dir, "pdf", "Read and fill PDF forms.", "Open the form, fill each field.");
     set = loadSkills({ skills: { yours, library: [{ name: "pdf", path: pdf, description: "Read and fill PDF forms." }] } });
   });
-  after(() => rmSync(dir, { recursive: true, force: true }));
+  after(() => removeTreeSync(dir));
 
   // (fails before: yes — past 64 skills the rest were not offered, and every one on was a line of the prompt in full)
   test("# Skills costs a fixed budget: A to Z, the first sentence while they fit, then names, then how many more", () => {
@@ -158,7 +159,7 @@ describe("the skills list and the skill tool, however many skills", () => {
       assert.deepEqual(none.skills.library.map((/** @type {any} */ l) => l.name).sort(), ["grids", "tiles"]);
       assert.deepEqual(loadSkills(none).skills, [], "none on: none listed");
     } finally {
-      rmSync(data, { recursive: true, force: true });
+      removeTreeSync(data);
     }
   });
 });
@@ -193,7 +194,7 @@ describe("skills on demand through Filament", () => {
     await up.close();
     for (const d of [shim.dataDir, root])
       try {
-        rmSync(d, { recursive: true, force: true });
+        removeTreeSync(d);
       } catch {}
   });
 

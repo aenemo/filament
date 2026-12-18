@@ -2,7 +2,7 @@
 // the two forms' one set of values, the cue's byte-for-byte sentence, and the model name a harness turn carries.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CARD_KINDS, cardProblem } from "../src/core/cards.js";
@@ -14,6 +14,7 @@ import { goalRevision } from "../src/services/memory/goal.js";
 import { goalCard } from "../src/app/commands/goal.js";
 import { cueText } from "../src/services/memory/brain.js";
 import { withEffort } from "../src/core/routing.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 describe("cards: what a card may be (D4)", () => {
   test("the kinds and the validator's refusals", () => {
@@ -138,7 +139,7 @@ describe("cards: two forms, one set of values (D4, FA 10)", () => {
   after(async () => {
     await svc.shutdown();
     for (let i = 0; i < 10; i++) {
-      try { rmSync(dir, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 150)); }
+      try { removeTreeSync(dir); break; } catch { await new Promise((r) => setTimeout(r, 150)); }
     }
   });
   const sit = (key) => ({ key, headers: {}, quiet: false, project: { id: "none", cwd: "" }, client: "opencode", model: "gpt-x", trace: null, composed: true });

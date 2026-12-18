@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createEventBus } from "../src/services/events.js";
 import { createRunLog } from "../src/services/runs.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const fs = createRequire(import.meta.url)("node:fs");
 const scratch = () => mkdtempSync(join(tmpdir(), "filament-runwindow-"));
@@ -40,7 +41,7 @@ test("a running run keeps its newest events in memory up to ringMB, never fewer 
   assert.deepEqual(all.events.map((/** @type {any} */ e) => e.n), Array.from({ length: 3001 }, (_, i) => i + 1), "every number, once, in order");
   assert.deepEqual(all.events, freshRead(dir, "big"), "what the file says");
   runs.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
   // The newest 200 are always in memory, however large: what is read of what a turn does now.
   const other = scratch();
   const floorBus = createEventBus();
@@ -52,7 +53,7 @@ test("a running run keeps its newest events in memory up to ringMB, never fewer 
   assert.equal(floor.getRun("floor")?.firstAvailable, 302);
   assert.equal(floor.events("floor", { since: 0, limit: 50000 })?.events.length, 501);
   floor.close();
-  rmSync(other, { recursive: true, force: true });
+  removeTreeSync(other);
 });
 
 // (fails before: yes — an ended run kept its ring among the newest keepRuns: 1,001 events here)
@@ -94,7 +95,7 @@ test("an ended run keeps no ring once its file holds every event: read from the 
   assert.equal(mem.events("mem", { since: 0 })?.events.length, 12);
   mem.close();
   runs.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 // (fails before: yes — such an event was an envelope with its size alone, on disk and in every read once the ring had
@@ -130,7 +131,7 @@ test("an event too large for a line is kept whole beside the run's file: read ba
   assert.equal(existsSync(join(dir, "runs", "huge.jsonl")), false);
   assert.equal(existsSync(join(dir, "runs", "bodies", "huge")), false);
   runs.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 // (fails before: no — the log read the file whole once and kept its parse, so its pages read nothing more; what it kept
@@ -171,7 +172,7 @@ test("a page of a long run's file is read from the index's mark before it, not f
       assert.deepEqual(again.events("long", { since, limit })?.events, all.filter((/** @type {any} */ e) => e.n > since).slice(0, limit), `since ${since}, limit ${limit}`);
   again.close();
   runs.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 // (fails before: yes — a page of a run its ring had let go of, read from a file that would not read, came back short
@@ -201,7 +202,7 @@ test("a file that would not read is a gap, never a short page", async () => {
   assert.deepEqual(page.gap, { requested: 10, firstAvailable: 53 }, "what could not be read is said");
   assert.equal(runs.events("locked", { since: 10 })?.events.length, 42, "and read once the disk answers");
   runs.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 // (fails before: yes — every reader of a run's snapshots or questions read all of its events, then picked)
@@ -220,7 +221,7 @@ test("a reader of some events of a whole run gets those alone, from the file and
   runs.endRun("mixed");
   assert.deepEqual(runs.events("mixed", { since: 100, limit: 50000, types: ["snapshot", "run-end"] })?.events.map((/** @type {any} */ e) => e.type), [...want.filter((/** @type {any} */ e) => e.n > 100).map(() => "snapshot"), "run-end"]);
   runs.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 // (fails before: yes — the newest 200 stayed in memory however large: here three bodies of 300 KB each)
@@ -234,7 +235,7 @@ test("an event too large for a line counts toward no floor: the ring lets it go 
   assert.ok(runs.memory().chars < 0.5e6, `under the cap: ${runs.memory().chars}`);
   assert.equal(runs.events("bodies", { since: 0, limit: 50000 })?.events.filter((/** @type {any} */ e) => e.type === "graph").length, 4, "each read back whole");
   runs.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 // The review of 11-16 (Fable 5.2): the size check was the count check's `else`, so a run whose first `maxPerRun` events
@@ -251,7 +252,7 @@ test("the ring's size cap holds once its count cap is reached too", async () => 
   assert.ok(runs.memory().chars <= 1e6, `under the cap: ${runs.memory().chars} characters`);
   assert.equal(runs.events("both", { since: 0, limit: 50000 })?.events.length, 2001, "every event reads back");
   runs.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 // The review of 11-16: the floor kept its 200 newest whole, and a task graph's snapshot runs to half a megabyte — 28 of
@@ -282,7 +283,7 @@ test("an event whose body is kept beside the file is held as its envelope, the f
   const start = /** @type {any} */ (runs.events("calls", { since: 0, bodies: false })).events.find((/** @type {any} */ e) => e.type === "tool-start");
   assert.deepEqual([start.id, start.name, start.args, start.body], ["c9", "bash", undefined, true]);
   runs.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 // A command whose output shows a token repeats its rolling tail in each flush: no flush is read with it, the newest as
@@ -305,7 +306,7 @@ test("no flush of a command whose output shows a token is read with it: the newe
   assert.match(back.at(-1).text, /^399 x+ Authorization: Bearer sk-ant-…$/, "the newest as its file holds it");
   runs.endRun("keys");
   runs.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 // The review of 11-16: a page of the replay after the first with a gap in it (a file that would not read) ended the
@@ -355,7 +356,7 @@ test("a run a crash cut mid-write gets its end on a line of its own: every event
   assert.deepEqual(await third.openOnDisk("coding-agent"), [], "ended");
   assert.deepEqual([third.getRun("cut")?.status, third.events("cut", { since: 300 })?.events.map((/** @type {any} */ e) => [e.n, e.type])], ["aborted", [[301, "tool-output"], [302, "graph"], [303, "run-end"]]]);
   third.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 // The owner's start of 12-11: its 747 run files were opened four times over — the sub-agents' runs, another machine's,
@@ -393,7 +394,7 @@ test("a start's looks for each kind's runs left open open each run file once bet
     fsp.open = realOpen;
     syncBuiltinESMExports();
     await second.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -409,7 +410,7 @@ test("a run whose start is too large for a line is found left open by its kind, 
   const open = await second.openOnDisk("agent-turn");
   assert.deepEqual(open.map((o) => [o.id, o.meta?.chain]), [["big-start", "c1"]]);
   second.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 // (fails before: yes — an ended run still in memory kept its ring past its file's removal; once it keeps none, it would
@@ -427,5 +428,5 @@ test("an ended run still in memory leaves with its file when the sweep removes i
   assert.equal(await runs.sweep(), 1);
   assert.deepEqual([runs.getRun("old"), runs.events("old", { since: 0 }), runs.hasRun("old"), runs.memory().runs], [null, null, false, 0]);
   runs.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });

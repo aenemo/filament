@@ -6,13 +6,14 @@
 // fixtures/fake-acp-agent.mjs `~queue`, `~qedit` and `~editnative`, which run the hooks its session's settings give.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAKE_ACP_AGENT, parseSse, startApp } from "./helpers/app.js";
 import { callsIn, hookedIn, queuedIn } from "./helpers/fake-calls.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const FIXTURES = join(import.meta.dirname, "fixtures");
 const HOOK_JS = join(FIXTURES, "hook.mjs");
@@ -69,7 +70,7 @@ describe("the person's hooks and the language server's errors reach Claude (k8)"
   };
   /** `~queue`'s gates shut: each test's steps wait for their own. */
   const fresh = () => {
-    rmSync(gates, { recursive: true, force: true });
+    removeTreeSync(gates);
     mkdirSync(gates);
   };
   /** Lets a `~queue` turn's step (`q1`, `q2`) or its result (`end`) come. @param {string[]} g */

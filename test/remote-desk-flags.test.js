@@ -4,7 +4,7 @@
 // cache that reads each folder once, a few at a time, and keeps what it read (`remoteKeys`); the app's watch reads both.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -15,6 +15,7 @@ import { DESK, PAGES } from "../src/http/admin/remote.js";
 import { REMOTES_WAIT_MS } from "../src/http/admin/memory.js";
 import { CHATS_MS, createWatch, deskFlagsOf } from "../desktop/lib/watch.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const hasGit = (() => {
   try {
@@ -27,7 +28,7 @@ const hasGit = (() => {
 /** @type {string[]} */
 const made = [];
 after(() => {
-  for (const d of made.reverse()) rmSync(d, { recursive: true, force: true });
+  for (const d of made.reverse()) removeTreeSync(d);
 });
 /** A fresh folder under the system's temp, as the filesystem spells it. @param {string} prefix */
 const fresh = (prefix) => {

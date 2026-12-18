@@ -2,18 +2,19 @@
 // (The owner's word of 10-27: "i don't know the purpose of it … not sure what does that memory contain at all".)
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MemoryBrain } from "../src/services/memory/brain.js";
 import { Archive } from "../src/services/memory/archive.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "memory-note-"));
 /** @type {any[]} */
 const opened = [];
 after(() => {
   for (const a of opened) a.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 /** Three earlier chats in one folder, each with a long summary, and a new one; a user's rule, so the briefing has a line. */

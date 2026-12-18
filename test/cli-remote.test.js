@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
@@ -19,6 +19,7 @@ import { REMOTES_FILE, connectRemote, connectTo, disconnect, pairingOf, readRemo
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /**
  * A proxy on this machine for `port`, as tailscale serve is: each request handed on with X-Forwarded-For, the stream
@@ -290,7 +291,7 @@ test("over the network: connect pins the certificate its link carries; with none
     assert.ok(devices.find((/** @type {any} */ d) => d.id === remotes.remotes[0].device.id)?.revokedAt, "its device there signed out");
   } finally {
     await home.stop();
-    rmSync(laptop, { recursive: true, force: true });
+    removeTreeSync(laptop);
   }
 });
 
@@ -361,7 +362,7 @@ test("connect to an https address whose certificate an authority signed (tailsca
     assert.deepEqual(asked, ["GET /.well-known/filament", "GET /api/state", "POST /api/remote/sign-out"]);
     assert.deepEqual(readRemotes(laptop), [], "forgotten here");
   } finally {
-    rmSync(laptop, { recursive: true, force: true });
+    removeTreeSync(laptop);
   }
 });
 
@@ -437,7 +438,7 @@ test("a machine that takes this command line's device no more because it went un
     );
     await assert.rejects(connectRemote(dataDir, "Studio", { fetchImpl: studio({ error: "admin API answers…", pair: "/ui/pair.html" }) }), /Studio no longer knows this device — revoked there, or signed out/);
   } finally {
-    rmSync(dataDir, { recursive: true, force: true });
+    removeTreeSync(dataDir);
   }
 });
 
@@ -518,6 +519,6 @@ test("a machine kept with other ways: where its address does not answer as it, t
     assert.equal(remoteNamed(dataDir, TAIL, { agents: true }).machine.id, id);
     assert.equal(remoteNamed(dataDir, TUNNEL, { agents: true }).machine.id, id);
   } finally {
-    rmSync(dataDir, { recursive: true, force: true });
+    removeTreeSync(dataDir);
   }
 });

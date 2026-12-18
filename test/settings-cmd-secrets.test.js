@@ -6,13 +6,14 @@
 // it, which the chat's servers still start with. Through the real pipeline, in a harness chat.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { SECRET_MARK } from "../src/services/mcp-servers.js";
 import { UNREAD_VALUE } from "../src/services/session-settings.js";
 import { startApp, fakeUpstream } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 // Credentials no reply, card, turn, search or model request may ever hold in the clear.
 const TOKEN = `ghp_${randomBytes(12).toString("hex")}`;
@@ -56,7 +57,7 @@ describe("/set, /unset and /settings keep a server's credentials (HS-D8)", () =>
   after(async () => {
     await shim.stop();
     await up.close();
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   });
 
   /** A command typed in the chat: its reply's words and the record it was answered on. @param {string} content */

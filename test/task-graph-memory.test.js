@@ -9,7 +9,7 @@
 import { toolGuide } from "../src/app/agent/tool-guides.js";
 import { after, describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GRAPH_TOOL, givenTools, promptFor } from "../src/adapters/agents/context.js";
@@ -30,6 +30,7 @@ import { cardOf } from "../src/core/tool-vocab.js";
 import { createTaskNotes } from "../src/services/task-notes.js";
 import { FAKE_ACP_AGENT, anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const T0 = Date.UTC(2026, 9, 25, 9, 30);
 /** A time as Filament's words give it: the hour and minute, on this machine's clock. @param {number} at */
@@ -58,7 +59,7 @@ const tempDir = (/** @type {string} */ name) => {
   return d;
 };
 after(() => {
-  for (const d of made) rmSync(d, { recursive: true, force: true });
+  for (const d of made) removeTreeSync(d);
 });
 
 describe("a task paused with its checkpoint, and started again (E36 cases 1–6, 8)", () => {
@@ -600,7 +601,7 @@ describe("through the app, on a coding agent over the bridge", () => {
     } finally {
       await shim.stop();
       await up.close();
-      rmSync(shim.dataDir, { recursive: true, force: true });
+      removeTreeSync(shim.dataDir);
     }
   });
 });

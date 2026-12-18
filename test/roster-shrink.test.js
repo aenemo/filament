@@ -6,7 +6,7 @@
 // The teams that seated these cards, and their Leads, went with Teams (the plan's p8).
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OWN_WORKERS, SHIPPED_CARDS, createAgentCardStore } from "../src/services/agent-cards.js";
@@ -15,6 +15,7 @@ import { createSubagentRegistry } from "../src/app/agent/subagents.js";
 import { createSavedFlows } from "../src/services/saved-flows.js";
 import { checkFlow, flowOf } from "../src/core/flow.js";
 import { SUBAGENT_STARTS } from "../src/services/subagent-starts.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const GONE = ["pm", "designer", "engineer", "skeptic", "helper", "scout", "tester", "hunter", "checker"];
 
@@ -69,7 +70,7 @@ describe("a card that ships, set in place under a tag Filament does not ship", (
       assert.deepEqual(store.find("reviewer")?.models, ["m-strong"], "a card that ships keeps what was set on it");
       assert.ok(logs.some((m) => m.includes("scout (set in place)")), logs.join("\n"));
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 
@@ -108,7 +109,7 @@ describe("a card of yours that cannot be used now", () => {
       assert.deepEqual([store.held(), "product" in file(), store.find("product")?.shipped], [[], false, true], "gone on your word; the card that ships stays");
       assert.throws(() => store.remove("product"), { status: 403 });
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 });
@@ -131,7 +132,7 @@ describe("a saved flow that names a card Filament does not ship", () => {
       assert.equal(flow.steps[0].boxes[0].agent, "pm", "no card read in its place");
       assert.equal(checkFlow(flow, roster), 'the box for "pm" needs a card — PM is now part of Product: pick Product for this box');
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 });
@@ -191,7 +192,7 @@ describe("a sub-agent kept from a card Filament does not ship", () => {
       const later = registryOf({ loadThreads: () => [retired] });
       assert.deepEqual(later.followUp(r.id, { prompt: "and why?", chainId: "c1" }), { ok: false, error: `sub-agent ${r.id} ran as Explainer, which is gone — Explainer ships no more; its thread stays to read` });
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      removeTreeSync(root);
     }
   });
 });

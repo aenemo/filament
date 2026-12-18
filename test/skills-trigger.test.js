@@ -6,11 +6,12 @@
 // (fails before: the bare name, as a whole word, loaded the skill; then a trigger word did)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseSkillFile, triggeredSkills, skillLines, skillAnswer, calledNotes } from "../src/app/agent/skills.js";
 import { loopSystem } from "../src/app/agent/system.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 // (fails before: a description written as YAML's folded or literal block — `description: >` — was read as ">", and
 // every agent was told the skill is for ">")
@@ -90,6 +91,6 @@ test("the loop's system prompt holds no skill's body: a trigger word calls none;
       assert.ok(called[0].text.endsWith("\n\nRun the release script.\n</filament-context>"), `whole on "${message}"`);
     }
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
 });

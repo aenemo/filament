@@ -4,7 +4,7 @@
 // one standing block, told from the agent's own Skill tool. The skills are read at each call.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { copyFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSkillStore } from "../src/app/skill-store.js";
@@ -16,6 +16,7 @@ import { loadSkills } from "../src/app/agent/skills.js";
 import { serverInstructions } from "../src/http/mcp.js";
 import { planToolset } from "../src/adapters/agents/acp/toolset.js";
 import { readProfile } from "../src/adapters/agents/acp/profile.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const root = mkdtempSync(join(tmpdir(), "agent-tools-skill-"));
 mkdirSync(join(root, "skills", "deploy"), { recursive: true });
@@ -23,7 +24,7 @@ writeFileSync(join(root, "skills", "deploy", "SKILL.md"), "---\nname: deploy\nde
 mkdirSync(join(root, "plug", "skills", "tdd"), { recursive: true });
 writeFileSync(join(root, "plug", "skills", "tdd", "SKILL.md"), "---\nname: tdd\ndescription: Write the failing test first\n---\nRed, green.");
 const doc = { skills: { yours: [{ name: "deploy", path: join(root, "skills", "deploy", "SKILL.md") }], plugins: [{ plugin: "superpowers", kind: "skill", path: join(root, "plug", "skills", "tdd", "SKILL.md") }], pluginsOn: [{ name: "superpowers", title: "Superpowers", description: "Core skills for coding agents. Each a procedure.", servers: [] }] } };
-test.after(() => rmSync(root, { recursive: true, force: true }));
+test.after(() => removeTreeSync(root));
 
 /** The chat's skills as the server reads them, here from a document that can change between calls. */
 let offered = loadSkills(doc);

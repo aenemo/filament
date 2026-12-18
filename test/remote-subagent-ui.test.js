@@ -8,7 +8,7 @@
 // chat alone, by name, never the device's id.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stubDocument } from "./helpers/dom-stub.js";
@@ -17,6 +17,7 @@ import { agentRow, sideIO, sideSeams } from "./helpers/side-view.js";
 import { until } from "./helpers/wait.js";
 import { runSocketStandIn } from "./helpers/run-socket.js";
 import { fakeUpstream, startApp } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const g = /** @type {any} */ (globalThis);
 // The page's api binds the fetch it finds when first loaded: the stand-in server answers the page's addresses, by
@@ -505,7 +506,7 @@ describe("the machine it runs on", () => {
     after(async () => {
       await shim.stop();
       await up.close();
-      rmSync(root, { recursive: true, force: true });
+      removeTreeSync(root);
     });
 
     // (fails before: yes — the list's rows carried nothing of `meta.agentDevice`)

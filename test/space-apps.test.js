@@ -6,7 +6,7 @@
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONTENT_JSON, runsItself } from "../src/core/artifacts.js";
@@ -20,10 +20,11 @@ import { dashboardWords, dashboardsWords } from "../src/app/agent/space-dashboar
 import { changeWords, fixWords } from "../src/ui/harness/space/dashboards.js";
 import { barOf } from "../src/ui/harness/lib/space-dashboards.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dirs = /** @type {string[]} */ ([]);
 after(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs) removeTreeSync(d);
 });
 const fresh = () => {
   const d = mkdtempSync(join(tmpdir(), "filament-apps-"));

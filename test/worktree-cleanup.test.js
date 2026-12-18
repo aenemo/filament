@@ -15,7 +15,7 @@ import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import fsp, { rm } from "node:fs/promises";
+import fsp from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -31,7 +31,7 @@ import { removeSheet } from "../src/ui/harness/panes/changes-data.js";
 import { copiesOf, copyMeta, copyState } from "./helpers/copies.js";
 import { startApp } from "./helpers/app.js";
 import { until } from "./helpers/wait.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeTreeSync, removeTree } from "../src/files/remove-tree.js";
 import { NODE } from "./helpers/runtime.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
@@ -41,7 +41,7 @@ const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8",
 const made = [];
 // git's objects are read-only: the promise form, which Electron's Node removes too (HarnessV3-Native NA1).
 after(async () => {
-  for (const d of made.reverse()) await rm(d, { recursive: true, force: true }).catch(() => {});
+  for (const d of made.reverse()) await removeTree(d).catch(() => {});
 });
 /** A fresh folder under the system's temp, as the filesystem spells it. @param {string} prefix */
 const fresh = (prefix) => {
@@ -1030,7 +1030,7 @@ describe("the review of 11-09, part 3", () => {
     assert.deepEqual([existsSync(b.wt.dest), existsSync(rb)], [false, false], "the cut checkout's record went with it");
     // A copy's folder removed by hand: the start's sweep drops its record.
     letGoOfCopies();
-    await rm(a.wt.dest, { recursive: true, force: true });
+    await removeTree(a.wt.dest);
     await sweepTaskWorktrees([dir]);
     assert.equal(existsSync(ra), false, "the gone copy's record went");
   });

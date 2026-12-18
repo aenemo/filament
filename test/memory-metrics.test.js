@@ -10,12 +10,13 @@
 // 10%. Blocking time is the bench's (scripts/memory-hotpath-bench.mjs): timing in a test is noise (M3-D10).
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { world } from "./fixtures/memory-world.mjs";
 import { MERGE_PROMPT, KEY_PROMPT } from "../src/services/memory/curator.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const BASELINE_FILE = fileURLToPath(new URL("./fixtures/memory-metrics.json", import.meta.url));
 const BASELINE = JSON.parse(readFileSync(BASELINE_FILE, "utf8"));
@@ -122,7 +123,7 @@ async function measure(story) {
       return m;
     });
   } finally {
-    if (dir) rmSync(dir, { recursive: true, force: true });
+    if (dir) removeTreeSync(dir);
   }
 }
 

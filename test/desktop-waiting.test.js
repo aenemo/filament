@@ -8,7 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +16,7 @@ import { appVersion } from "../desktop/lib/build-info.js";
 import { downWords } from "../desktop/lib/card.js";
 import { frameOf } from "../desktop/lib/frame.js";
 import { underWay, waitPage, waitWords } from "../desktop/lib/waiting.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const read = (/** @type {string} */ f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
 const html = (/** @type {string} */ url) => decodeURIComponent(url.replace(/^data:text\/html;charset=utf-8,/, ""));
@@ -63,7 +64,7 @@ test("the version under it is Filament's, as its package.json says it; none wher
   try {
     assert.equal(appVersion(empty), "");
   } finally {
-    rmSync(empty, { recursive: true, force: true });
+    removeTreeSync(empty);
   }
 });
 

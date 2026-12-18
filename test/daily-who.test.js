@@ -7,19 +7,20 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { DailyUsage, localDay, WHO_KEEPS, WHO_OTHER } from "../src/services/daily-usage.js";
 import { UsageStore, clientOf, HARNESS_CLIENT, OWN_CLIENT } from "../src/services/records.js";
 import { STORE_FILES } from "../src/services/store-files.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 /** @type {string[]} */
 const made = [];
 after(() => {
-  for (const d of made) rmSync(d, { recursive: true, force: true });
+  for (const d of made) removeTreeSync(d);
 });
 const folder = () => {
   const d = mkdtempSync(join(tmpdir(), "daily-who-"));

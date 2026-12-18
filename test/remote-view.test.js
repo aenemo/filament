@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, parse } from "node:path";
 import { startApp, fakeUpstream } from "./helpers/app.js";
@@ -16,6 +16,7 @@ import { createRouter } from "../src/http/router.js";
 import { memoryRoutes } from "../src/http/admin/memory.js";
 import { codingAgentRoutes } from "../src/http/admin/coding-agents.js";
 import { upstreamRoutes } from "../src/http/admin/upstreams.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const FAR = { "x-forwarded-for": "100.101.102.103" };
 
@@ -184,7 +185,7 @@ test("viewFolderRefusal: a chat's folder and inside it; never the data folder, i
     assert.match(String(viewFolderRefusal(proj, { ...o, folders: [] })), /is none of them/, "no chat: nothing");
     assert.match(String(viewFolderRefusal("\\\\server\\share\\proj", { ...o, folders: ["\\\\server\\share\\proj"] })), /is none of them/, "another computer's share, never asked");
   } finally {
-    rmSync(base, { recursive: true, force: true });
+    removeTreeSync(base);
   }
 });
 
@@ -200,7 +201,7 @@ test("viewFolderRefusal: a drive's root on another volume than the home and data
     assert.match(String(viewFolderRefusal(drive, o)), /is none of them/, "another volume's root");
     assert.equal(viewFolderRefusal(process.cwd(), { ...o, folders: [process.cwd()] }), null, "a chat's own folder there is read");
   } finally {
-    rmSync(base, { recursive: true, force: true });
+    removeTreeSync(base);
   }
 });
 

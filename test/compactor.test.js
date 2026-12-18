@@ -4,7 +4,7 @@
 // the compaction marks the composer honors in every form, Whole included; the archive's row with a method and no text.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import fs, { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import fs, { mkdtempSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,6 +22,7 @@ import { joinSlices } from "../src/core/trim.js";
 import { estimateBodyTokens, estimateTokens } from "../src/core/tokens.js";
 import { goThrough } from "../src/app/agent/still-open.js";
 import { pointerLine } from "../src/core/pointer.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** A completed turn with one tool round: read a file, answer. `big` pads the result, `finalBig` the answer. */
 const turn = (n, { big = 6000, finalBig = 0, meta = {} } = {}) => ({
@@ -522,8 +523,8 @@ test("after a summary the files its turns used come back as they are on disk, le
     const [withBack, without] = [await weigh(root), await weigh(empty)];
     assert.ok(withBack.methods.summary.after > without.methods.summary.after, `${withBack.methods.summary.after} > ${without.methods.summary.after}`);
   } finally {
-    rmSync(root, { recursive: true, force: true });
-    rmSync(empty, { recursive: true, force: true });
+    removeTreeSync(root);
+    removeTreeSync(empty);
   }
 });
 
@@ -665,7 +666,7 @@ test("the plan reads back each file its turns used once; the summary, once writt
   } finally {
     fs.statSync = realStat;
     syncBuiltinESMExports();
-    rmSync(root, { recursive: true, force: true });
+    removeTreeSync(root);
   }
 });
 
@@ -1599,7 +1600,7 @@ const dir = mkdtempSync(join(tmpdir(), "filament-compactor-"));
 const opened = [];
 after(() => {
   for (const a of opened) a.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 let clock = 1_759_000_000_000;
 const openArchive = (file) => {

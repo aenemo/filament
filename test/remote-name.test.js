@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire, syncBuiltinESMExports } from "node:module";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { REMOTES_FILE, connectRemote, keepRemote, readRemotes, remoteNamed } from "../src/services/machines/remotes.js";
@@ -14,6 +14,7 @@ import { createMachines } from "../src/services/machines/index.js";
 import { EXIT } from "../src/services/machines/client.js";
 import { createRemoteAgents } from "../src/app/agent/remote-agents.js";
 import { createProviders } from "../src/app/providers.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const ID = "1a8abe5b-0000-4000-8000-000000000001";
 const URL_THERE = "https://192.168.0.77:20343";
@@ -59,7 +60,7 @@ test("a machine that answers with another name is kept under it, each device of 
     assert.throws(() => remoteNamed(dataDir, "192.168.0.77-old", { agents: true }), /no machine/);
     assert.equal(remoteNamed(dataDir, URL_THERE, { agents: true }).name, "Kai’s MacBook Pro", "its address still finds it");
   } finally {
-    rmSync(dataDir, { recursive: true, force: true });
+    removeTreeSync(dataDir);
   }
 });
 
@@ -72,7 +73,7 @@ test("a name finds its machine with either apostrophe or quote, in any case, its
       assert.equal(remoteNamed(dataDir, typed, { agents: true }).machine.id, ID, typed);
     assert.throws(() => remoteNamed(dataDir, "MAKs MacBook Pro", { agents: true }), /no machine/, "a letter left out is another name");
   } finally {
-    rmSync(dataDir, { recursive: true, force: true });
+    removeTreeSync(dataDir);
   }
 });
 
@@ -101,7 +102,7 @@ test("a name two machines share finds neither, and says each by its id and its a
     const providers = createProviders({ config: /** @type {any} */ ({ get: () => ({}) }), machines });
     assert.throws(() => providers.add({ type: "filament", machine: "Studio" }), (/** @type {any} */ e) => e.status === 400 && e.message === words("Studio"));
   } finally {
-    rmSync(dataDir, { recursive: true, force: true });
+    removeTreeSync(dataDir);
   }
 });
 
@@ -146,7 +147,7 @@ test("a machine named anew as another process keeps a machine: that process's fi
     await connectRemote(dataDir, "192.168.0.77", { agents: true, fetchImpl: mac });
     assert.deepEqual(readRemotes(dataDir).map((r) => r.name), ["Kai’s MacBook Pro", "Kai’s MacBook Pro", "Studio"], "named at the next answer");
   } finally {
-    rmSync(dataDir, { recursive: true, force: true });
+    removeTreeSync(dataDir);
   }
 });
 
@@ -156,6 +157,6 @@ test("another machine at the address renames nothing: its token is not sent, and
     await assert.rejects(connectRemote(dataDir, "192.168.0.77", { agents: true, fetchImpl: theMac("Intruder", { id: "another-id" }) }), /is Intruder \(another-id\), not 192\.168\.0\.77/);
     assert.deepEqual(readRemotes(dataDir).map((r) => r.name), ["192.168.0.77", "192.168.0.77"]);
   } finally {
-    rmSync(dataDir, { recursive: true, force: true });
+    removeTreeSync(dataDir);
   }
 });

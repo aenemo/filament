@@ -17,6 +17,7 @@ import { webStandIn } from "./helpers/web-stand-in.js";
 import { until } from "./helpers/wait.js";
 import { trayRows } from "../desktop/lib/tray.js";
 import { namesPublish } from "../scripts/dist-win.mjs";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const sha = (/** @type {string | Buffer} */ b) => createHash("sha512").update(b).digest("base64");
 const EXE = Buffer.from("MZ the installer of 0.9.0");
@@ -127,7 +128,7 @@ test("the installer is kept only where it matches its SHA-512; one there already
     await fetchInstaller(update, dir, { fetchImpl: g.fetchImpl });
     assert.deepEqual(readFileSync(file), EXE);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -178,14 +179,14 @@ test("as the person's download begins, the release's tested agents go to the app
     assert.deepEqual(handed, [["0.9.0", { agents: {} }]]);
     readied(true);
     await until(() => said.includes("updates: the agents' programs Filament 0.9.0 was tested with, those newer than its agents run, install beside its download"), "said once readied");
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
     const refusing = createUpdater({ current: "0.8.1", repo: { owner: "o", repo: "r" }, dir, fetchImpl: g.fetchImpl, log: (l) => said.push(l), readyAgents: async () => { throw new Error("Filament here answered HTTP 403"); } });
     await refusing.look();
     await refusing.fetch();
     assert.equal(refusing.state.phase, "ready");
     await until(() => said.includes("updates: the agents' programs Filament 0.9.0 was tested with weren't readied (Filament here answered HTTP 403): it installs them itself once it runs"), "the refusal said");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -223,7 +224,7 @@ test("the update file and the installer come over https alone: one at a plain ad
     const moved = webStandIn({ [UPDATE.url]: { to: "https://cdn.test/x.exe" }, "https://cdn.test/x.exe": { body: EXE } });
     assert.deepEqual(readFileSync(await fetchInstaller(UPDATE, dir, { fetchImpl: moved.fetch })), EXE);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -273,7 +274,7 @@ test("two downloads of one installer at once each write a part of their own: the
     assert.deepEqual(await Promise.all(two.ends), [{ file: kept, error: "" }, { file: kept, error: "" }]);
     assert.deepEqual([readFileSync(kept), readdirSync(dir)], [EXE, [UPDATE.name]]);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -327,7 +328,7 @@ test("the app's fetch hands a redirect back as Node's does, its request ended; a
     await assert.rejects(updaterFetch(none.net)(UPDATE.url, { redirect: "manual", signal: stop.signal }), { name: "AbortError" });
     assert.deepEqual(none.made, []);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -362,7 +363,7 @@ test("the updater: a look offers the update and fetches nothing; asked, it fetch
     await up.look();
     assert.equal(g.asked.length, asked, "updates off: GitHub is not asked");
     // a download that fails: failed, and why; asked again, it tries again
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
     const bad = github({ exe: Buffer.from("MZ something else") });
     const once = createUpdater({ current: "0.8.1", repo: { owner: "o", repo: "r" }, dir, fetchImpl: bad.fetchImpl });
     await once.look();
@@ -385,7 +386,7 @@ test("the updater: a look offers the update and fetches nothing; asked, it fetch
     await updated.look();
     assert.deepEqual(readdirSync(dir), [], "the spent installer and a cut download go");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -411,7 +412,7 @@ test("Try again reads the release as it stands, and a release pulled while it is
     assert.equal(up.state.phase, "ready", "the second try checks the file by the SHA-512 the release gives now");
     assert.equal(readFileSync(/** @type {any} */ (up.ready).file, "utf8"), String(NEW));
     // offered, not taken, then the release is pulled: the newest release is the build that runs
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
     let pulled = false;
     /** @type {typeof fetch} */
     const pulling = (url, init) => (pulled ? github({ tag: "v0.8.1" }) : github()).fetchImpl(url, init);
@@ -423,7 +424,7 @@ test("Try again reads the release as it stands, and a release pulled while it is
     await offered.look();
     assert.deepEqual([phases, offered.available, offered.state.version], [["available", "none"], null, ""]);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -459,7 +460,7 @@ test("a look says what it found, and one the person asks for looks while the loo
     const unnamed = createUpdater({ current: "0.8.1", repo: null, dir, fetchImpl: () => assert.fail("asked") });
     assert.deepEqual(await unnamed.look(true), { result: "none", why: "this build names no repository to look in" });
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 

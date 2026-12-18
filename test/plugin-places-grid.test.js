@@ -9,11 +9,12 @@
 // read every project's settings once per plugin)
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createPluginPlaces } from "../src/app/plugin-places.js";
 import { Archive } from "../src/services/memory/archive.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /**
  * Your defaults with a@m on and its hooks running; Work, a Space of yours (p1), shows api; lone stands alone; old is
@@ -117,7 +118,7 @@ test("the archive's projects with their own layers in one read, newest first, ar
   const a = new Archive({ file: join(dir, "a.db") });
   after(() => {
     a.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
   const one = a.ensureProject(join(dir, "one"));
   const two = a.ensureProject(join(dir, "two"), { name: "Two" });

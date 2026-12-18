@@ -103,7 +103,7 @@ t0("usage store: daily and timeline buckets, tok/s, live view", () => {
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import net from "node:net";
@@ -111,6 +111,7 @@ import { createApp } from "../src/server.js";
 import { defaultConfig } from "../src/config.js";
 import { watchDispatches } from "./helpers/dispatch.js";
 import { anthropicStream, fakeUpstream, parseSse, startApp } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 let fake, fakePort, app, shimPort, dataDir, seen = [];
 let fakeMode = "stream"; // "stream" | "json" | "fail-once" | "error"
@@ -171,7 +172,7 @@ before(async () => {
   app = createApp({ dataDir, overrides: { port: 0 } });
   const info = await app.start(); shimPort = info.port;
 });
-after(async () => { await app.stop(); fake.close(); rmSync(dataDir, { recursive: true, force: true }); });
+after(async () => { await app.stop(); fake.close(); removeTreeSync(dataDir); });
 
 const call = (path, body, headers = {}) => fetch(`http://127.0.0.1:${shimPort}${path}`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer test-key", ...headers }, body: JSON.stringify(body) });
 const agentBody = { model: "claude-fable-5-1-xhigh", max_tokens: 500, stream: true, thinking: { type: "enabled", budget_tokens: 32000 }, messages: [{ role: "user", content: "hi" }] };
@@ -442,7 +443,7 @@ test("POST /api/shutdown stops gracefully: refuses new model requests, then exit
   assert.equal(r.status, 200); const j = await r.json(); assert.equal(j.ok, true); assert.equal(j.inflight, 0);
   for (let i = 0; i < 40 && !exited; i++) await new Promise((res) => setTimeout(res, 100));
   assert.equal(exited, true, "the supervisor hook ran");
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 // (fails before: yes — a stop asked for a moment after a turn began cut that turn 20 s later: the caller's own check
@@ -474,7 +475,7 @@ test("POST /api/shutdown { ifIdle } stops only while nothing is in flight; a sto
     }
     slow.closeAllConnections();
     await new Promise((res) => slow.close(() => res(undefined)));
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
   const flowing = fetch(`${base}/v1/messages`, { method: "POST", headers: { ...H, "anthropic-version": "2023-06-01" }, body: JSON.stringify({ model: "slow-1", max_tokens: 16, messages: [{ role: "user", content: "hi" }] }) });
   for (let i = 0; i < 100 && !release; i++) await new Promise((res) => setTimeout(res, 20));

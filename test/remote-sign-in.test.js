@@ -6,7 +6,7 @@
 // Filament is taken there by nothing: the code reaches the Filament that started the sign-in alone, by the paste.
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ANOTHER_COMPUTER_NOTE, ANOTHER_COMPUTER_WAYS, fromAnotherComputer, openSignIn } from "../src/ui/harness/sign-in.js";
@@ -18,6 +18,7 @@ import { createSignInStore } from "../src/services/mcp-sign-ins.js";
 import { createRouter } from "../src/http/router.js";
 import { pressAllow, startOAuthMcp } from "./helpers/oauth-mcp-fake.js";
 import { buttonsOf, fakeDrawIn, fakeH, textOf } from "./helpers/fake-dom.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
 
@@ -132,7 +133,7 @@ describe("Codex's sign-in from another computer (ui/harness/sign-in.js)", () => 
 
 describe("an MCP server's sign-in from a page on another machine: the admin rows (http/admin/mcp-servers.js)", () => {
   const root = mkdtempSync(join(tmpdir(), "filament-remote-signin-"));
-  after(() => rmSync(root, { recursive: true, force: true }));
+  after(() => removeTreeSync(root));
   /** A caller on another machine: the tailnet's address. */
   const FAR = "100.64.0.7";
   /**

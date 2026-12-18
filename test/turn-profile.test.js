@@ -5,7 +5,7 @@
 // next round whole. Driven directly with a scripted model call; no network.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { runAgentTurn } from "../src/app/agent/loop.js";
@@ -14,11 +14,12 @@ import { forkBaseOf, profileFor } from "../src/app/agent/profile.js";
 import { estimateTokens } from "../src/core/tokens.js";
 import { calibFactor, initTokenCalib, observeRatio } from "../src/services/token-calib.js";
 import { cacheLifetime } from "../src/app/sessions/cache-clock.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-turn-profile-"));
 after(() => {
   initTokenCalib();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 const CFG = {

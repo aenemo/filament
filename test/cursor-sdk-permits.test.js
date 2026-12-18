@@ -9,12 +9,13 @@
 import "./helpers/clean-env.js";
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { CursorSdkBridge } from "../src/adapters/agents/cursor-sdk.js";
 import { createAgentPermits } from "../src/app/agent-permits.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FAKE = pathToFileURL(join(HERE, "fixtures", "fake-cursor-sdk.mjs")).href;
@@ -28,7 +29,7 @@ before(() => {
 });
 after(() => {
   delete process.env.FAKE_SDK_LOG;
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 
 test("a chat with a switch runs Cursor's own tools off, Filament's hands in their place; stricter than Auto, its sub-agents too", async () => {

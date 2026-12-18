@@ -5,7 +5,7 @@
 // showing "__agent__ / null". Now Usage counts model calls alone, and the console names the entries in words.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
@@ -13,6 +13,7 @@ import { UsageStore } from "../src/services/records.js";
 import { localDay } from "../src/services/daily-usage.js";
 import { upstreamWords } from "../src/ui/lib/format.js";
 import { whereWent, turnParentOf, callsByTurn, createRequestsTable } from "../src/ui/components/requests-table.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 describe("Usage counts model calls, not the loop's way in", () => {
   /** @type {Awaited<ReturnType<typeof fakeUpstream>>} */
@@ -36,7 +37,7 @@ describe("Usage counts model calls, not the loop's way in", () => {
     await shim.stop();
     await up.close();
     try {
-      rmSync(root, { recursive: true, force: true });
+      removeTreeSync(root);
     } catch {}
   });
 
@@ -85,7 +86,7 @@ describe("the days Usage keeps count model calls alone", () => {
       assert.deepEqual(day.rows.map((/** @type {any} */ r) => [r.upstream, r.requests, r.output]), [["m", 1, 7]]);
     } finally {
       await s.flush();
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 });

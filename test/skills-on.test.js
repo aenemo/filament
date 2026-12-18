@@ -5,7 +5,7 @@
 // (fails before: there was one switch, skills.enabled, and a list of folders; no skill was on at a place)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { KNOBS, SKILLS_ON_SHIPPED, SPACE_KNOBS, mergeSkillsOn, resolveSettings, skillOnProblem, validateLayer } from "../src/services/session-settings.js";
@@ -13,6 +13,7 @@ import { createSkillStore } from "../src/app/skill-store.js";
 import { calledNotes, loadSkills, skillAnswer, skillLines, taggedSkills } from "../src/app/agent/skills.js";
 import { libraryFinder, readCardSkills } from "../src/app/agent/card-skills.js";
 import { loopPrint } from "../src/app/agent/prefix.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 test("mergeSkillsOn: by name without case, broadest first; enabled false turns one off, a later entry back on", () => {
   assert.deepEqual(mergeSkillsOn([[{ name: "pdf" }, { name: "books" }], [{ name: "PDF", enabled: false }], [{ name: "books", enabled: true }]]), [{ name: "books" }]);
@@ -61,7 +62,7 @@ test("the store hands the loader the files of those on; a skill on that is gone 
   assert.deepEqual(set.skills.map((s) => [s.name, s.description, s.triggers, s.plugin]), [["books", "What the books say", ["chapter"], ""]]);
   assert.deepEqual(set.problems, ["the skill gone is on here but is not in Library › Skills, or its folder is gone"]);
   assert.deepEqual(loadSkills(store.into(resolveSettings({}).effective)).skills, [], "none on: none offered, whatever the Library holds");
-  rmSync(root, { recursive: true, force: true });
+  removeTreeSync(root);
 });
 
 const former = "filament-flows";
@@ -71,7 +72,7 @@ const shippedDir = join(import.meta.dirname, "..", "src", "skills");
 test("the retired regression skill is absent on install and old selections still resolve personal copies", (t) => {
   const name = "filament_regression";
   const dataDir = mkdtempSync(join(tmpdir(), "skills-retired-"));
-  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  t.after(() => removeTreeSync(dataDir));
   const open = () => createSkillStore({ dataDir, shippedDir, home: dataDir, env: {} });
   const store = open();
   assert.equal(store.has(name), false);
@@ -99,7 +100,7 @@ test("the retired regression skill is absent on install and old selections still
 
 test("the Workflow skill has one entry, both spellings, and the original cached listing for an enabled chat", (t) => {
   const dataDir = mkdtempSync(join(tmpdir(), "skills-workflow-"));
-  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  t.after(() => removeTreeSync(dataDir));
   const store = createSkillStore({ dataDir, shippedDir, home: dataDir, env: {} });
   assert.deepEqual(store.list().filter((s) => [former, current].includes(s.name)).map((s) => s.name), [current]);
   assert.equal(store.get(former).path, store.get(current).path);
@@ -144,7 +145,7 @@ test("the Workflow skill has one entry, both spellings, and the original cached 
 
 test("enabling a renamed default leaves an already enabled project's prompt and fingerprint unchanged", (t) => {
   const dataDir = mkdtempSync(join(tmpdir(), "skills-default-"));
-  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  t.after(() => removeTreeSync(dataDir));
   const store = createSkillStore({ dataDir, shippedDir, home: dataDir, env: {} });
   const skillAliases = store.aliases();
   const global = { skills: { on: [{ name: current }] } };
@@ -169,7 +170,7 @@ test("enabling a renamed default leaves an already enabled project's prompt and 
 
 test("the Library applies narrower switches across a rename before selecting the chat's skills", (t) => {
   const dataDir = mkdtempSync(join(tmpdir(), "skills-layered-"));
-  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  t.after(() => removeTreeSync(dataDir));
   const store = createSkillStore({ dataDir, shippedDir, home: dataDir, env: {} });
   for (const [broad, narrow] of [[former, current], [current, former]]) {
     const global = { skills: { on: [{ name: broad }] } };
@@ -185,7 +186,7 @@ test("the Library applies narrower switches across a rename before selecting the
 test("an existing personal skill owns its spelling when a shipped skill changes names", (t) => {
   for (const mine of [former, current]) {
     const dataDir = mkdtempSync(join(tmpdir(), "skills-personal-"));
-    t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+    t.after(() => removeTreeSync(dataDir));
     createSkillStore({ dataDir, home: dataDir, env: {} }).make({ name: mine, description: "Personal notes." });
     const store = createSkillStore({ dataDir, shippedDir, home: dataDir, env: {} });
     const other = mine === former ? current : former;

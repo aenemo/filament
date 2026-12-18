@@ -6,7 +6,7 @@
 // the person's own words of a message are (`ownWords`) is read still: the learner and the quote check use it.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +15,7 @@ import { MemoryEngine } from "../src/memory-engine.js";
 import { ownWords, PASTED_CHARS } from "../src/services/memory/brain.js";
 import { executeMemoryTool } from "../src/memory-tools.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-sidecar.mjs", import.meta.url));
 let dir, svc, cfg, opsLog;
@@ -41,7 +42,7 @@ after(async () => {
   svc.stop();
   for (let i = 0; i < 10; i++) {
     try {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
       break;
     } catch {
       await new Promise((r) => setTimeout(r, 200));

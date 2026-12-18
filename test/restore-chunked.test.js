@@ -2,11 +2,12 @@
 // The previous path allocated min(size, 66 MB) in one Buffer even when the last 500 rows were a few hundred KB.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs, { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import fs, { mkdtempSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readLastJsonlRecords, UsageStore } from "../src/usage.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const rec = (id, extra = {}) => JSON.stringify({ id, ts: `2026-09-18T00:00:${String(id).padStart(2, "0")}.000Z`, status: "ok", model: "m", ...extra });
 
@@ -22,7 +23,7 @@ test("readLastJsonlRecords: newest keep records, oldest first, pending restored 
     assert.deepEqual(records.map((r) => r.id), [16, 17, 18, 19, 20]);
     assert.equal(records[4].status, "aborted", "an in-flight row at shutdown is aborted, not left pending forever");
     assert.ok(bytesRead > 0 && bytesRead < 2000, `stopped well before reading a whole file of 20 tiny rows (read ${bytesRead})`);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { removeTreeSync(dir); }
 });
 
 test("readLastJsonlRecords: a line split across the first chunk boundary still parses", () => {
@@ -35,7 +36,7 @@ test("readLastJsonlRecords: a line split across the first chunk boundary still p
     assert.equal(records.length, 2);
     assert.equal(records[0].id, "big", "the straddling line was stitched, not dropped");
     assert.equal(records[1].id, 3);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { removeTreeSync(dir); }
 });
 
 test("readLastJsonlRecords: a leading partial line from a truncated file is skipped, not thrown", () => {
@@ -45,7 +46,7 @@ test("readLastJsonlRecords: a leading partial line from a truncated file is skip
     writeFileSync(path, `{"id":"half","ts":"2026-0\n` + rec(2) + "\n" + rec(3) + "\n");
     const { records } = readLastJsonlRecords(path, { keep: 10, chunkBytes: 32 });
     assert.deepEqual(records.map((r) => r.id), [2, 3]);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { removeTreeSync(dir); }
 });
 
 // (fails before: yes — the bug hunt of 10-30, L6: the tail read took each piece as whole whatever the read answered,
@@ -77,7 +78,7 @@ test("readLastJsonlRecords: a read that answers fewer bytes than asked is read o
   } finally {
     fs.readSync = real;
     syncBuiltinESMExports();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -95,7 +96,7 @@ test("UsageStore restore reads back across the log's rotated generations, newest
     assert.ok(u.records.every((r) => r.restored));
     assert.equal(u.byId.get(4)?.id, 4, "each one by its id");
     await u.flush();
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { removeTreeSync(dir); }
 });
 
 // (fails before: no — a guard: a current log that fills the ring opens no generation behind it, so a start never reads
@@ -128,7 +129,7 @@ test("UsageStore restore opens no rotated generation when the current log fills 
   } finally {
     fs.openSync = real;
     syncBuiltinESMExports();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -144,5 +145,5 @@ test("UsageStore restore loads only keepLastRequests from a log with junk in fro
     assert.deepEqual(u.records.map((r) => r.id), ["b", "c"]);
     assert.ok(u.records.every((r) => r.restored), "restored rows are tagged so the UI can say they survived a restart");
     await u.flush();
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { removeTreeSync(dir); }
 });

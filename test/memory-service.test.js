@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, existsSync, readFileSync } from "node:fs";
+import { mkdtempSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +16,7 @@ import { turnsRead } from "./helpers/held-transcript.js";
 import { defaultsOf, RULES } from "../src/core/schema.js";
 import { memoryThreads } from "../src/app/agent/graph-runner.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-sidecar.mjs", import.meta.url));
 let dir, svc, cfg;
@@ -35,7 +36,7 @@ before(() => {
   svc.store = new MemoryEngine({ command: NODE, args: [FAKE], env: { FAKE_SIDECAR_STATE: join(dir, "fake-state.json"), FAKE_SIDECAR_LOG: join(dir, "sidecar-ops.jsonl") }, writeConfig: false });
   svc.brain.store = svc.store;
 });
-after(async () => { await svc.store?.stop?.(); svc.stop(); for (let i = 0; i < 10; i++) { try { rmSync(dir, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 200)); } } });
+after(async () => { await svc.store?.stop?.(); svc.stop(); for (let i = 0; i < 10; i++) { try { removeTreeSync(dir); break; } catch { await new Promise((r) => setTimeout(r, 200)); } } });
 
 test("service: folder, manifest, archive and summarizer resolution", () => {
   assert.ok(existsSync(join(dir, "memory", "archive.db"))); const man = JSON.parse(readFileSync(join(dir, "memory", "memory.json"), "utf8")); assert.equal(man.encrypted, true); assert.ok(man.deviceId);

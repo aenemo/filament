@@ -5,7 +5,7 @@
 // what differs from the defaults, so a default an update changes reaches every install whose person never set it.
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync, readdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,12 +17,13 @@ import { upstreamRoutes } from "../src/http/admin/upstreams.js";
 import { CONFIG_SCHEMA, PRICING_DEFAULTS } from "../src/core/schema.js";
 import { priceSourceOf } from "../src/core/pricing.js";
 import { HOME_PANES, TRAFFIC_VIEWS, MEM_TABS, DEST_TABS, LAB_TABS, SETTINGS_TABS, PAGES } from "../src/ui/nav.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-clean-slate-"));
 after(() => {
   for (let i = 0; i < 10; i++) {
     try {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
       break;
     } catch {}
   }

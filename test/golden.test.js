@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { startApp, fakeUpstream, parseSse, FIXTURES } from "./helpers/app.js";
 import { profiles, cases } from "./fixtures/golden/cases.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const EXPECTED_DIR = join(FIXTURES, "golden", "expected");
 const UPDATE = process.env.UPDATE_GOLDEN === "1";
@@ -60,7 +61,7 @@ async function bootProfile(name) {
     async stop() {
       await app.stop();
       for (const f of Object.values(fakes)) await f.close();
-      rmSync(folder.base, { recursive: true, force: true });
+      removeTreeSync(folder.base);
     },
   };
 }

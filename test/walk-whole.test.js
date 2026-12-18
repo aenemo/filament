@@ -8,12 +8,13 @@
 // repository is a throwaway under the temp folder — never this one.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { WHOLE_AT, namesChangedAll, ownChangesOf, pairKey, walkOf } from "../src/adapters/git/changes.js";
 import { removeDirs } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 /** @param {string} cwd @param {string[]} args */
@@ -36,7 +37,7 @@ function repo(name) {
 /** The folder as `files` leaves it (null: gone), then a commit of it: a snapshot. @param {string} dir @param {Record<string, string | null>} files */
 function snap(dir, files) {
   for (const [p, c] of Object.entries(files)) {
-    if (c === null) rmSync(join(dir, p), { recursive: true, force: true });
+    if (c === null) removeTreeSync(join(dir, p));
     else {
       mkdirSync(dirname(join(dir, p)), { recursive: true });
       writeFileSync(join(dir, p), c);

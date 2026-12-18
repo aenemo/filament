@@ -9,7 +9,7 @@
 // longer contained the tests they were supposed to break. A new file has no stale editor buffer to flush over it.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, existsSync, readFileSync } from "node:fs";
+import { mkdtempSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,6 +19,7 @@ import { WIRED_OP_KINDS, DEFAULT_OP_KINDS } from "../src/ops.js";
 import { createApp } from "../src/server.js";
 import { defaultConfig } from "../src/config.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-sidecar.mjs", import.meta.url));
 
@@ -47,7 +48,7 @@ const assertContentFree = (seen, note = "") => {
 };
 
 before(() => { DATA_DIR = join(tmpdir(), "ZZQDISTINCTIVEPATHZZQ-engine-ops"); });
-after(() => { rmSync(DATA_DIR, { recursive: true, force: true }); });
+after(() => { removeTreeSync(DATA_DIR); });
 
 test("a healthy lifecycle reports spawn, ready and stop, with counts and no content", async () => {
   const e = engine(); const seen = collect(e);
@@ -231,7 +232,7 @@ test("the engine hook is forwarded by the service, so it survives a memory close
   } finally {
     try { await svc.shutdown(); } catch {}
     if (prev === undefined) delete process.env.FILAMENT_MEMORY_SIDECAR; else process.env.FILAMENT_MEMORY_SIDECAR = prev;
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -256,7 +257,7 @@ test("an engine that is not installed says so durably, instead of leaving a hist
   } finally {
     try { await svc.shutdown(); } catch {}
     if (prev !== undefined) process.env.FILAMENT_MEMORY_SIDECAR = prev;
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -272,7 +273,7 @@ before(async () => {
   app = createApp({ dataDir, overrides: { port: 0 } });
   port = (await app.start()).port;
 });
-after(async () => { await app.stop(); rmSync(dataDir, { recursive: true, force: true }); });
+after(async () => { await app.stop(); removeTreeSync(dataDir); });
 
 test("the server injects the engine recorder, and calling it lands as an `engine` operation", async () => {
   assert.equal(typeof app.memory.onEngineOp, "function", "the memory service was given a recorder for engine events");
@@ -314,7 +315,7 @@ test("shutdown awaits the engine's async stop, so its last operation is not lost
     assert.equal(stopped, false, "the engine stop is async, so it cannot have finished synchronously");
     await p;
     assert.equal(stopped, true, "and shutdown() waits for it, so anything the stop records is still in time for the flush");
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { removeTreeSync(dir); }
 
   // The other half of the fix, and the half a unit test on the service cannot see: the server must await it BEFORE
   // flushing. Awaiting afterwards would lose exactly the same operation.

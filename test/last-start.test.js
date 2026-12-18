@@ -6,10 +6,11 @@
 // read was a scan of every row's meta of the chat (the decision of 11-02: the newest row alone).
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive } from "../src/services/memory/archive.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-last-start-"));
 let clock = 1_758_000_000_000;
@@ -17,7 +18,7 @@ let clock = 1_758_000_000_000;
 const a = new Archive({ file: join(dir, "a.db"), now: () => (clock += 1000) });
 after(() => {
   a.close();
-  rmSync(dir, { recursive: true, force: true });
+  removeTreeSync(dir);
 });
 const user = (/** @type {string} */ text) => ({ role: "user", content: [{ type: "text", text }] });
 

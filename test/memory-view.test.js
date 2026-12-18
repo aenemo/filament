@@ -6,12 +6,13 @@
 // person's in the chat (@mem confirm, @mem correct).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { memoryCommand } from "../src/app/commands/mem.js";
 import { world, adminCall } from "./fixtures/memory-world.mjs";
 import { EFFORT_LEVELS } from "../src/core/schema.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const MD14 = "no, don't run npm test directly inside Claude Code; run it as env -u CLAUDECODE npm test.";
 /** MD14 as the person's rule: what the agent keeps of it, or the person's @mem rule (the memory plan's d3). */
@@ -336,7 +337,7 @@ test("the owner's Confirm from a page is 'proved right': its files anchored afre
       assert.deepEqual([back.status, back.body.ok, w.svc.archive.items.get(filed.id).status], [200, true, "confirmed"], "the owner brings a retired claim back");
     });
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 

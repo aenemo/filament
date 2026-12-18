@@ -4,12 +4,13 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isAbortError, requestWasAborted } from "../src/resilience.js";
 import { createApp } from "../src/server.js";
 import { defaultConfig } from "../src/config.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 // Filament sets no clock on a provider's call any more (HarnessV3-FailurePoints FP-D1): no abort of its own is the
 // upstream's fault, so every AbortError is an abort.
@@ -53,7 +54,7 @@ before(async () => {
 after(async () => {
   try { if (app) await app.stop(); } catch {}
   try { up?.close(); } catch {}
-  for (let i = 0; i < 10; i++) { try { rmSync(dataDir, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 200)); } }
+  for (let i = 0; i < 10; i++) { try { removeTreeSync(dataDir); break; } catch { await new Promise((r) => setTimeout(r, 200)); } }
 });
 
 test("cancelling an in-flight request records aborted, not a health cooldown", async () => {

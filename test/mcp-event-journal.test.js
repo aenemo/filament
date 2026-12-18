@@ -1,13 +1,14 @@
 // @ts-check
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { mockTimers } from "./helpers/clock.js";
 import { eventCallback, flowEvent, inputEvent, turnEvent } from "../src/core/mcp-events.js";
 import { createEventJournal } from "../src/services/mcp-event-journal.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const projectId = "42c0ffee1234";
 const chatId = "abcd1234";
@@ -29,7 +30,7 @@ function fixture(t, capacity = 10, retentionMs = 10000) {
   let journal = open();
   t.after(() => {
     journal.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   });
   const scope = { projectId, chatId: null, events: names, expiresAt: start + 100000 };
   return {

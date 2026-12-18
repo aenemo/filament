@@ -7,7 +7,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +16,7 @@ import { createApp } from "../src/server.js";
 import { defaultConfig } from "../src/config.js";
 import { uiSrc } from "./helpers/ui-src.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FAKE_SIDECAR = join(here, "fixtures", "fake-sidecar.mjs");
@@ -36,7 +37,7 @@ test("OpLog.record redacts secrets from the title and every detail string, in me
     await ops.flush?.();
     const onDisk = readFileSync(join(dir, "ops.jsonl"), "utf8");
     assert.ok(!onDisk.includes("secretkey") && !onDisk.includes("abcdefghijklmnop1234567890"), "the durable file is clean, not just the API view");
-  } finally { for (let i = 0; i < 10; i++) { try { rmSync(dir, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 150)); } } }
+  } finally { for (let i = 0; i < 10; i++) { try { removeTreeSync(dir); break; } catch { await new Promise((r) => setTimeout(r, 150)); } } }
 });
 
 // ---- through a real server: the review's exact scenario, a summarizer 401 echoing the key ------------------------
@@ -65,7 +66,7 @@ after(async () => {
   try { if (app) await app.stop(); } catch {}
   try { up?.close(); } catch {}
   delete process.env.FILAMENT_MEMORY_SIDECAR;
-  for (let i = 0; i < 10; i++) { try { rmSync(dataDir, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 200)); } }
+  for (let i = 0; i < 10; i++) { try { removeTreeSync(dataDir); break; } catch { await new Promise((r) => setTimeout(r, 200)); } }
 });
 
 const jobOps = async () => (await (await fetch(`http://127.0.0.1:${port}/api/ops?limit=200&kinds=job`, { headers: H })).json()).ops;

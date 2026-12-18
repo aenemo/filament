@@ -11,6 +11,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OpLog as OpLogClass } from "../src/services/oplog.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** The log, its options as the server passes them (the module is not type-checked: its defaults would narrow them). */
 const OpLog = /** @type {any} */ (OpLogClass);
@@ -42,7 +43,7 @@ const MAX = 20 * 1024 * 1024;
 // (fails before: yes — each append stat the file first: 50 stats for 50 operations)
 test("fifty operations written: the file's size is learned once, not at each append", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "filament-ops-size-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeTreeSync(dir));
   const ops = new OpLog({ dataDir: dir, options: { ops: { enabled: true, logFile: "ops.jsonl" } } });
   const spy = countStats("ops.jsonl");
   try {
@@ -59,7 +60,7 @@ test("fifty operations written: the file's size is learned once, not at each app
 // (fails before: no — a guard: the stat at each append rotated at this same append)
 test("the file rotates at the first append that finds it past 20 MB, as before: an old log at start, and one grown past it while running", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "filament-ops-size-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeTreeSync(dir));
   const file = join(dir, "ops.jsonl");
   /** A line of exactly `bytes`, newline and all. @param {number} bytes */
   const filler = (bytes) => {
@@ -96,7 +97,7 @@ test("the file rotates at the first append that finds it past 20 MB, as before: 
 // the read answered, so a short read left zeros where the newest operations were, and the System tab lost them)
 test("a restart that reads the log a few bytes at a time still brings every operation back", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "filament-ops-size-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => removeTreeSync(dir));
   const lines = Array.from({ length: 20 }, (_, i) => JSON.stringify({ id: `op${i}`, ts: new Date(i * 1000).toISOString(), kind: "job", title: `job ${i}` }));
   writeFileSync(join(dir, "ops.jsonl"), lines.join("\n") + "\n");
   const fs = createRequire(import.meta.url)("node:fs");

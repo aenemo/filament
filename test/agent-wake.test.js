@@ -8,7 +8,7 @@
 // its next turn, never waking the chat (the Designer's of 10-27).
 import { test, describe, before, after, mock } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { attendShells, cancelComeBack, comeBackLater, comeBackOf, comeBacksNow, disposeBackgroundShells, onComeBackChange, onShellWake, peekShellExits, takeShellExits, tellLater, wakeDue, wakeKindOf } from "../src/adapters/tools/hands.js";
@@ -33,6 +33,7 @@ import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { stubDocument } from "./helpers/dom-stub.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { mockTimers } from "./helpers/clock.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 after(() => disposeBackgroundShells());
 
@@ -166,7 +167,7 @@ describe("where come_back is offered", () => {
       cancelComeBack("s-wake-5");
       assert.ok((await run(null)).includes(COME_BACK_OFF));
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 });

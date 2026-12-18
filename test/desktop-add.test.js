@@ -5,15 +5,16 @@
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
 import https from "node:https";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
 import { addressOf, checkMachine, claimOutcome, claimScript, deviceNameHere, pairOverSsh, CLAIM_FROM, PAIR_MS, PAIR_PS, PAIR_SCRIPT } from "../desktop/lib/add-machine.js";
 import { lanIdentity } from "../src/services/lan-tls.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const made = /** @type {string[]} */ ([]);
-after(() => made.forEach((d) => rmSync(d, { recursive: true, force: true })));
+after(() => made.forEach((d) => removeTreeSync(d)));
 const PRINT = Array.from({ length: 32 }, () => "AB").join(":");
 
 /** The network listener of a Filament: its certificate, who it says it is, and every request it heard. */

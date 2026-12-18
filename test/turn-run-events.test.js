@@ -6,10 +6,11 @@
 // what it hears of a chat — its holder, its commands, its agent's tasks: the server keeps no stream of a session's own.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, readFileSync, readdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** The SSE frames of a reply body: `{ event, data }`, the data parsed. @param {string} body */
 const framesOf = (body) =>
@@ -59,7 +60,7 @@ describe("the harness turn's reply carries its run's events", () => {
     await up.close();
     for (const dir of [shim.dataDir, root]) {
       try {
-        rmSync(dir, { recursive: true, force: true });
+        removeTreeSync(dir);
       } catch {}
     }
   });

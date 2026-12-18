@@ -1,12 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive } from "../src/archive.js";
 import { MemoryLearner, LEARN_PROMPT, learningOptOut } from "../src/memory-learn.js";
 import { MemoryBrain, wordsOfMessage } from "../src/services/memory/brain.js";
 import { askLine } from "../src/core/messages.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const fakeStore = () => { const mem = []; return { mem, async remember(o) { mem.push(o); return { id: `m${mem.length}` }; }, async recall(q) { return mem.filter((m) => m.content.toLowerCase().includes("heredoc") && /heredoc/i.test(q)).map((m) => ({ id: "x", content: m.content, score: 0.9 })); }, async sleep() { this.slept = (this.slept || 0) + 1; return { status: "ok" }; } }; };
 const seed = (a) => {
@@ -45,7 +46,7 @@ test("learnChain: title, end state, turn summaries, typed items (no secrets, no 
     const again = await learner.learnChain(ch.id, { force: true }); assert.equal(again.items, 0); assert.ok(again.dedupedItems >= 3);
     await outbox.drain(); assert.equal(store.mem.length, 3, "a learn that adds nothing queues nothing");
   } finally {
-    brain.stop(); a.close(); rmSync(dir, { recursive: true, force: true });
+    brain.stop(); a.close(); removeTreeSync(dir);
   }
 });
 
@@ -73,7 +74,7 @@ test("tick: idle chains learn, active ones wait; daily cap; the engine is never 
     // and they earn it a place in the project's dossier, rendered from claims until the curator writes one (M4-D11)
     assert.match(brain.dossierOf(chains[0].project_id)?.text ?? "", /^Conventions and rules:\n- \[i\d+ convention · inferred · [\d-]+ · ✓3\] Run npm test before every commit in this repo\.$/m);
   } finally {
-    brain.stop(); a.close(); rmSync(dir, { recursive: true, force: true });
+    brain.stop(); a.close(); removeTreeSync(dir);
   }
 });
 
@@ -103,7 +104,7 @@ test("HarnessV2 P6 (F11): a fragment of code or markup is neither learned nor pu
     const d = brain.dossierOf(ch.project_id);
     assert.deepEqual(d?.cites, [`i${learned[0].id}`], d?.text);
   } finally {
-    a.close(); rmSync(dir, { recursive: true, force: true });
+    a.close(); removeTreeSync(dir);
   }
 });
 
@@ -125,7 +126,7 @@ test("memory off for a chat keeps the learner out by every way in: the idle pass
     assert.equal((await learner.learnChain(ch.id, { reason: "idle" })).items, 3, "and the turns recorded while muted are learned then — recording never stopped");
     assert.match(learningOptOut({ noLearn: true }), /opted out of learning/, "the privacy switch is the same rule");
   } finally {
-    a.close(); rmSync(dir, { recursive: true, force: true });
+    a.close(); removeTreeSync(dir);
   }
 });
 
@@ -190,7 +191,7 @@ test("the learner reads the person's own words as theirs and Filament's notices 
     // The chat view, and a reading that asks for no telling apart, show the message as it was archived.
     assert.ok(a.turnsToRead(ch.id, { fromTurn: 2 })?.turns[0].text.includes(`User: ${REPORT}`));
   } finally {
-    brain.stop(); a.close(); rmSync(dir, { recursive: true, force: true });
+    brain.stop(); a.close(); removeTreeSync(dir);
   }
 });
 

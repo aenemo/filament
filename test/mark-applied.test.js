@@ -17,6 +17,7 @@ import { sessionRoutes } from "../src/http/admin/sessions.js";
 import { createRouter } from "../src/http/router.js";
 import { createAgentCardStore } from "../src/services/agent-cards.js";
 import { gitFaultsHere } from "./helpers/git-fault.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** Git calls held in this process, armed before the pool starts its first thread. */
 const armed = gitFaultsHere();
@@ -28,7 +29,7 @@ const made = [];
 after(() => {
   for (const d of made)
     try {
-      rmSync(d, { recursive: true, force: true });
+      removeTreeSync(d);
     } catch {}
 });
 /** @param {string} cwd @param {string[]} args */

@@ -10,9 +10,10 @@ import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { createTaskNotes } from "../src/services/task-notes.js";
 import { copyHeldBy } from "../src/adapters/git/worktree.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const root = mkdtempSync(join(tmpdir(), "filament-graph-beside-reads-"));
-after(() => rmSync(root, { recursive: true, force: true }));
+after(() => removeTreeSync(root));
 
 /**
  * The files `fn` reads and the folders it lists under `under`, as it leaves them — node:fs's own calls, every module's.

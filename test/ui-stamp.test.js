@@ -6,11 +6,12 @@
 // a file that changes changes the stamp, so the next page asks for it anew.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync, rmSync, utimesSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serveStatic, uiStamp } from "../src/http/static.js";
 import { startApp } from "./helpers/app.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /**
  * What the pages' server answers a path: its status, its heads and its body.
@@ -84,7 +85,7 @@ test("the stamp follows the files: one written, grown or touched changes it; not
     writeFileSync(join(dir, "harness", "lib", "c.js"), "export const c = 12;\n");
     assert.notEqual(await uiStamp(dir), deep, "a file in a subfolder changed");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 

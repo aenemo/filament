@@ -17,6 +17,7 @@ import { versionFrom } from "../src/core/util.js";
 import { planToolset } from "../src/adapters/agents/acp/toolset.js";
 import { failureWords } from "../src/ui/components/requests-table.js";
 import { pinOf, sdkFolder } from "../scripts/acp-schema.mjs";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 // The answer claude-agent-acp 0.76.0 gives `initialize` (its dist/acp-agent.js), as far as the profile reads it.
 const CLAUDE_INIT = {
@@ -311,7 +312,7 @@ describe("an agent's profile (AC0-1)", () => {
       store.retain([{ id: "kept", type: "acp" }]);
       assert.deepEqual([existsSync(file), said.length], [false, 1], "nothing to let go of: nothing written, nothing said");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTreeSync(dir);
     }
   });
 });

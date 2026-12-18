@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { viaRegistry } from "../src/core/catalogues.js";
@@ -11,6 +11,7 @@ import { SessionMap, newConversation, resumedConversation } from "../src/adapter
 import { ownCommands } from "../src/adapters/agents/acp/bridge.js";
 import { applySessionSettings } from "../src/adapters/agents/acp/configure.js";
 import { createApp } from "../src/server.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 test("known agents catalog: every entry is complete and produces valid upstream + route", () => {
   assert.ok(KNOWN_AGENTS.length >= 5);
@@ -243,7 +244,7 @@ test("/api/acp/detect adds missing agents to an existing config without disablin
     // (fails before: yes — Detect switched Cursor on and left its route off: its names went to the catch-all, and its
     // Connect, finding it connected, never turned the route on)
     assert.equal(saved.routes.find((r) => r.match === "grok-build/*").enabled !== false, d.enabled.includes("grok-build"), "an agent switched on has its own route on");
-  } finally { await app.stop(); rmSync(dir, { recursive: true, force: true }); }
+  } finally { await app.stop(); removeTreeSync(dir); }
 });
 
 // (fails before: yes — Log in typed the catalogue's words for a person into cmd as a command: Qoder CN's "log in inside

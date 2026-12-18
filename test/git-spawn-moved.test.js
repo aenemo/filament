@@ -17,6 +17,7 @@ import { changedFiles, diffTaskWork } from "../src/adapters/git/worktree.js";
 import { planFiles, putBack } from "../src/app/sessions/rewind.js";
 import { searchNames } from "../src/adapters/tools/workspace.js";
 import { SPAWN_CHANNEL } from "../src/adapters/git/spawn-pool.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const hasGit = (() => {
   try {
@@ -32,7 +33,7 @@ const made = [];
 after(() => {
   for (const d of made)
     try {
-      rmSync(d, { recursive: true, force: true });
+      removeTreeSync(d);
     } catch {}
 });
 const ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };

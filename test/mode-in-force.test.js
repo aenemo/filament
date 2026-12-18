@@ -9,7 +9,7 @@
 // answer, as the gate already says.
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, existsSync, readFileSync } from "node:fs";
+import { mkdtempSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
@@ -19,6 +19,7 @@ import { PROMPT } from "../src/app/agent/prompt.js";
 import { READ_ONLY_LIFTED_WORDS, READ_ONLY_WORDS } from "../src/core/mode-words.js";
 import { MODES, switchAnswer, switchWords } from "../src/ui/harness/composer/mode.js";
 import { postTurn, setInboundKey } from "../src/ui/harness/lib/api.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const toolUse = (/** @type {string} */ id, /** @type {string} */ name, /** @type {any} */ input) => ({ type: "tool_use", id, name, input });
 const reply = (/** @type {any[]} */ blocks, stop = "end_turn") => anthropicReply("", { model: "brain-model", stop, blocks, usage: { input_tokens: 30, output_tokens: 7 } });
@@ -281,7 +282,7 @@ describe("the mode in force, end to end on a native session", () => {
     await shim.stop();
     await up.close();
     for (const dir of [shim.dataDir, root]) {
-      try { rmSync(dir, { recursive: true, force: true }); } catch {}
+      try { removeTreeSync(dir); } catch {}
     }
   });
   /** @param {any} [settings] */

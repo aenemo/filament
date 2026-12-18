@@ -89,9 +89,10 @@ test("a long run of reads goes in groups of READS_AT_ONCE", async () => {
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runHand } from "../src/adapters/tools/hands.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /**
  * A slow disk under `dir`, both ways a hand may read it: a read or a listing there takes `ms`, holding the event loop
@@ -145,7 +146,7 @@ test("on real hands, five reads of a slow disk take about the time of one, and s
     assert.ok(globs.ms < 650, `three globs took ${globs.ms} ms: one is 250`);
     assert.equal((globs.said.match(/x\.js/g) || []).length, 3);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });
 
@@ -187,6 +188,6 @@ test("the turn's Stop ends a search under way at once", async () => {
     await runHand("grep", { pattern: "^(a+)+$", path: "." }, { root: dir, noRg: true, grepTimeoutMs: 15_000, signal: stop.signal });
     assert.ok(Date.now() - t0 < 3_000, `the search went on ${Date.now() - t0} ms after the Stop`);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 });

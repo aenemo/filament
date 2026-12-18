@@ -6,7 +6,7 @@
 // what was kept in a line. What could not be fetched is said, and still loads from the web.
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inflateRawSync } from "node:zlib";
@@ -17,10 +17,11 @@ import { PINS_FILE, relativeRef, webAddressesIn } from "../src/core/web-pins.js"
 import { createWebPins, keptPathOf } from "../src/services/web-pins.js";
 import { createArtifactsHandler } from "../src/http/artifacts.js";
 import { downloadOf } from "../src/http/admin/artifacts.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dirs = /** @type {string[]} */ ([]);
 after(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs) removeTreeSync(d);
 });
 const fresh = () => {
   const d = mkdtempSync(join(tmpdir(), "filament-web-pins-"));

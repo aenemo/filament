@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createSpawnPool, SPAWN_CHANNEL } from "../src/adapters/git/spawn-pool.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** The code of the warning that names a process a stopped thread left running (`SPAWN_LEFT`). */
 const SPAWN_LEFT = "FILAMENT_SPAWN_LEFT";
@@ -37,7 +38,7 @@ const made = [];
 after(() => {
   for (const d of made)
     try {
-      rmSync(d, { recursive: true, force: true });
+      removeTreeSync(d);
     } catch {}
 });
 /** A throwaway repository with one commit. */

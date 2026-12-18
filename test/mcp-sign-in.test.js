@@ -26,9 +26,10 @@ import { createSessions } from "../src/app/sessions/service.js";
 import { startOAuthMcp, pressAllow } from "./helpers/oauth-mcp-fake.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const root = mkdtempSync(join(tmpdir(), "filament-signin-"));
-after(() => rmSync(root, { recursive: true, force: true }));
+after(() => removeTreeSync(root));
 let dirs = 0;
 /** A sign-in service over its own store, as Filament on port 4321 would have it. @param {Record<string, any>} [o] */
 const signInsAt = (o = {}) => {

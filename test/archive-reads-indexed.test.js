@@ -6,11 +6,12 @@
 // list). A quote's check reads the claims of the turn it quotes, not the chat's fifty newest.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive } from "../src/services/memory/archive.js";
 import { world } from "./fixtures/memory-world.mjs";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @param {(a: any) => void | Promise<void>} fn */
 async function withArchive(fn) {
@@ -20,7 +21,7 @@ async function withArchive(fn) {
     await fn(a);
   } finally {
     a.close();
-    rmSync(dir, { recursive: true, force: true });
+    removeTreeSync(dir);
   }
 }
 /** How SQLite reads `sql`: its plan's lines. @param {any} a @param {string} sql @param {any[]} args */

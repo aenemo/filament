@@ -5,13 +5,14 @@
 // notebook back as valid JSON in the layout it came in.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runHand } from "../src/adapters/tools/hands.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const root = mkdtempSync(join(tmpdir(), "filament-notebook-"));
-after(() => rmSync(root, { recursive: true, force: true }));
+after(() => removeTreeSync(root));
 
 /** A notebook as Jupyter writes one: nbformat 4.5, an indent of one, a newline at the end. */
 const NB = {

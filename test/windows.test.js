@@ -6,7 +6,7 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -16,6 +16,7 @@ import { pinHashOf } from "../src/core/fold.js";
 import { createApp } from "../src/server.js";
 import { removeDirs } from "./helpers/wait.js";
 import { defaultConfig } from "../src/config.js";
+import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-win-"));
 let clock = 1_758_100_000_000;
@@ -204,7 +205,7 @@ describe("D3's suspicion: a Claude Code tool loop whose person message loses its
     await app.stop();
     up.close();
     for (let i = 0; i < 10; i++) {
-      try { rmSync(dataDir, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 150)); }
+      try { removeTreeSync(dataDir); break; } catch { await new Promise((r) => setTimeout(r, 150)); }
     }
   });
   const messages = (msgs) =>
