@@ -5186,6 +5186,131 @@ function codexFeatures(agent, home) {
 
 /** Codex's own probes: what its program gives its model, read offline. @type {Record<string, Probe>} */
 const CODEX = {
+  // A change of the tools a thread takes, as Filament opens a thread again where its tools changed (codex/bridge.js:
+  // `thread/unsubscribe`, then `thread/resume` with its servers as they stand), offline on the stand-in, the probe
+  // server's tools loaded up front as Filament's own are (CODEX_UPFRONT). The first list's kept and gone tools called in
+  // exec; the thread opened again on the second list, its next turn's first request read for what exec's description
+  // declares and where the first list's words still stand (`tools.changeDeclared`); then exec calls each gone tool
+  // (`tools.changeGoneCall`), the new one and the kept one by its new field (`tools.changeFreshCall`). Then the thread
+  // opened again from a process of its own, as after Filament restarts, and its first request read the same way.
+  /** @returns {Promise<Record<string, Trait>>} */
+  async toolsMove(agent) {
+    const probe = "toolsMove";
+    const notes = scratch();
+    const called = join(notes, "called.txt");
+    const entry = (/** @type {"1" | "2"} */ set) => ({ command: process.execPath, args: [PROBE_MCP], env: { PROBE_MCP_SET: set, PROBE_MCP_CALLED: called }, default_tools_approval_mode: "approve", ...CODEX_UPFRONT });
+    /** exec's script: each call's outcome, or what it threw, a line each. @param {[string, Record<string, string>][]} calls @param {number} n */
+    const run = (calls, n) =>
+      standInRuns(
+        `const out = []; for (const [name, args] of ${JSON.stringify(calls.map(([t, a]) => [`mcp__probe__${t}`, a]))}) { try { const r = await tools[name](args); out.push(name + ": " + r.content.map((c) => c.text ?? c.type).join(" ")); } catch (e) { out.push(name + " threw: " + String(e?.message || e).slice(0, 200)); } } text(out.join("\\n"));`,
+        n,
+      );
+    /** @type {Record<string, [string, Record<string, string>][]>} */
+    const plan = {
+      ONE: [["probe_keep", { first: "x" }], ["probe_gone", {}], ["probe_keep_up", { first: "x" }], ["probe_gone_up", {}]],
+      TWO: [["probe_gone", {}], ["probe_gone_up", {}], ["probe_fresh", {}], ["probe_fresh_up", {}], ["probe_keep", { second: "y" }], ["probe_keep_up", { second: "y" }]],
+      RTWO: [],
+    };
+    /** Each turn's requests in order, by its words. @type {Record<string, any[]>} */
+    const turns = { ONE: [], TWO: [], RTWO: [] };
+    let now = "";
+    const stand = await modelStandIn((body, n) => {
+      if (!toolsOf(body).length) return [standInSays("ok", n)];
+      const tag = [...wordsOf(body).matchAll(/PROBE-TOOLS-([A-Z]+)/g)].at(-1)?.[1];
+      if (tag && turns[tag] && !turns[tag].length) now = tag;
+      const asked = turns[now];
+      if (!asked) return [standInSays("ok", n)];
+      asked.push(body);
+      return asked.length === 1 && plan[now].length ? [run(plan[now], n)] : [standInSays("PROBE-DONE", n)];
+    });
+    const home = scratch({ "config.toml": `model_provider = "parity-probe"\n\n[model_providers.parity-probe]\nname = "parity probe stand-in"\nbase_url = "${stand.base}"\nwire_api = "responses"\n` }, "filament-parity-codex-home-");
+    const cwd = workFolder({ "README.md": "probe\n" }, "filament-parity-PROBE-FOLDER-");
+    try {
+      /** @type {Record<string, string>} */
+      const ends = {};
+      const s = await open(agent, { cwd, home, thread: { ephemeral: false, config: { "mcp_servers.probe": entry("1") } } });
+      const proc = /** @type {CodexProcess} */ (s.proc);
+      let reopenedAt = 0;
+      let restartedAt = 0;
+      try {
+        await s.prompt("PROBE-TOOLS-ONE: use the probe tools.");
+        reopenedAt = Date.now();
+        await proc.request("thread/unsubscribe", { threadId: s.threadId }, 15_000).catch(() => {});
+        await proc.request("thread/resume", { threadId: s.threadId, cwd, excludeTurns: true, config: { "mcp_servers.probe": entry("2") } }, 120_000);
+        await s.prompt("PROBE-TOOLS-TWO: use the probe tools again.");
+      } finally {
+        await s.close();
+      }
+      restartedAt = Date.now();
+      const again = new CodexProcess({ command: agent.command, args: agent.args, env: { ...envOf(agent), CODEX_HOME: home }, cwd, log: () => {} });
+      again.start();
+      try {
+        await again.initialize();
+        await again.request("thread/resume", { threadId: s.threadId, cwd, excludeTurns: true, config: { "mcp_servers.probe": entry("2") } }, 120_000);
+        const done = new Promise((resolve) => again.on("notification", (/** @type {string} */ m) => m === "turn/completed" && resolve(null)));
+        await again.request("turn/start", { threadId: s.threadId, input: [{ type: "text", text: "PROBE-TOOLS-RTWO: reply ok.", text_elements: [] }] }, 60_000);
+        await Promise.race([done, new Promise((r) => setTimeout(r, PROMPT_MS))]);
+        ends.restart = turns.RTWO.length ? "answered" : "no request";
+      } finally {
+        await ended(again);
+      }
+      /** exec's descriptions in a request, oldest first: where code mode declares its MCP servers' tools. @param {any} body */
+      const execsOf = (body) => toolsOf(body).filter((t) => t.name === "exec" && !t.nested).map((t) => t.description);
+      /** The probe server's tools the newest of exec's descriptions declares, each with its form and its declaration's fields. @param {any} body */
+      const declared = (body) =>
+        Object.fromEntries(
+          [...String(execsOf(body).at(-1) || "").matchAll(/^### `mcp__probe__([^`]+)`\n([\s\S]*?)(?=\n### `|(?![\s\S]))/gm)].map((m) => [m[1], { form: /PROBE-([A-Z]+-FORM(?:-\d)?)/.exec(m[2])?.[1] ?? "?", fields: ["first", "second"].filter((f) => new RegExp(`\\b${f}\\??:`).test(m[2])) }]),
+        );
+      /** Where a request still holds the first list's own words: its tools, its input items. @param {any} body */
+      const firstWords = (body) => ({
+        tools: ["KEEP-FORM-1", "GONE-FORM"].filter((w) => JSON.stringify(body?.tools || []).includes(w)),
+        input: ["KEEP-FORM-1", "GONE-FORM"].filter((w) => JSON.stringify(body?.input || []).includes(w)),
+      });
+      /** @param {Record<string, { form: string, fields: string[] }>} d */
+      const staleIn = (d) => Object.entries(d).some(([name, x]) => /^probe_gone/.test(name) || (/^probe_keep/.test(name) && (x.form !== "KEEP-FORM-2" || !x.fields.includes("second"))));
+      const short = (/** @type {any} */ body) => `${execsOf(body).length} exec declaration(s), the newest: ${Object.entries(declared(body)).map(([n, d]) => `${n}:${d.form}:${d.fields.join("+")}`).join(" ")}`;
+      const after = turns.TWO[0];
+      const restarted = turns.RTWO[0];
+      const back = (/** @type {any} */ body) => codexLastOutput(body).text;
+      const two = back(turns.TWO[1]);
+      const line = (/** @type {string} */ name) => two.split("\n").find((l) => l.startsWith(`mcp__probe__${name}:`) || l.startsWith(`mcp__probe__${name} threw`)) || "";
+      const calls = existsSync(called) ? readFileSync(called, "utf8").split("\n").filter(Boolean).map((l) => ({ name: l.split(" ")[0], at: Number(l.split(" ")[1]) })) : [];
+      const reached = (/** @type {string} */ name) => calls.some((c) => c.name === name && c.at >= reopenedAt && c.at < restartedAt);
+      const ok = (/** @type {string} */ name) => line(name).includes(`PROBE-RESULT-${name}`);
+      return {
+        "tools.changeDeclared": {
+          // Stale where the newest declaration, the one its calls go by, keeps the first list's; the earlier declarations
+          // its conversation holds are history (`history`: the first list's words still in it).
+          value: after
+            ? {
+                stale: staleIn(declared(after)),
+                restartStale: restarted ? staleIn(declared(restarted)) : null,
+                declared: declared(after),
+                history: [...new Set([...firstWords(after).tools, ...firstWords(after).input])],
+              }
+            : null,
+          probe,
+          seen: `${JSON.stringify(ends)}; before the change its calls came back ${JSON.stringify(back(turns.ONE[1]).slice(0, 400))} and exec declared ${short(turns.ONE[0])}; the first request after it opened again declared ${after ? `${short(after)}, the first list's words in ${JSON.stringify(firstWords(after))}` : "nothing: it never came"}; opened again in a process of its own, its first request ${restarted ? `declared ${short(restarted)}, the first list's words in ${JSON.stringify(firstWords(restarted))}` : "never came"}`,
+        },
+        "tools.changeGoneCall": {
+          value: { reached: reached("probe_gone") || reached("probe_gone_up") },
+          probe,
+          seen: `a call of each tool gone since: ${JSON.stringify([line("probe_gone"), line("probe_gone_up")])}`,
+        },
+        "tools.changeFreshCall": {
+          value: { fresh: ok("probe_fresh") && ok("probe_fresh_up"), keptNewField: ok("probe_keep") && ok("probe_keep_up") },
+          probe,
+          seen: JSON.stringify(two.slice(0, 900)),
+        },
+      };
+    } finally {
+      stand.close();
+      drop(cwd);
+      drop(home);
+      drop(notes);
+    }
+  },
+
   // Offline: which instruction files of the folder above its thread's Codex gives its model (`readAbove`), in a
   // CODEX_HOME of the probe's own whose config names the stand-in (`modelStandIn`) its model's provider.
   /** @returns {Promise<Record<string, Trait>>} */

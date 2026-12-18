@@ -56,6 +56,58 @@
       "probe": "retention",
       "seen": "A second developer item arrived on the next sample after turn/steer with one empty text item.",
       "at": "2026-12-15"
+    },
+    "tools.changeDeclared": {
+      "value": {
+        "stale": false,
+        "restartStale": false,
+        "declared": {
+          "probe_fresh": {
+            "form": "FRESH-FORM",
+            "fields": []
+          },
+          "probe_fresh_up": {
+            "form": "FRESH-FORM",
+            "fields": []
+          },
+          "probe_keep": {
+            "form": "KEEP-FORM-2",
+            "fields": [
+              "second"
+            ]
+          },
+          "probe_keep_up": {
+            "form": "KEEP-FORM-2",
+            "fields": [
+              "second"
+            ]
+          }
+        },
+        "history": [
+          "KEEP-FORM-1",
+          "GONE-FORM"
+        ]
+      },
+      "probe": "toolsMove",
+      "seen": "{\"restart\":\"answered\"}; before the change its calls came back \"Script completed\\nWall time 0.0 seconds\\nOutput:\\n\\nmcp__probe__probe_keep: PROBE-RESULT-probe_keep\\nmcp__probe__probe_gone: PROBE-RESULT-probe_gone\\nmcp__probe__probe_keep_up: PROBE-RESULT-probe_keep_up\\nmcp__probe__probe_gone_up: PROBE-RESULT-probe_gone_up\" and exec declared 1 exec declaration(s), the newest: probe_gone:GONE-FORM: probe_gone_up:GONE-FORM: probe_keep:KEEP-FORM-1:first probe_keep_up:KEEP-FORM-1:first; the first request after it opened again declared 2 exec declaration(s), the newest: probe_fresh:FRESH-FORM: probe_fresh_up:FRESH-FORM: probe_keep:KEEP-FORM-2:second probe_keep_up:KEEP-FORM-2:second, the first list's words in {\"tools\":[],\"input\":[\"KEEP-FORM-1\",\"GONE-FORM\"]}; opened again in a process of its own, its first request declared 2 exec declaration(s), the newest: probe_fresh:FRESH-FORM: probe_fresh_up:FRESH-FORM: probe_keep:KEEP-FORM-2:second probe_keep_up:KEEP-FORM-2:second, the first list's words in {\"tools\":[],\"input\":[\"KEEP-FORM-1\",\"GONE-FORM\"]}",
+      "at": "2026-12-18"
+    },
+    "tools.changeGoneCall": {
+      "value": {
+        "reached": false
+      },
+      "probe": "toolsMove",
+      "seen": "a call of each tool gone since: [\"mcp__probe__probe_gone threw: tools[name] is not a function\",\"mcp__probe__probe_gone_up threw: tools[name] is not a function\"]",
+      "at": "2026-12-18"
+    },
+    "tools.changeFreshCall": {
+      "value": {
+        "fresh": true,
+        "keptNewField": true
+      },
+      "probe": "toolsMove",
+      "seen": "\"Script completed\\nWall time 0.0 seconds\\nOutput:\\n\\nmcp__probe__probe_gone threw: tools[name] is not a function\\nmcp__probe__probe_gone_up threw: tools[name] is not a function\\nmcp__probe__probe_fresh: PROBE-RESULT-probe_fresh\\nmcp__probe__probe_fresh_up: PROBE-RESULT-probe_fresh_up\\nmcp__probe__probe_keep: PROBE-RESULT-probe_keep\\nmcp__probe__probe_keep_up: PROBE-RESULT-probe_keep_up\"",
+      "at": "2026-12-18"
     }
   },
   "partial": true
