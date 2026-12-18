@@ -202,6 +202,15 @@ test("a cut never parts a character's two halves: a memory search's words cut at
   assert.ok(results.every((/** @type {any} */ r) => !lone.test(r.text)), results[0].text.slice(-4));
 });
 
+// (fails before: yes — g1's C3: a memory list's words were cut at their room, through a path where one stood there)
+test("a memory list's words are cut before an address in them, never through it", () => {
+  const path = "C:/projects/filament/src/services/memory/archive.js";
+  const text = `${"w ".repeat(490)}${path} ${"w ".repeat(1500)}`;
+  const { results } = JSON.parse(searchResults(Array.from({ length: 6 }, (_, i) => ({ id: `i${i}`, kind: "fact", text, score: 1 }))));
+  assert.ok(results.every((/** @type {any} */ r) => r.text.length <= 1000 && r.text.endsWith("…")), "cut to the first step");
+  assert.ok(results.every((/** @type {any} */ r) => r.text.includes(path) || !r.text.includes("C:/")), results[0].text.slice(-60));
+});
+
 // (fails before: yes — group B 17: a turn past 24,000 characters lost its end, and the pointers of the results in it)
 test("a recalled turn past its room is cut between its parts, and names each result it left out by its pointer", () => {
   const results = Array.from({ length: 12 }, (_, i) => `result ${i} ${"x".repeat(5000)}`);

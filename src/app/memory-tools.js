@@ -310,8 +310,16 @@ function listWithin(items, room, shrink) {
   }
   return fitWhole(shrunk, room - 2, (it) => JSON.stringify(it).length + 1);
 }
-/** Words cut to `most`, where they are words. @param {unknown} s @param {number} most */
-const proseCut = (s, most) => (typeof s === "string" ? cut(s, most) : s);
+/**
+ * Words cut to `most`, where they are words: at the last space within it, so an address in them (a path, an id, a URL,
+ * none with a space) is whole or left out, never cut (the lead's cut-fields rule); where no space stands in its second
+ * half, at `most`. @param {unknown} s @param {number} most
+ */
+const proseCut = (s, most) => {
+  if (typeof s !== "string" || s.length <= most) return s;
+  const at = s.slice(0, most).search(/\s\S*$/);
+  return at >= most / 2 ? `${s.slice(0, at).trimEnd()}…` : cut(s, most);
+};
 /** What a list left out, and how to have it. @param {number} n */
 const leftWords = (n) => ({ left: `${n} more: ask with a narrower query` });
 /**
