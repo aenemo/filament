@@ -380,11 +380,11 @@ export class SessionMap extends Map {
     this.#left.set(key, [...kept, ...gone].slice(-LEFT_KEPT));
   }
   /**
-   * The session of `upstreamId` the chat `key` left that `named` names, by its id or the start of it.
-   * @param {string} key @param {string} upstreamId @param {string} named @returns {Left | null}
+   * The session the chat `key` left that `named` names, by its id or the start of it: its agent's, as the key names it.
+   * @param {string} key @param {string} named @returns {Left | null}
    */
-  leftNamed(key, upstreamId, named) {
-    return (this.#left.get(key) || []).find((l) => l.upstreamId === upstreamId && l.sessionId.startsWith(named)) ?? null;
+  leftNamed(key, named) {
+    return (this.#left.get(key) || []).find((l) => l.sessionId.startsWith(named)) ?? null;
   }
   /** A session of `upstreamId` some chat left, by its id. @param {string} upstreamId @param {string} sessionId @returns {Left | null} */
   leftAnywhere(upstreamId, sessionId) {

@@ -579,6 +579,13 @@ describe("a coding agent's session", () => {
     assert.match(went.notes, /its session alone holds turns 1–2, which bare's own compaction left out of Filament's copy, and a fresh session has no room under its line for their summary/);
     assert.deepEqual(archive().getCompactions(id).map((/** @type {any} */ c) => c.method), ["own"]);
     assert.ok(!opened().slice(before).includes("session/new"), JSON.stringify(opened().slice(before)));
+    // No summary was tried for it: with its line raised, the next message leaves the room, has it written, and the
+    // fresh session starts from it (asked nothing first, as the chat is set).
+    await patch(id, { context: { compaction: { thresholdPercent: 80, changeQuestion: false } } });
+    const four = await send(id, "four");
+    assert.equal(four.status, 200, JSON.stringify(four.body));
+    assert.match(four.notes, /so it wrote their summary first, which the fresh session starts from/);
+    assert.ok(opened().slice(before).includes("session/new"), JSON.stringify(opened().slice(before)));
   });
 
   /** How many summaries of Filament's the agents were asked to write so far. */

@@ -167,6 +167,29 @@ describe("what a call made the first way relies on", () => {
     assert.equal(lostAs({ ...s, maxLength: 5 }, { anyOf: [{ ...s, maxLength: 5 }, { type: "null" }] }), false, "held to five as it was");
   });
 
+  // (a guard the mutation pass of rv7 asked for: forms of a schema no test read)
+  test("null as nullable, a property forbidden, a tuple's items, both kinds of alternatives, alternatives past the depth read, values under a bound: each read as a call meets it", () => {
+    const one = (/** @type {any} */ v) => schema({ v });
+    const lostAs = (/** @type {any} */ was, /** @type {any} */ is) => callLost(callShape(one(was)), callShape(one(is)));
+    const [s, n] = [{ type: "string" }, { type: "number" }];
+    assert.equal(lostAs({ ...s, nullable: true }, s), true, "null no longer taken");
+    assert.equal(lostAs(s, { ...s, nullable: true }), false, "null taken as well");
+    assert.equal(lostAs(s, false), true, "the property forbidden");
+    const tuple = (/** @type {any[]} */ items) => ({ type: "array", items });
+    assert.equal(lostAs(tuple([s, n]), tuple([s, s])), true, "a tuple's second item retyped");
+    assert.equal(lostAs(tuple([s, n]), tuple([s, n])), false, "the same tuple");
+    const both = (/** @type {any[]} */ oneOf) => ({ anyOf: [s, n], oneOf });
+    assert.equal(lostAs(both([{ maxLength: 3 }, { minimum: 0 }]), both([{ maxLength: 3 }])), true, "the oneOf beside an anyOf narrowed");
+    /** `inner` under seven levels of alternatives, past the depth they are read to. @param {any} inner */
+    const deep = (inner) => {
+      let x = inner;
+      for (let i = 0; i < 7; i++) x = { anyOf: [x, { type: "null" }] };
+      return x;
+    };
+    assert.equal(lostAs(deep({ anyOf: [s, n] }), deep({ anyOf: [s] })), true, "alternatives past the depth, held as written");
+    assert.equal(lostAs({ type: "array", contains: { enum: ["a", "b"] } }, { type: "array", contains: { enum: ["b", "a"] } }), false, "values under a bound, in another order");
+  });
+
   // (fails before: yes — the P0 review of 12-18, R-9: the person's word was taken as the session's first read)
   test("what the person took: a tool moved as it stood then is taken; one moved since, or gone since, is not", () => {
     const tool = (/** @type {string} */ name, /** @type {any} */ props = {}) => ({ name, inputSchema: schema(props) });
@@ -311,7 +334,7 @@ describe("a session whose agent keeps what it first read, at the bridge", () => 
     /** @type {any[]} */
     const events = [];
     const out = await b.run({ upstream: up, modelId: "fake-a", format: "anthropic", body: { model: "m", max_tokens: 100, messages: [{ role: "user", content: text }] }, headers: { [COMPACTION_HEADER]: String(base) }, conversationId: chat, toolsAt: { chain: chat, turn: "t", graph }, mcpBase: "http://127.0.0.1:9", onEvent: (/** @type {any} */ e) => void events.push(e), ...(resume ? { resumeSessionId: resume } : {}), ...(stale ? { toolsStale: stale } : {}) });
-    return { notes: /** @type {string[]} */ (out.notes), said: events.filter((e) => e.type === "text" && e.own).map((e) => e.text).join("") };
+    return { notes: /** @type {string[]} */ (out.notes), said: events.filter((e) => e.type === "text" && e.own).map((e) => e.text).join(""), steps: events.filter((e) => e.type === "step").map((e) => e.step) };
   };
   const LET_GO = /keeps the tool definitions session \S+ first read, and .* since: the session was let go/;
 
@@ -469,10 +492,11 @@ describe("a session whose agent keeps what it first read, at the bridge", () => 
       const two = await turn(b, up, "two", { stale: async () => ({ goOn: "you chose Send as it is", chosen: true }) });
       assert.ok(two.notes.some((n) => /it goes on in it as it is, as you chose Send as it is/.test(n)), two.notes.join("\n"));
       assert.deepEqual([...b.convs.values()].find((c) => c.upstreamId === "asis")?.toolsRead, tasks(["a", "b"]), "what it first read, which it holds");
-      b = await restarted(b, stateFile, served);
       assert.equal(await b.staleTools(where), null, "the same change asks nothing again");
+      b = await restarted(b, stateFile, served);
       const three = await turn(b, up, "three");
       assert.ok(!three.notes.some((n) => LET_GO.test(n)), three.notes.join("\n"));
+      assert.equal(await b.staleTools(where), null, "nor after a restart, its address served again");
       // A change since that its calls fail against, though the tools as taken would take them: `c` new, `b` gone still.
       served.now = tasks(["a", "c"]);
       assert.equal(await b.staleTools(where), "Filament's tasks takes its input otherwise");
@@ -516,6 +540,29 @@ describe("a session whose agent keeps what it first read, at the bridge", () => 
     }
   });
 
+  // (a guard: what the chat could not say, failing, may have paid for a summary already)
+  test("a chat that fails to say how its session goes on past a stale change: it goes on, and the same change is told it was tried", async () => {
+    const up = agent("wentfail");
+    const served = { now: tasks(["a", "b"]) };
+    const b = bridge(join(dir, "wentfail.json"), served);
+    /** @type {any[]} */
+    const went = [];
+    const stale = async (/** @type {any} */ o) => {
+      went.push(o.went);
+      throw new Error("no copy");
+    };
+    try {
+      await turn(b, up, "one");
+      served.now = tasks(["a"]);
+      const two = await turn(b, up, "two", { stale });
+      assert.ok(two.notes.some((n) => /it goes on in it as it is, as Filament could not make its copy ready for a fresh session \(no copy\)/.test(n)), two.notes.join("\n"));
+      await turn(b, up, "three", { stale });
+      assert.deepEqual(went, [null, { why: "Filament could not make its copy ready for a fresh session (no copy)", tried: true }]);
+    } finally {
+      await b.shutdown();
+    }
+  });
+
   // (fails before: yes — the P0 review of 12-18, R-9: a session a `#id` named, let go as its tools went stale, came back
   // as the turn began again in a fresh one, read as having read none of Filament's tools)
   test("a session a #id names, let go as its tools went stale: neither the turn's fresh start nor a turn after a restart takes it in again; another chat that does knows what it read", async () => {
@@ -532,9 +579,22 @@ describe("a session whose agent keeps what it first read, at the bridge", () => 
       b = await restarted(b, stateFile, served);
       const three = await turn(b, up, "three", { resume: "sess_old1" });
       assert.ok(three.notes.some((n) => n.endsWith(LEFT)), three.notes.join("\n"));
+      // Known by its id as one the chat left, the turn's fresh start does not look for it in its agent's list: the page
+      // says no resuming.
+      assert.deepEqual(two.steps.filter((s) => s === "resuming"), []);
+      // Named by the title its agent gave it, it is found in that list as the one the chat left.
+      const four = await turn(b, up, "four", { resume: "old chat" });
+      assert.ok(four.notes.some((n) => n.endsWith('"old chat" names session sess_old, which this chat left for another: it goes on without it')), four.notes.join("\n"));
       assert.notEqual([...b.convs.values()].find((c) => c.upstreamId === "namedgo")?.sessionId, "sess_old1");
       const opened = opens("namedgo");
       assert.equal(opened.filter((m) => m === "session/new").length, 1, opened.join(", "));
+      const old = lines(join(dir, "namedgo-calls.jsonl")).filter((c) => /^session\/(load|resume)$/.test(c.method) && c.sessionId === "sess_old1");
+      assert.equal(old.length, 1, `opened once, by the first turn: ${JSON.stringify(old)}`);
+      // Another agent's session of the same id is none the chat left: taken in, it reads Filament's tools as they stand.
+      const another = agent("namedgo2", { FAKE_ACP_ALLOW_LOAD: "1" });
+      await turn(b, another, "one", { resume: "sess_old1" });
+      const on = await turn(b, another, "two");
+      assert.ok(!on.notes.some((n) => LET_GO.test(n)), on.notes.join("\n"));
       // Taken in by another chat, it is weighed by what it first read: its tools are stale there too.
       await turn(b, up, "one", { chat: "other", resume: "sess_old1" });
       const next = await turn(b, up, "two", { chat: "other" });

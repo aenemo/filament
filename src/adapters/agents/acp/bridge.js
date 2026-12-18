@@ -2254,20 +2254,21 @@ export class AcpBridge extends TurnBridge {
    * conversation here holds, by its id or by the title its agent gave it, else one its agent listed (`#listedBy`), else
    * as named —; else its record's where it stays in it, or the one from before a compaction an undo brought the chat
    * back to; null for a new one: none kept, or one let go of before it opens (after a force stop or a refusal), or one
-   * the chat was compacted since.
+   * the chat was compacted since. `named`: it is the one the `#id` names.
    * @param {{ convKey: string, upstream: any, base: number | null, resumeSessionId: string | null }} o
-   * @returns {string | null}
+   * @returns {{ session: string | null, named: boolean }}
    */
   #goesOnIn({ convKey, upstream, base, resumeSessionId }) {
     const rec = this.convs.get(convKey);
     const kept = rec && !rec.unended && !rec.refused ? rec : null;
-    if (resumeSessionId && !kept?.sessionId?.startsWith(resumeSessionId) && !this.convs.leftNamed(convKey, upstream.id, resumeSessionId)) {
+    if (resumeSessionId && !kept?.sessionId?.startsWith(resumeSessionId) && !this.convs.leftNamed(convKey, resumeSessionId)) {
       const here = new Map([...this.convs.values()].filter((c) => c.upstreamId === upstream.id).map((c) => [c.sessionId, { sessionId: c.sessionId, title: c.title }]));
-      return (findSession([...here.values()], resumeSessionId).found ?? findSession(this.#listedBy.get(upstream.id) ?? [], resumeSessionId).found)?.sessionId ?? resumeSessionId;
+      const found = findSession([...here.values()], resumeSessionId).found ?? findSession(this.#listedBy.get(upstream.id) ?? [], resumeSessionId).found;
+      return { session: found?.sessionId ?? resumeSessionId, named: true };
     }
-    if (!kept) return null;
+    if (!kept) return { session: null, named: false };
     const step = moveFor(kept, base);
-    return step.move === "back" ? step.to.sessionId : step.move === "fresh" ? null : kept.sessionId;
+    return { session: step.move === "back" ? step.to.sessionId : step.move === "fresh" ? null : kept.sessionId, named: false };
   }
   /**
    * What a session a `#id` or `/resume` takes in first read of its tools (`firstRead`): as a chat here that holds it,
@@ -6037,7 +6038,7 @@ export class AcpBridge extends TurnBridge {
     // earlier Filament conversation). Looked up with session/list, reopened here; the agent keeps the history. Not one
     // the chat left for another (`leftNamed`): its tools went stale in it, or a compaction moved the chat on from it —
     // the chat goes on where it went.
-    const leftOne = resumeSessionId && !(conv && conv.sessionId.startsWith(resumeSessionId)) ? this.convs.leftNamed(convKey, upstream.id, named || resumeSessionId) : null;
+    const leftOne = resumeSessionId && !(conv && conv.sessionId.startsWith(resumeSessionId)) ? this.convs.leftNamed(convKey, named || resumeSessionId) : null;
     if (leftOne) notes.push(`acp: "${resumeSessionId}" names session ${leftOne.sessionId.slice(0, 8)}, which this chat left for another: it goes on without it`);
     if (resumeSessionId && !leftOne && !(conv && conv.sessionId.startsWith(resumeSessionId))) {
       try {
@@ -6058,7 +6059,7 @@ export class AcpBridge extends TurnBridge {
           // Named by words only its agent's list resolves (`#goesOnIn` read them before it was read), the chat's own: it
           // goes on in it where it lives, as with its id.
           notes.push(`acp: "${resumeSessionId}" names this chat's own session ${found.sessionId.slice(0, 8)}: it goes on in it`);
-        } else if (this.convs.leftNamed(convKey, upstream.id, found.sessionId)) {
+        } else if (this.convs.leftNamed(convKey, found.sessionId)) {
           // Named by words only its agent's list resolves: one the chat left, as above.
           notes.push(`acp: "${resumeSessionId}" names session ${found.sessionId.slice(0, 8)}, which this chat left for another: it goes on without it`);
         } else if (shares && this.#openElsewhere(convKey, upstream.id, found.sessionId, proc)) {
@@ -6386,8 +6387,8 @@ export class AcpBridge extends TurnBridge {
     // Where its agent's sessions in one process share what each holds, the process is chosen for the session the turn
     // goes on in (`#goesOnIn`): a `#id`'s, as named here, is the one it resumes (`#establish`).
     const goesOn = confirmedOf(upstream).sessionsShareProcess ? this.#goesOnIn({ convKey, upstream, base: compactionOf(headers, upstream.id), resumeSessionId }) : undefined;
-    const named = goesOn && resumeSessionId ? goesOn : null;
-    let proc = await this.getProcess(upstream, modelId, { full: fullBridge, held: heldWants, turn, session: goesOn, signal }).catch((e) => {
+    const named = goesOn?.named ? goesOn.session : null;
+    let proc = await this.getProcess(upstream, modelId, { full: fullBridge, held: heldWants, turn, session: goesOn?.session, signal }).catch((e) => {
       if (!signal?.aborted) throw e;
       notes.push(`acp: ${e.message}`);
       return null;

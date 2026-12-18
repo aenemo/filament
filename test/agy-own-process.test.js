@@ -15,6 +15,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AcpBridge } from "../src/adapters/agents/acp/bridge.js";
+import { COMPACTION_HEADER } from "../src/adapters/agents/compactions.js";
 import { confirmedOf } from "../src/core/catalogues.js";
 import { FAKE_ACP_AGENT, copyFakeAcp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
@@ -203,6 +204,28 @@ describe("each conversation of Antigravity runs in an agy process of its own", (
     const failing = (id, gate) => agyUpstream(id, { FAKE_ACP_ALLOW_LOAD: "1", FAKE_ACP_RESUME_FAIL_GATE: gate });
     /** What a turn opened, closed or opened again since `mark`. @param {string} calls @param {number} mark */
     const opensSince = (calls, mark) => lines(calls).slice(mark).filter((c) => /^session\/(new|resume|load|close)$/.test(c.method));
+
+    // (a guard the mutation pass of rv9 asked for: a `#id` naming a session the chat left chose the turn's process for
+    // that session, another chat's, which the turn held while its own session went back to its process)
+    test("a #id naming a session the chat left, open now in another chat's process: the chat's turn goes on in its own, as chosen", async () => {
+      const b = new AcpBridge(/** @type {any} */ ({ log: quiet }));
+      const up = listing("agy-left");
+      /** A turn of `chat` naming `sess_old1`, on compaction `base`. @param {string} chat @param {string} text @param {number} base */
+      const named = (chat, text, base) => b.run({ upstream: up, modelId: "fake-a", format: "anthropic", body: bodyOf(text), headers: { [COMPACTION_HEADER]: String(base) }, conversationId: chat, resumeSessionId: "sess_old1", signal: null, onEvent: () => {} });
+      try {
+        await named("chat", "hello", 0);
+        // Compacted, the chat goes on in a fresh session, leaving sess_old1, which another chat takes in.
+        const fresh = await named("chat", "after the compaction", 1);
+        await resume(b, up, "other", "hello", "sess_old1");
+        assert.notEqual(procOf(b, "sess_old1")?.key, procOf(b, fresh.sessionId)?.key);
+        const on = await named("chat", "and on", 1);
+        assert.equal(on.sessionId, fresh.sessionId);
+        assert.ok(on.notes.some((n) => n.includes("which this chat left for another")), on.notes.join("\n"));
+        assert.ok(!on.notes.some((n) => /in the process chosen for it, not in the one chosen for/.test(n)), on.notes.join("\n"));
+      } finally {
+        await b.shutdown();
+      }
+    });
 
     // (fails before: yes — the second conversation resumed the session in an agy process of its own, beside the first's
     // copy of it: each process's turns went on from its own copy and saved over the other's)
