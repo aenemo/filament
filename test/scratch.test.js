@@ -59,12 +59,21 @@ describe("a run's throwaway folders (test/helpers/scratch.js)", () => {
   // home, and Claude Code and Cursor's CLI read the instruction files of every folder above their own: the person's)
   test("the folders a probe's agents work in lie outside the person's home, a run's own under its own folder there", () => {
     const home = homedir();
-    assert.equal(insideOf(WORK_SCRATCH, home), false, WORK_SCRATCH);
-    assert.equal(insideOf(workScratchOf(home, join(home, "AppData", "Local", "Temp")), home), false, "a temp in the home leaves them outside it");
+    assert.equal(insideOf(workScratchOf(home, join(home, "AppData", "Local", "Temp"), ""), home), false, "a temp in the home leaves them outside it");
     const outside = join(parse(home).root, "probe-temp-outside");
-    assert.equal(workScratchOf(join(parse(home).root, "probe-home"), outside), join(outside, "filament-scratch"), "a temp outside the home keeps them");
+    assert.equal(workScratchOf(join(parse(home).root, "probe-home"), outside, ""), join(outside, "filament-scratch"), "a temp outside the home keeps them");
     assert.deepEqual([insideOf(join(home, "a", "b"), home), insideOf(home, home), insideOf(`${home}-other`, home), insideOf(dirname(home), home)], [true, true, false, false]);
     const dir = scratchDir("filament-parity-", WORK_SCRATCH);
     assert.equal(dirname(dirname(dir)), WORK_SCRATCH, "under the run's own folder there");
+  });
+
+  // (fails before: yes — B2 §3: in a test run whose temp lay in the home, a probe's folders went to ProgramData, out of
+  // the run's folder, which the run removes as it ends, and onto the system drive whatever drive the run was given)
+  test("in a run's own folder (FILAMENT_TEST_TMP), the folders a probe's agents work in are the run's, wherever it lies", () => {
+    const home = homedir();
+    const run = join(home, "AppData", "Local", "Temp", "filament-test-1-abcdef");
+    assert.equal(workScratchOf(home, dirname(run), run), join(run, "filament-scratch"));
+    const named = process.env.FILAMENT_TEST_TMP;
+    if (named) assert.equal(insideOf(WORK_SCRATCH, named), true, `${WORK_SCRATCH} in ${named}`);
   });
 });

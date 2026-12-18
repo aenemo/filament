@@ -5,8 +5,8 @@
 // that makes one, which removes every folder there whose process is gone. A folder is never judged by its age: a
 // process that lives (or one whose id the system gave again) keeps its own. 36 parity stages had piled up in %TEMP% by
 // 11-27, each up to 30 MB, every one from a run that never reached its stop.
-// The folders a parity probe's coding agent works in are kept the same way under another base, outside the person's
-// home (`WORK_SCRATCH`).
+// The folders a parity probe's coding agent works in are kept the same way under another base (`WORK_SCRATCH`): a run's
+// own folder where one is named, else outside the person's home.
 import { mkdirSync, mkdtempSync, readdirSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, parse, relative, sep } from "node:path";
@@ -22,14 +22,17 @@ export const insideOf = (dir, folder) => {
 };
 
 /**
- * Where the folders a coding agent works in are kept, for a parity probe: outside the person's home. An agent's own
- * program reads instruction files in the folders above its own — Claude Code its CLAUDE.md, .claude/CLAUDE.md and
- * .claude/rules, Cursor's CLI its AGENTS.md, CLAUDE.md and .cursor/rules, each up to the drive's root, past a
- * repository's (read on 2.1.300 and 2026.09.10) — and on Windows the system's temp lies in the home, so a probe there
- * read the person's own. The system's temp where it lies outside `home`; else the machine's ProgramData on Windows,
- * /tmp elsewhere. @param {string} [home] @param {string} [temp]
+ * Where the folders a coding agent works in are kept, for a parity probe. In `run`, a run's own folder where one is
+ * named (FILAMENT_TEST_TMP: scripts/test.mjs names its run's to each test file, and removes it as the run ends), so no
+ * run leaves them elsewhere. Else outside the person's home: an agent's own program reads instruction files in the
+ * folders above its own — Claude Code its CLAUDE.md, .claude/CLAUDE.md and .claude/rules, Cursor's CLI its AGENTS.md,
+ * CLAUDE.md and .cursor/rules, each up to the drive's root, past a repository's (read on 2.1.300 and 2026.09.10) — and
+ * on Windows the system's temp lies in the home, so a probe there read the person's own (parity-probe.mjs says what
+ * stands above a run's). The system's temp where it lies outside `home`; else the machine's ProgramData on Windows,
+ * /tmp elsewhere. @param {string} [home] @param {string} [temp] @param {string} [run]
  */
-export function workScratchOf(home = homedir(), temp = tmpdir()) {
+export function workScratchOf(home = homedir(), temp = tmpdir(), run = process.env.FILAMENT_TEST_TMP) {
+  if (run) return join(run, "filament-scratch");
   if (!insideOf(temp, home)) return join(temp, "filament-scratch");
   return join(process.platform === "win32" ? process.env.ProgramData || join(parse(temp).root, "ProgramData") : "/tmp", "filament-scratch");
 }

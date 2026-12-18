@@ -258,8 +258,8 @@ function scratch(files = {}, prefix = "filament-parity-", base) {
 
 /**
  * A throwaway folder an agent works in (a session's own, one it is given beside it, its hooks'), its name after
- * `prefix`: in the run's own folder outside the person's home (scratch.js `WORK_SCRATCH`), above which no instruction
- * file stands (`aboveWork`): an agent's program reads those of every folder above its own, to the drive's root.
+ * `prefix`: in the run's own folder (scratch.js `WORK_SCRATCH`: FILAMENT_TEST_TMP's, else outside the person's home),
+ * above which no instruction file stands (`aboveWork`): an agent's program reads those of every folder above its own.
  * @param {Record<string, string>} [files] @param {string} [prefix]
  */
 const workFolder = (files = {}, prefix = "filament-parity-") => scratch(files, prefix, WORK_SCRATCH);
