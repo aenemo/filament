@@ -7,8 +7,11 @@ export const squash = (s) =>
     .replace(/\s+/g, " ")
     .trim();
 
-/** Cut to at most `n` characters, the last one an ellipsis when anything was dropped. @param {string} s @param {number} n */
-export const cut = (s, n) => (s.length > n ? `${s.slice(0, Math.max(0, n - 1))}…` : s);
+/**
+ * Cut to at most `n` characters, the last one an ellipsis when anything was dropped, and never between a surrogate
+ * pair's halves (`headChars`): a lone one is a request a provider refuses. @param {string} s @param {number} n
+ */
+export const cut = (s, n) => (s.length > n ? `${headChars(s, Math.max(0, n - 1))}…` : s);
 
 /** A one-line preview of any text: squashed, then cut. @param {unknown} s @param {number} n */
 export const clip = (s, n) => cut(squash(s), n);

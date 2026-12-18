@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ADDRESS_MOST, addressWords } from "../src/core/notices.js";
-import { fitWhole } from "../src/core/text.js";
+import { cut as cutText, fitWhole } from "../src/core/text.js";
 import { alsoOpenWords, openList } from "../src/app/agent/still-open.js";
 import { createRemoteAgents } from "../src/app/agent/remote-agents.js";
 import { leftLine } from "../src/app/agent/subagents.js";
@@ -187,6 +187,19 @@ test("memory's lists stay JSON within their room: words cut first, then whole it
   const cut = JSON.parse(await executeMemoryTool(scope, "filament_memory_grep", { text: "word" }));
   assert.ok(cut.matches.length > 0 && cut.matches.length < 30, String(cut.matches.length));
   assert.equal(cut.next, `more turns have it: grep again with to_turn ${100 - cut.matches.length}`);
+});
+
+// (fails before: yes — g1's C3: a cut kept the first half of a character past the first 65,536 where it fell on one, a
+// lone surrogate a provider refuses the whole request for, every turn after while the result stays in the chat)
+test("a cut never parts a character's two halves: a memory search's words cut at an emoji stay whole characters", () => {
+  const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+  assert.equal(cutText("ab😀cd", 4), "ab…");
+  assert.equal(cutText("ab😀cd", 5), "ab😀…");
+  assert.equal(cutText("ab😀", 4), "ab😀");
+  const text = `${"a".repeat(998)}😀${"b".repeat(2000)}`;
+  const { results } = JSON.parse(searchResults(Array.from({ length: 6 }, (_, i) => ({ id: `i${i}`, kind: "fact", text, score: 1 }))));
+  assert.ok(results.every((/** @type {any} */ r) => r.text.length < text.length), "cut to the first step");
+  assert.ok(results.every((/** @type {any} */ r) => !lone.test(r.text)), results[0].text.slice(-4));
 });
 
 // (fails before: yes — group B 17: a turn past 24,000 characters lost its end, and the pointers of the results in it)
