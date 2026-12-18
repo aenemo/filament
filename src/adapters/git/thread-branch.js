@@ -192,7 +192,8 @@ export async function makeThreadGroup(id, name, members, left, message) {
 
 /** @typedef {{ prefix: string, head: string, marked: string[], left: {path: string, why: string}[] }} ThreadReview */
 
-/** Prepare every change first. A per-repository ref transaction moves the branch and its checkpoint
+/** Prepare every change first, each redone on its branch's tip as it stands, the person's commits on it kept, as one
+ * repository's is (`carryOntoBranch`). A per-repository ref transaction moves the branch and its checkpoint
  * together, so a retry after interruption continues from the last capture actually carried there.
  * Keep the warnings with the capture they describe before moving any branch.
  * @param {string} id @param {string} branch @param {ThreadMember[]} members @param {string} message
@@ -213,16 +214,16 @@ export async function carryThreadGroup(id, branch, members, message, { previous 
   for (const m of members) {
     const current = await branchTip(m);
     const tip = await heldThreadCommit(m.repo, id, "tip");
-    if (tip !== current || m.base !== await heldThreadCommit(m.repo, id, "sent")) throw new Error("The thread branch changed in " + m.prefix);
+    if (!tip || m.base !== await heldThreadCommit(m.repo, id, "sent")) throw new Error("The thread branch changed in " + m.prefix);
     const last = await heldThreadCommit(m.repo, id, "back");
     const from = last ?? m.base;
     const kept = previous.find((r) => r.prefix === m.prefix && r.head === from);
     if (from === m.head) {
       if (kept) review.push(kept);
-      tips.push({ prefix: m.prefix, tip });
+      tips.push({ prefix: m.prefix, tip: current });
       continue;
     }
-    const next = await redoOnto(m.repo, tip, { base: from, head: m.head }, { message, words: { place: "the branch " + branch, them: "the branch" } });
+    const next = await redoOnto(m.repo, current, { base: from, head: m.head }, { message, words: { place: "the branch " + branch, them: "the branch" } });
     if (!next.ok) throw Object.assign(new Error(m.prefix + " " + next.error), { kind: "cut" });
     const marked = next.marked.map((path) => m.prefix + "/" + path);
     const left = next.left.map((l) => ({ path: m.prefix + "/" + l.path, why: l.why }));
@@ -236,14 +237,14 @@ export async function carryThreadGroup(id, branch, members, message, { previous 
       left.push(...kept.left.filter((l) => !touched.has(l.path)));
     }
     if (marked.length || left.length) review.push({ prefix: m.prefix, head: m.head, marked, left });
-    plans.push({ m, last, tip, commit: next.commit });
+    plans.push({ m, last, tip, current, commit: next.commit });
     tips.push({ prefix: m.prefix, tip: next.commit });
   }
   if (plans.length) stage?.([...review, ...prior]);
-  for (const { m, last, tip, commit } of plans) {
-    if (await branchTip(m) !== tip) throw new Error("Review " + m.prefix + " before bringing this thread back. Its branch changed.");
+  for (const { m, last, tip, current, commit } of plans) {
+    if (await branchTip(m) !== current) throw new Error("Review " + m.prefix + " before bringing this thread back. Its branch changed.");
     const input = [
-      `update refs/heads/${branch} ${commit} ${tip}`,
+      `update refs/heads/${branch} ${commit} ${current}`,
       `update ${refs}/tip ${commit} ${tip}`,
       last ? `update ${refs}/back ${m.head} ${last}` : `create ${refs}/back ${m.head}`,
       "",
@@ -251,5 +252,5 @@ export async function carryThreadGroup(id, branch, members, message, { previous 
     const wrote = await gitWithoutHooks(["update-ref", "--stdin"], { cwd: m.repo, input });
     if (wrote.code !== 0) throw Object.assign(new Error("Bring back stopped at " + m.prefix + ". Retry to finish. " + gitSaid(wrote)), { kind: "cut" });
   }
-  return { tips, review, moved: plans.some((p) => p.tip !== p.commit), marked: review.flatMap((r) => r.marked), left: review.flatMap((r) => r.left) };
+  return { tips, review, moved: plans.some((p) => p.current !== p.commit), marked: review.flatMap((r) => r.marked), left: review.flatMap((r) => r.left) };
 }

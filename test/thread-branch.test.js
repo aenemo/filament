@@ -88,6 +88,37 @@ test("a thread return interrupted in the second repository resumes without repea
   assert.equal((await carryThreadGroup(id, branch, changed, "again")).moved, false);
 });
 
+// (fails before: yes — the range read for 0.9.94: a commit of the person's on one member's thread branch stopped every
+// bring back after it, in each repository, for good)
+test("a group thread's work comes onto its branches after the person committed on one of them, theirs kept", async () => {
+  const members = ["client", "server"].map((prefix) => {
+    const repo = repoOf();
+    const head = gitIn(repo, "rev-parse", "HEAD");
+    return { id: prefix, prefix, repo, head, base: commitOf(repo, { "readme.md": "one\n" }) };
+  });
+  const id = "theirs";
+  const { branch } = await makeThreadGroup(id, "thread/theirs", members, [], "start");
+  const [client] = members;
+  gitIn(client.repo, "switch", "-q", branch);
+  writeFileSync(join(client.repo, "notes.md"), "mine\n");
+  gitIn(client.repo, "add", "notes.md");
+  gitIn(client.repo, "commit", "-q", "-m", "the person's");
+  const mine = gitIn(client.repo, "rev-parse", "HEAD");
+  gitIn(client.repo, "switch", "-q", "main");
+  const changed = members.map((m) => ({ ...m, head: commitOf(m.repo, { "readme.md": m.prefix + "\n" }, [m.base]) }));
+  const result = await carryThreadGroup(id, branch, changed, "bring");
+  assert.equal(result.moved, true);
+  assert.equal(show(client.repo, branch, "readme.md"), "client");
+  assert.equal(show(client.repo, branch, "notes.md"), "mine");
+  assert.equal(gitIn(client.repo, "rev-parse", `${branch}~1`), mine);
+  assert.equal(show(members[1].repo, branch, "readme.md"), "server");
+  // The next capture goes on from there; one with nothing new moves nothing.
+  const again = changed.map((m) => ({ ...m, head: commitOf(m.repo, { "readme.md": m.prefix + " two\n" }, [m.head]) }));
+  assert.equal((await carryThreadGroup(id, branch, again, "more")).moved, true);
+  assert.equal(show(client.repo, branch, "readme.md"), "client two");
+  assert.equal((await carryThreadGroup(id, branch, again, "same")).moved, false);
+});
+
 // (fails before: yes — rt2d: a thread on another machine had no branch here)
 test("a thread's branch is made under the first free name, each start its own; one git refuses is said", async () => {
   const r = repoOf();
