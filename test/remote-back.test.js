@@ -9,7 +9,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import * as send from "../src/adapters/git/send.js";
@@ -21,6 +21,7 @@ import { createDevices } from "../src/services/devices.js";
 import * as copiesModule from "../src/services/copies.js";
 import { COPIES, IDLE_MS, createCopies } from "../src/services/copies.js";
 import { removeDirs } from "./helpers/wait.js";
+import { removeFileSync } from "../src/files/remove-tree.js";
 import { transferSet } from "../src/core/transfer-set.js";
 
 /** @param {import("node:test").TestContext} t @param {string} name */
@@ -436,7 +437,8 @@ test("a change that comes built on a commit this repository holds no more is ask
     after: (path, out) => {
       if (path !== "/transfers/back" || cut || !came.length || !out?.id) return;
       cut = true;
-      for (const n of came) rmSync(join(packs, n), { force: true });
+      // Git writes its packs read-only, which Electron's rmSync refuses on Windows; an unlink takes them on any runtime.
+      for (const n of came) removeFileSync(join(packs, n));
     },
   });
   const copy = await placed(r, dir, "chat-1");

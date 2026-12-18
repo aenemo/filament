@@ -666,7 +666,7 @@ function fakeSchtasks(require) {
       runs = e?.code === "EPERM";
     }
     if (!runs) {
-      const runner = spawn(NODE, [String(process.env.FAKE_RUNNER)], { detached: true, stdio: "ignore", windowsHide: true });
+      const runner = spawn(process.execPath, [String(process.env.FAKE_RUNNER)], { detached: true, stdio: "ignore", windowsHide: true });
       runner.unref();
       s.ran = runner.pid;
       save();
@@ -1201,7 +1201,7 @@ function fakeLaunchctl(require) {
   const LABEL = "com.filamentdev.server";
   /** A job's target, split: its domain and label. @param {string} t */
   const job = (t) => ({ dom: t.slice(0, t.lastIndexOf("/")), label: t.slice(t.lastIndexOf("/") + 1) });
-  const run = () => spawn(NODE, [String(process.env.FAKE_RUNNER)], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+  const run = () => spawn(process.execPath, [String(process.env.FAKE_RUNNER)], { detached: true, stdio: "ignore", windowsHide: true }).unref();
   const NONE = (/** @type {string} */ label) => `Could not find service "${label}" in domain for port`;
   const [verb, ...rest] = args;
   if (verb === "print") {

@@ -16,7 +16,7 @@ import { windowsTable } from "../src/adapters/tools/proc-tree.js";
 import { scratchDir } from "./helpers/scratch.js";
 import { until } from "./helpers/wait.js";
 import { processesNow, runningWith } from "./helpers/processes.js";
-import { IN_THE_APP, ON_NODE, SELF, selfEnv } from "./helpers/runtime.js";
+import { IN_THE_APP, NODE, ON_NODE, SELF, selfEnv } from "./helpers/runtime.js";
 
 const SHELL_URL = new URL("../src/adapters/tools/shell.js", import.meta.url).href;
 const REAPER_URL = new URL("../src/adapters/tools/shell-reaper.js", import.meta.url).href;
@@ -215,7 +215,7 @@ ${
     ? `const bash = startCommand(SHELL, "(sleep ${m} &) ; exit 0", { cwd: ${JSON.stringify(cwd)}, env: process.env });
 await new Promise((r) => bash.proc.once("exit", r));`
     : `const bash = startCommand(SHELL, "(sleep ${m} &) ; sleep ${m}", { cwd: ${JSON.stringify(cwd)}, env: process.env });
-startCommand(POWERSHELL, "& '" + process.execPath + "' -e 'setTimeout(() => {}, 120000) /*${m}*/'", { cwd: ${JSON.stringify(cwd)}, env: process.env });`
+startCommand(POWERSHELL, ${JSON.stringify(`& '${NODE}' -e 'setTimeout(() => {}, 120000) /*${m}*/'`)}, { cwd: ${JSON.stringify(cwd)}, env: process.env });`
 }
 console.log("started");
 ${stops === null ? "" : `process.stdin.once("data", async () => { void bash.stop(); ${stops ? `setTimeout(() => process.exit(0), ${stops});` : "await flushWatcher(); process.exit(0);"} });`}

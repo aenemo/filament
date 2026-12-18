@@ -1,11 +1,12 @@
 // @ts-check
 // npm's stand-in (test/fixtures/fake-npm.mjs) on a test's PATH, and nothing of the computer's own in reach: the PATH is
-// its folder alone, and npm's own folder (Windows' APPDATA\npm) and the home folder (~/.local/bin) are the test's, so no
-// agent's program installed for the whole computer is found. Undone by the function it answers.
+// its folder alone, which holds the Node it runs on as npm's does (runtime.js `nodeIn`), and npm's own folder (Windows'
+// APPDATA\npm) and the home folder (~/.local/bin) are the test's, so no agent's program installed for the whole
+// computer is found. Undone by the function it answers.
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { NODE } from "./runtime.js";
+import { NODE, nodeIn } from "./runtime.js";
 
 const FAKE_NPM = fileURLToPath(new URL("../fixtures/fake-npm.mjs", import.meta.url));
 /** The variables it sets, and those a test of npm's failures sets. */
@@ -27,6 +28,7 @@ export function npmOnPath(root) {
   }
   /** @type {Record<string, string | undefined>} */
   const was = Object.fromEntries(SET.map((k) => [k, process.env[k]]));
+  nodeIn(bin);
   process.env.PATH = bin;
   process.env.APPDATA = join(root, "appdata");
   process.env.HOME = join(root, "home");

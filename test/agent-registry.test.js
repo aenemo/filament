@@ -39,7 +39,7 @@ import { startApp, FAKE_ACP_AGENT, FIXTURES } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { webStandIn } from "./helpers/web-stand-in.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
-import { NODE } from "./helpers/runtime.js";
+import { NODE, nodeIn } from "./helpers/runtime.js";
 
 const win = process.platform === "win32";
 /** An icon at the registry's own address. @param {string} id */
@@ -868,6 +868,8 @@ describe("Settings → Coding agents through the app: listed, installed, updated
   let NPM_JS = "";
   let UV_JS = "";
   let AGENT_JS = "";
+  /** The Node in the stand-ins' folder, which Filament in the app runs npm's script on. */
+  let binNode = "";
   /** The variables the test sets, as they were. @type {Record<string, string | undefined>} */
   const was = {};
   let served = registryOf({ npx: "1.0.0", uv: "2.0.0" });
@@ -884,9 +886,10 @@ describe("Settings → Coding agents through the app: listed, installed, updated
    */
   const terminalSpawn = (o) => {
     if (noTerminal) throw new Error("no terminal here");
-    const script = o.file === NODE ? o.args[0] : !win && (o.file === "npm" || o.file === "uv") ? (o.file === "npm" ? NPM_JS : UV_JS) : "";
+    const onNode = o.file === NODE || o.file === binNode;
+    const script = onNode ? o.args[0] : !win && (o.file === "npm" || o.file === "uv") ? (o.file === "npm" ? NPM_JS : UV_JS) : "";
     if (![NPM_JS, UV_JS].includes(script)) throw new Error(`the stand-in runs only the installers' stand-ins, not ${o.file} ${o.args.join(" ")}`);
-    const args = o.file === NODE ? o.args : [script, ...o.args];
+    const args = onNode ? o.args : [script, ...o.args];
     const child = spawn(NODE, args, { cwd: o.cwd, env: o.env, windowsHide: true });
     ran.push({ args, cwd: o.cwd, env: o.env, child });
     /** @type {((d: string) => void)[]} */
@@ -937,11 +940,13 @@ describe("Settings → Coding agents through the app: listed, installed, updated
     writeFileSync(NPM_JS, `import ${JSON.stringify(pathToFileURL(join(FIXTURES, "fake-npm.mjs")).href)};\n`);
     writeFileSync(UV_JS, `import ${JSON.stringify(pathToFileURL(join(FIXTURES, "fake-uv.mjs")).href)};\n`);
     writeFileSync(AGENT_JS, `import ${JSON.stringify(pathToFileURL(FAKE_ACP_AGENT).href)};\n`);
-    // This computer's programs: npm and uv (each its stand-in) and Claude's adapter (the fake agent), and npm's global
-    // folder, where an install for the whole computer goes. Nothing of the computer's own is in reach: the home folder,
-    // where makers' installers put their programs (~/.grok/bin, ~/.local/bin), is the test's own too.
+    // This computer's programs: npm and uv (each its stand-in) beside the Node they run on, Claude's adapter (the fake
+    // agent), and npm's global folder, where an install for the whole computer goes. Nothing of the computer's own is in
+    // reach: the home folder, where makers' installers put their programs (~/.grok/bin, ~/.local/bin), is the test's
+    // own too.
     for (const [name, js] of [["npm", NPM_JS], ["uv", UV_JS], ["claude-agent-acp", AGENT_JS]]) shimFor(bin, name, js);
     for (const k of ["PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "FAKE_NPM_PREFIX"]) was[k] = process.env[k];
+    binNode = nodeIn(bin);
     process.env.PATH = [bin, win ? globalDir : join(globalDir, "bin")].join(delimiter);
     process.env.HOME = process.env.USERPROFILE = join(root, "home");
     process.env.APPDATA = join(root, "appdata");

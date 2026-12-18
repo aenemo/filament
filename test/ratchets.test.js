@@ -15,7 +15,7 @@ import { execFileSync } from "node:child_process";
 import { join, relative, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { NODE } from "./helpers/runtime.js";
+import { NODE, NODE_PROGRAMS } from "./helpers/runtime.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const FIXTURE = join(ROOT, "test", "fixtures", "ratchets.json");
@@ -350,24 +350,23 @@ describe("ratchets: the runtime", () => {
   // (fails before: yes — B2 §3, class 1: under Electron a test's process.execPath is the app, which a program run with
   // its variables dropped, as Filament runs every program, starts as the app: fake agents, MCP servers and npm shims)
   test("a test starts a stand-in on NODE and Filament's own code on SELF: it reads the program it runs on in helpers/runtime.js alone", () => {
-    const tests = walk(join(ROOT, "test")).map(rel).filter((f) => /\.[cm]?js$/.test(f) && f !== "test/helpers/runtime.js" && !CHILD_PROGRAMS.includes(f));
+    const tests = walk(join(ROOT, "test")).map(rel).filter((f) => /\.[cm]?js$/.test(f) && f !== "test/helpers/runtime.js" && !NODE_PROGRAMS.includes(f));
     assert.deepEqual(tests.flatMap((f) => runtimeReads(f, read(f), ["execPath"])), []);
   });
 
-  test("the test's guard sees the executable however it is reached, and leaves a child's own code and Electron's version alone", () => {
+  test("the test's guard sees the executable however it is reached, and leaves a child's own code — in a string, or a function written out as one — and Electron's version alone", () => {
     for (const source of ["spawn(process.execPath, [script])", "const { execPath: node } = process", 'const node = process["execPath"]'])
       assert.deepEqual(runtimeReads("test/a.test.js", source, ["execPath"]).map((r) => r.replace(/^\S+ /, "")), ["reads process.execPath: a stand-in on NODE, Filament's own code on SELF (test/helpers/runtime.js)"], source);
     assert.deepEqual(runtimeReads("test/a.test.js", "writeFileSync(f, 'spawn(process.execPath, [])'); if (process.versions.electron) skip();", ["execPath"]), []);
+    assert.deepEqual(runtimeReads("test/a.test.js", "function fake() { spawn(process.execPath, []); }\nwriteFileSync(f, `(${fake})(require);`);", ["execPath"]), [], "a function written out as a child's program");
   });
 });
-
-/** Programs a test starts on NODE: what they read of the Node they run on is their own. */
-const CHILD_PROGRAMS = ["test/fixtures/fake-acp-agent.mjs", "test/fixtures/fake-npm.mjs", "test/fixtures/fake-uv.mjs", "test/fixtures/mcp-server.mjs", "test/fixtures/stall/closing.mjs"];
 
 /**
  * Where a source file reads the program this process runs on (`process.execPath`) or whether it is Electron
  * (`process.versions.electron`, or the versions handed on whole), which core/runtime.js reads once — by name, by index
- * or destructured from `process`. A test's reads, of `only` these, go through test/helpers/runtime.js.
+ * or destructured from `process`. A test's reads, of `only` these, go through test/helpers/runtime.js. A function the
+ * file writes out as a child's program (`${fn}`, `fn.toString()`) is the child's: what it reads is its own.
  * @param {string} file @param {string} source @param {string[]} [only]
  */
 function runtimeReads(file, source, only = ["execPath", "versions"]) {
@@ -393,8 +392,22 @@ function runtimeReads(file, source, only = ["execPath", "versions"]) {
       if (key === "versions" && only.includes("versions")) say(e, "process.versions whole");
     }
   };
+  /** The names of the functions the file writes out. @type {Set<string>} */
+  const written = new Set();
+  /** @param {ts.Node} node */
+  const writes = (node) => {
+    if (ts.isTemplateSpan(node) && ts.isIdentifier(node.expression)) written.add(node.expression.text);
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "toString" && ts.isIdentifier(node.expression.expression)) written.add(node.expression.expression.text);
+    ts.forEachChild(node, writes);
+  };
+  writes(tree);
+  /** @param {ts.Node} node */
+  const childs = (node) =>
+    (ts.isFunctionDeclaration(node) && !!node.name && written.has(node.name.text)) ||
+    (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && written.has(node.name.text) && !!node.initializer && (ts.isFunctionExpression(node.initializer) || ts.isArrowFunction(node.initializer)));
   /** @param {ts.Node} node */
   const visit = (node) => {
+    if (childs(node)) return;
     const name = member(node, isProcess);
     if (name === "execPath" && only.includes("execPath")) say(node, "process.execPath");
     if (name === "versions" && only.includes("versions")) {

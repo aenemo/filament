@@ -10,7 +10,7 @@
 // (test/acp-env.test.js holds them to it): eleven did not, and failed from a chat's own terminal alone.
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { AGENT_ENV_SCRUB } from "../../src/adapters/agents/agent-process.js";
+import { AGENT_ENV_SCRUB, dropElectronVars } from "../../src/adapters/agents/agent-process.js";
 import { KNOWN_AGENTS } from "../../src/core/catalogues.js";
 import { scratchDir } from "./scratch.js";
 
@@ -31,6 +31,11 @@ export const AGENT_GIVEN = ["ANTHROPIC_CUSTOM_MODEL_OPTION", "ANTHROPIC_API_KEY"
  */
 export const AGENT_OWN = /^CLAUDE_/i;
 for (const name of [...AGENT_SET, ...AGENT_GIVEN, ...Object.keys(process.env).filter((k) => AGENT_OWN.test(k))]) delete process.env[name];
+
+// An Electron program's own variables (the runner's, under Electron: ELECTRON_RUN_AS_NODE) go as Filament's start takes
+// them out of its own (bin/filament.js), so the app a test starts in its process has none to hand on or withhold; a
+// child of Filament's own code a test starts is told them itself (helpers/runtime.js `selfEnv`).
+dropElectronVars(process.env);
 
 /**
  * Each agent's own folder, the tests' own and empty (t-claude-home): what Filament and the fakes read of an agent's

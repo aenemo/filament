@@ -607,9 +607,21 @@ describe("what the woken agent reads of a post (the packet)", () => {
     // One long text in JSON is cut inside its quotes.
     const one = JSON.parse(bodyShown(JSON.stringify({ log: "l".repeat(50_000), ok: false }), 16_000).text);
     assert.match(one.log, /^l{1000,}… \(\d[\d,]* more characters\)$/);
-    // A body nested past what a call stack holds is cut as text, never thrown.
+    // A body nested past what the runtime's JSON.stringify holds is cut as text, never thrown: Node 24's V8 recurses
+    // and runs out of stack; Electron's newer V8 does not, and clips it as any other.
     const deep = `${"[".repeat(60_000)}${"]".repeat(60_000)}`;
-    assert.equal(bodyShown(deep, 16_000).text.length, 16_000);
+    let holds = true;
+    try {
+      JSON.stringify(JSON.parse(deep));
+    } catch {
+      holds = false;
+    }
+    const cut = bodyShown(deep, 16_000);
+    if (holds) {
+      assert.equal(cut.note, "; clipped to fit, what was left out counted where it was");
+      assert.match(cut.text, /^\[+"… 1 more item left out"\]+$/);
+      assert.ok(cut.text.length <= 16_000 && Array.isArray(JSON.parse(cut.text)));
+    } else assert.deepEqual(cut, { text: deep.slice(0, 16_000), note: "; its first 16,000 characters" });
     // What is no JSON is cut, and its length said.
     const text = "line of a log\n".repeat(5000);
     assert.deepEqual(bodyShown(text, 16_000), { text: text.slice(0, 16_000), note: "; its first 16,000 characters" });

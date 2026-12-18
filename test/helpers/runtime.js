@@ -3,6 +3,7 @@
 // a checkout runs Filament — the PATH's node under the desktop app's Electron, whose executable is the app itself —
 // and the app, whose executable no test starts. And the programs a test starts itself: a stand-in on `NODE`, Filament's
 // own code on `SELF` with `selfEnv`'s variables. A ratchet keeps tests from reading `process.execPath` anywhere else.
+import { copyFileSync, existsSync, linkSync, symlinkSync } from "node:fs";
 import { join, parse } from "node:path";
 import { scriptNode } from "../../src/adapters/agents/agent-process.js";
 
@@ -21,6 +22,31 @@ export const IN_THE_APP = Object.freeze({ electron: true, execPath: join(parse(p
  * program drops `ELECTRON_RUN_AS_NODE` (as Filament does for every program it runs).
  */
 export const NODE = node;
+
+/**
+ * NODE in `dir`, as `node` (node.exe on Windows): a stand-in's folder on a test's PATH holds the Node its programs run
+ * on, as npm's folder holds its own — Filament in the app runs a shim's script on the PATH's node (agent-process.js
+ * `scriptNode`), and the computer's own folder of it would bring its npm. Linked, else copied. → its path.
+ * @param {string} dir
+ */
+export function nodeIn(dir) {
+  const file = join(dir, process.platform === "win32" ? "node.exe" : "node");
+  if (existsSync(file)) return file;
+  if (process.platform !== "win32") symlinkSync(NODE, file);
+  else
+    try {
+      linkSync(NODE, file);
+    } catch {
+      copyFileSync(NODE, file);
+    }
+  return file;
+}
+
+/**
+ * The fixtures a test starts as programs on NODE: what they read of the Node they run on is their own (the ratchet in
+ * test/ratchets.test.js leaves them).
+ */
+export const NODE_PROGRAMS = Object.freeze(["test/fixtures/fake-acp-agent.mjs", "test/fixtures/fake-npm.mjs", "test/fixtures/fake-uv.mjs", "test/fixtures/mcp-server.mjs", "test/fixtures/stall/closing.mjs"]);
 
 /**
  * The program Filament's own code runs on in this run: what a test starts its entry or a script that loads src/ on

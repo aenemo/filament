@@ -17,6 +17,7 @@ import { lspServersOf, runChangeWords, runKeyOf } from "../src/core/plugin-parts
 import { lspServerProblem, mergeLspServers, resolveSettings, validateLayer } from "../src/services/session-settings.js";
 import { createPlugins } from "../src/app/plugins.js";
 import { removeDirs } from "./helpers/wait.js";
+import { nodeIn } from "./helpers/runtime.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-lsp.mjs", import.meta.url));
 /** @type {string[]} */
@@ -53,6 +54,7 @@ describe("Filament's own servers, found where they are installed", () => {
     put(join(bin, "node_modules", "fake-ls", "server.mjs"), readFileSync(FAKE, "utf8"));
     put(join(bin, "typescript-language-server.cmd"), ["@ECHO off", "GOTO start", ":find_dp0", "SET dp0=%~dp0", "EXIT /b", ":start", "SETLOCAL", "CALL :find_dp0", 'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\fake-ls\\server.mjs" %*', ""].join("\r\n"));
     put(join(dir, "app.ts"), "function helper() {}\n");
+    nodeIn(bin);
     onPath(t, bin, join(dir, "appdata"));
     const servers = languageServers(resolveSettings({}).effective.lsp);
     const ts = serverFor(join(dir, "src", "App.TSX"), servers);
