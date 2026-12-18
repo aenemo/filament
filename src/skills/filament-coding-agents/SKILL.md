@@ -69,8 +69,7 @@ Use the `filament` command from your Environment or connection instructions.
 | An account added beside its Default, renamed, turned off or on, removed | `filament agents account add <id> <name>`, `agents account rename\|on\|off\|remove <id> --account <name>` | no |
 | Every agent checked, one real word each (costs a little) | `filament doctor --turn`, or `--agent <id>` for one | yes |
 
-Local read-only forms are `filament agents`, `agents list`, `agents limits` and both `agents preview` forms.
-Only `--json` and `--help` flags apply. `--account <name>` picks one of an agent's accounts for `sign-in`, `check` and
+The forms that change nothing take only `--json` and `--help`. `--account <name>` picks one of an agent's accounts for `sign-in`, `check` and
 `sign-out`; `check` alone reads each that is on. `account remove` asks (`--yes` asks nothing); the Default keeps its
 name and stays: `agents off <id>` turns it off.
 
@@ -176,8 +175,8 @@ The default is **At its next step**, once the agent's calls and hooks finish. Wi
 - **Another engine, account or `model.window`** moves at a safe step, outside plan proposals, after background
   agents finish. The new turn gets the unanswered message and pictures, with the selected history or the recommended
   form that fits at launch. Only earlier turns can be summarized (`handoff` or `side`, with an optional one-time
-  writer), never two; an agent writing the `handoff` is told to leave the unanswered message out. Agents take `words`, `fold`, `fold+2` or `plain`; the loop takes `send` or `fold` (a line per
-  tool call, no model call). An open session that has the question gets only the updates. Stop cancels. If the first
+  writer), never two; a `handoff` writer leaves the unanswered message out. Agents take `words`, `fold`, `fold+2`
+  or `plain`; the loop takes `send` or `fold` (a line per tool call, no model call). An open session that has the question gets only the updates. Stop cancels. If the first
   turn ends normally, only held messages continue.
 - **Messages waiting in Filament** follow an approved step to the selected account. A message already handed
   to the agent stays there. Until handoff you can edit or delete a waiting message. If the switch fails, check

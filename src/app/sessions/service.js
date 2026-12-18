@@ -604,7 +604,7 @@ export function settingsChangeOfLine(line) {
  *     wakingWork?: (chainId: string) => number,
  *     list?: (chainId: string, opts: { head: boolean }) => { work?: { pending: number } | null }[],
  *     held?: (chainId: string) => import("../agent/held-launch.js").HoldView[],
- *     askables?: (tags: unknown) => import("../agent/tools.js").Askable[], asks?: (chainId: string) => import("../agent/tools.js").Askable[],
+ *     askables?: (tags: unknown) => import("../agent/tools.js").Askable[], asks?: (chainId: string, o?: { meta?: boolean }) => import("../agent/tools.js").Askable[],
  *     placesFor?: (asks: readonly import("../agent/tools.js").Askable[]) => import("../agent/tools.js").Askable[],
  *     overruleFrames?: (chainId: string, list: unknown) => { text: string, from: string, description: string, kind: string, exchange?: number }[],
  *     overruled?: (chainId: string, frames: readonly any[], words: string) => void, overrule?: (chainId: string, list: unknown, words: string) => number,
@@ -2470,7 +2470,9 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * What the agent loop sends beside the history on every request of this session: its system prompt and tool
    * schemas, the loop's window event's `fixed` (HarnessV3-Tools TL-D9). Weighed the way the New Task board weighs a
    * draft (`startAnatomy`), with the Environment the session froze on its first turn — the app's capture when it has
-   * none yet — and its MCP servers' tools (`mcpWeightOf`). 0 for a session the loop does not run. The folder is
+   * none yet —, who its agent tool launches as its turn says it (the saved agents it names, Builder's and Reviewer's
+   * levels, the machines paired: agent/turn.js), and its MCP servers' tools (`mcpWeightOf`). 0 for a session the loop
+   * does not run. The folder is
    * resolved as the loop resolves its root, links and junctions followed. A network share the folder rules keep out
    * (`shareKeptOut`) is never asked: the loop refuses a turn there, so nothing of its rides beside the history, and
    * nothing is read from the folder to weigh it.
@@ -2480,7 +2482,9 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     if (shareKeptOut(config.get(), cwdOf(chain))) return 0;
     const cwd = realFolder(cwdOf(chain));
     const env = storedEnvironment(chain.meta?.environment, cwd) || (environment ? await environment(cwd).catch(() => null) : null);
-    return startAnatomy({ cfg: config.get(), eff: pluginsIn(eff, { project: chain.project_id, chat: chain.id, cwd: cwdOf(chain) }), cwd, projectId: chain.project_id, spaceMade, memory, modelProblem, environment: env, agentProfile }).loopFixed + mcpWeightOf(chain, eff);
+    const asks = subagents?.asks?.(String(chain.id), { meta: false }) || [];
+    const launching = { asks, places: subagents?.placesFor?.(asks) || [], paired: agentsPaired?.() ?? null };
+    return startAnatomy({ cfg: config.get(), eff: pluginsIn(eff, { project: chain.project_id, chat: chain.id, cwd: cwdOf(chain) }), cwd, projectId: chain.project_id, spaceMade, memory, modelProblem, environment: env, agentProfile, ...launching }).loopFixed + mcpWeightOf(chain, eff);
   };
   /**
    * What rides beside the composed history on this session's next request (HarnessV3-Launch LD-D6): the loop's part

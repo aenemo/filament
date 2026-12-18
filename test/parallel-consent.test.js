@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import * as tg from "../src/core/task-graph.js";
 import { createGraphRunner } from "../src/app/agent/graph-runner.js";
 import { agentContext, CODER_PARALLEL_OFF_TEXT, CODER_PARALLEL_TEXT, PARALLEL_BLOCK } from "../src/app/agent-context.js";
-import { LAUNCH_BLOCK } from "../src/app/agent-launch.js";
+import { LAUNCH_BLOCK, LAUNCHES_BLOCK } from "../src/app/agent-launch.js";
 import { GRAPH_TOOL, LAUNCH_TOOL, contextState, contextUpdate, openedWith } from "../src/adapters/agents/context.js";
 import { CONFIG_SCHEMA } from "../src/core/schema.js";
 import { PARALLEL_DESC } from "../src/ui/harness/settings/experimental.js";
@@ -137,7 +137,7 @@ describe("the system prompt's words", () => {
     assert.ok(block, JSON.stringify(on.standing.map((b) => b.id)));
     assert.equal(block.text, `<filament-context kind="parallel">\n${CODER_PARALLEL_TEXT}\n</filament-context>`);
     assert.equal(block.tool, GRAPH_TOOL, "it stands where the session has the task graph");
-    assert.deepEqual(on.standing.map((b) => b.id).slice(-3), [GRAPH_TOOL, PARALLEL_BLOCK, LAUNCH_BLOCK], "beside the graph's");
+    assert.deepEqual(on.standing.map((b) => b.id).slice(-4), [GRAPH_TOOL, PARALLEL_BLOCK, LAUNCH_BLOCK, LAUNCHES_BLOCK], "beside the graph's");
     // (fails before: yes — the owner's of 11-09, D5: a coding agent whose chat's sub-agents work in its folder was told
     // they work each in its own worktree; one fixed sentence says both, as the loop's line does)
     assert.match(CODER_PARALLEL_TEXT, /^Parallelize tasks is on: the person turned it on, and that is their consent\. When tasks of your graph can run at once — truly independent: none needs another's work — start them on sub-agents yourself, now, without asking: Filament's agent tool, one call each, on your own model — name it in model, and the task in task\. Each works in its own worktree, so they may share a file — unless the chat's sub-agents work in its folder: then tasks that share a file stay in order\. Tasks that need each other stay in order\.$/);
@@ -170,7 +170,7 @@ describe("the system prompt's words", () => {
       assert.ok(block, `graph: ${graph}: ${JSON.stringify(off.standing.map((b) => b.id))}`);
       assert.equal(block.text, `<filament-context kind="parallel">\n${CODER_PARALLEL_OFF_TEXT}\n</filament-context>`);
       assert.equal(block.tool, LAUNCH_TOOL, "it stands where the session has Filament's agent tool");
-      assert.deepEqual(off.standing.map((b) => b.id).slice(-2), [PARALLEL_BLOCK, LAUNCH_BLOCK], "ahead of the agent tool's words");
+      assert.deepEqual(off.standing.map((b) => b.id).slice(-3), [PARALLEL_BLOCK, LAUNCH_BLOCK, LAUNCHES_BLOCK], "ahead of the agent tool's words");
       assert.deepEqual(agentContext({ format: "anthropic", body: body(), graph, launch, parallel: false }).standing, off.standing, "off said outright: the same");
     }
     // Turned on mid-session: the next prompt says the consent whole in its place.

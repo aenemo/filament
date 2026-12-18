@@ -10,7 +10,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OWN_WORKERS, SHIPPED_CARDS, createAgentCardStore } from "../src/services/agent-cards.js";
-import { AGENT_TOOL, launchKinds, workerFor } from "../src/app/agent/tools.js";
+import { AGENT_TOOL, launchKinds, launchesNow, workerFor } from "../src/app/agent/tools.js";
 import { createSubagentRegistry } from "../src/app/agent/subagents.js";
 import { createSavedFlows } from "../src/services/saved-flows.js";
 import { checkFlow, flowOf } from "../src/core/flow.js";
@@ -50,8 +50,9 @@ describe("the main agent's own two kinds", () => {
   test("builder, the default, and reviewer, which reads: the agent tool's kinds, the task graph's workers and the quick starts", () => {
     assert.deepEqual([...OWN_WORKERS], ["builder", "reviewer"]);
     const kind = /** @type {any} */ (AGENT_TOOL.input_schema.properties).subagent_type;
-    assert.deepEqual(kind.enum, ["builder", "reviewer"]);
-    assert.equal(kind.description, "builder (the default): your tools under this session's permission mode. reviewer: read-only; it searches and reads, never changes anything.");
+    // The kinds are named beside the tool, never in it (a18b): its field takes any, checked at the call.
+    assert.equal(kind.enum, undefined);
+    assert.equal(launchesNow({}, "your tools"), "Who Filament's agent tool launches now (subagent_type): builder (the default): your tools under this session's permission mode. reviewer: read-only; it searches and reads, never changes anything.");
     assert.deepEqual(launchKinds().own.map((o) => [o.tag, o.name, o.may]), [["builder", "Builder", "edit"], ["reviewer", "Reviewer", "read"]]);
     assert.deepEqual([workerFor([], ""), workerFor([], "reviewer"), workerFor([], "builder"), workerFor([], "scout"), workerFor([], "helper")], ["builder", "reviewer", "builder", null, null]);
     assert.deepEqual(Object.values(SUBAGENT_STARTS).map((s) => [s.id, s.worker, s.may]), [["ask", "reviewer", "read"], ["job", "builder", "edit"], ["review", "reviewer", "read"], ["catchup", "reviewer", "read"]]);

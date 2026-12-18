@@ -217,7 +217,7 @@ describe("another machine's agents' chat", () => {
     try {
       await personTurn(personChat, "MACHINES paired");
       assert.deepEqual(offered("MACHINES paired"), offered("MACHINES before"), "pairing preserves a warm chat's tool list");
-      assert.match(calls.findLast(c => c.last.includes("MACHINES paired"))?.last || "", /paired machine is available for agents/);
+      assert.match(calls.findLast(c => c.last.includes("MACHINES paired"))?.last || "", /\nMachines paired for Filament's agents \(machine\): Studio\.$/, "the machine paired said beside the tool, which kept its bytes");
       const fresh = await there.api("/api/sessions", { method: "POST", body: { cwd: project, model: MODEL, preset: "plain" } });
       assert.equal(fresh.status, 200, await fresh.clone().text());
       await personTurn(String((await fresh.json()).id), "MACHINES person");

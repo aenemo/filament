@@ -127,9 +127,9 @@ export function startAnatomy({ cfg, eff, cwd, projectId, text = "", memory = nul
   const browser = browserOffered(eff, off);
   const wordsOnly = loop && !!engine.model && modelCapsFor(cfg, engine.model)?.tools?.available === false;
   // Its tools take machine as the turn's do, a fact of the chat and not of what is paired (a18b); who its agent tool
-  // launches is its prompt's, the machines paired left out where the caller names none (`paired`).
+  // launches is its prompt's, as the turn says it: none paired where the caller names none (`paired`).
   const machines = !wordsOnly && (!off.includes("agent") || !off.includes("bash_background") || !off.includes(THREAD));
-  const launches = off.includes("agent") ? "" : launchesNow({ asks, places, machines: machines && paired ? paired : null }, "your tools");
+  const launches = off.includes("agent") ? "" : launchesNow({ asks, places, machines: machines ? paired ?? [] : null }, "your tools");
   const sys = loop ? loopSystem({ cfg, noTools: wordsOnly, doc: eff, root: cwd, readerModel, off: sendOff, web, mcp: [], environment, model: engine.model || "", window: windowTokens, graph: true, asks: asks.length > 0 && !off.includes("agent"), launches, added: addedFoldersOf(cfg, eff?.loop?.addedFolders).folders, browser, skillSet: skillsBase, metaParallel }) : null;
   // The skill tool rides where the Library or the plugins on hold a skill, after the loop's own and its MCP tools, as
   // the turn sends it (B4; prompt version 54).
