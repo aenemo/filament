@@ -213,7 +213,7 @@ describe("a Claude Code chat with tools switched off", () => {
 
   // (fails before: yes — k18: in native mode Filament's own Bash stood in the list and ran whatever the chat switched off,
   // and nothing named it; Claude Code's own Bash, off already, was held back for nothing)
-  test("in native mode its session lists no Filament Bash, a call to it is refused, and its context names it; switching it on again asks first, and Send as it is opens it again with Bash", async () => {
+  test("in native mode its session lists no Filament Bash, a call to it is refused, and its context names it; switching it on again opens it again with Bash, asking nothing", async () => {
     /** What the fake saw, of `what`. @param {string} what */
     const saw = (what) =>
       readFileSync(seen, "utf8")
@@ -233,17 +233,14 @@ describe("a Claude Code chat with tools switched off", () => {
     assert.ok(String(opened?.system).includes(`${TOOLS_OFF_WORDS} Bash.`), opened?.system);
     const refused = saw("answer").at(-1);
     assert.deepEqual([refused?.tool, refused?.text], ["Bash", handOffWords("Bash")]);
-    // Switched on again: its tool list moves, so the session is opened again, asking first — where making room first
-    // would leave less (X11): the agent holds enough.
+    // Switched on again, where making room first would leave less (X11): a tool comes, which an agent that keeps the
+    // definitions it first read takes in as its session opens again, asking nothing (a18).
     assert.equal((await send(id, "holding ~holds 40000")).status, 200);
     const patched = await shim.api(`/api/sessions/${encodeURIComponent(id)}/settings`, { method: "PATCH", body: { patch: { loop: { tools: { bash: true } } } } });
     assert.equal(patched.status, 200, await patched.clone().text());
-    const asked = await send(id, "two");
-    assert.equal(asked.status, 409, JSON.stringify(asked.body));
-    const q = asked.body?.errorBody?.resumeQuestion ?? asked.body?.resumeQuestion;
-    assert.deepEqual(q?.changes, ["tools switched on: bash"]);
     const before = opens().length;
-    assert.equal((await send(id, `~mcpcall Bash ${JSON.stringify({ command: "echo hi" })}`, true)).status, 200, "Send as it is goes");
+    const went = await send(id, `~mcpcall Bash ${JSON.stringify({ command: "echo hi" })}`);
+    assert.equal(went.status, 200, JSON.stringify(went.body));
     assert.equal(opens().slice(before)[0]?.method, "session/resume", "the same session, opened again with Filament's Bash");
     const ran = saw("answer").at(-1);
     assert.equal(ran?.tool, "Bash");

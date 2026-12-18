@@ -22,7 +22,8 @@ import { AGY_ALLOW, agyDeny } from "./agy-hook-relay.js";
 import { pushNote, appendNotes, cwdSourceText } from "../../../core/notes.js";
 import { mainCounted } from "../../../core/answering-model.js";
 import { SETTINGS_UNREAD } from "../../../core/redact.js";
-import { agentArgs, agentFollowsInTurn, agentKey, agentLaunchEnv, agentTitle, catalogueSignIn, confirmedOf, pagesRefused, signInAdvice } from "../../../core/catalogues.js";
+import { agentArgs, agentFollowsInTurn, agentKey, agentLaunchEnv, agentTitle, agentToolsAnew, catalogueSignIn, confirmedOf, pagesRefused, signInAdvice } from "../../../core/catalogues.js";
+import { movedWords, staleMaking, toolsMoved, withAdded } from "../../../core/tools-read.js";
 import { accountRecord, agyEveryModel, agyIdentity, claudeExtra, claudeIdentity, claudeUsageExtra, claudeUsageWindows, claudeWindow, mergeWindows, sameIdentity } from "../../../core/agent-limits.js";
 import { classifyFailure, saysSignedOut } from "./failures.js";
 import { SummaryRefusal } from "../../../core/failure.js";
@@ -688,6 +689,17 @@ const sessionCan = (proc) => {
  * @param {any} o  the reader's options but `reports`
  */
 const readerFor = (proc, o) => createUpdateReader({ ...o, reports: !!proc && sessionCan(proc).reportsCompaction });
+/**
+ * What a session first read of its tools, where its agent keeps that (core/tools-read.js): as its record keeps it; none
+ * of Filament's where it opened with no server of Filament's; else not known (null), as a session opened before
+ * Filament kept what it read.
+ * @param {any} conv @returns {import("../../../core/tools-read.js").ToolsRead | null}
+ */
+const firstRead = (conv) => {
+  if (!conv) return null;
+  if (conv.toolsRead) return conv.toolsRead;
+  return conv.opened && !(conv.opened.mcpServers || []).some((/** @type {any} */ s) => ownAddress(s) !== null) ? {} : null;
+};
 
 /**
  * The agent's own commands among the person's words sent while it works (`/compact`), by its session's word: one is
@@ -809,6 +821,12 @@ export class AcpBridge extends TurnBridge {
      * at its MCP token: the server sets it. @type {(token: string) => Promise<import("../../../core/ports.js").ToolSplit | null>}
      */
     this.toolSplitFor = async () => null;
+    /**
+     * What a session reads of its tools as it stands, at its MCP token (http/mcp.js `readFor`), `chain` the chat it serves
+     * where its address no longer names one: the server sets it.
+     * @type {(token: string, o?: { chain?: string | null }) => Promise<{ read: import("../../../core/tools-read.js").ToolsRead, unknown: string[] } | null>}
+     */
+    this.toolsReadFor = async () => null;
     /**
      * What Filament's door reaches that the session's list does not hold, in words for its context (http/mcp.js
      * `doorWords`, s6 g-door): the server sets it. `at`: the session as the turn that reads them holds it, where that
@@ -2061,8 +2079,9 @@ export class AcpBridge extends TurnBridge {
       const at = opened?.proc ?? chosen;
       const res = opened?.res ?? null;
       const offer = readSessionOffer(res || {});
-      // A session from elsewhere holds none of a chat that had turns before it (`takenInOwes`).
-      const conv = { ...resumedConversation({ found, proc: at, upstream, acp, cwd: useCwd, offer }), basedOn: compactionOf(headers, upstream.id) ?? 0, procKey: null, ...(takenInOwes(flat, headers) ? { partial: true } : {}) };
+      // A session from elsewhere holds none of a chat that had turns before it (`takenInOwes`), and of Filament's tools
+      // what it first read (`#takenIn`): its next turn opens it with them as they stand.
+      const conv = { ...resumedConversation({ found, proc: at, upstream, acp, cwd: useCwd, offer }), basedOn: compactionOf(headers, upstream.id) ?? 0, procKey: null, toolsRead: this.#takenIn(upstream.id, found.sessionId), ...(takenInOwes(flat, headers) ? { partial: true } : {}) };
       this.#replace(convKey, conv);
       if (!known) await this.#closeSession(at.key, found.sessionId, look);
       this.convs.save();
@@ -2248,6 +2267,17 @@ export class AcpBridge extends TurnBridge {
     if (!kept) return null;
     const step = moveFor(kept, base);
     return step.move === "back" ? step.to.sessionId : step.move === "fresh" ? null : kept.sessionId;
+  }
+  /**
+   * What a session a `#id` or `/resume` takes in first read of its tools (`firstRead`): as a chat here that holds it,
+   * or held it before a move, keeps that (not known where it kept none); else none of Filament's — the chat's turn opens
+   * it with them.
+   * @param {string} upstreamId @param {string} sessionId
+   * @returns {import("../../../core/tools-read.js").ToolsRead | null}
+   */
+  #takenIn(upstreamId, sessionId) {
+    for (const c of this.convs.values()) for (let at = c; at; at = at.before) if (at.upstreamId === upstreamId && at.sessionId === sessionId) return firstRead(at);
+    return {};
   }
   /**
    * The sessions each upstream's agent listed last, as a turn's `#id` read them (`#establish`), by the upstream: a
@@ -4206,6 +4236,21 @@ export class AcpBridge extends TurnBridge {
     return this.holds(where) ? String(this.#goesOn(where)?.sessionId || "") || null : null;
   }
   /**
+   * What went stale since of the tool definitions a harness chat's session first read (`firstRead`), where its agent
+   * keeps them and its next turn goes on in it, in words for the chat's card (`movedWords`), as its address serves them
+   * now to the chat it last served — which the plan its last turn made names no more once the sweep lets go of it, 30
+   * minutes on. Null where none went stale, its first read is not known, or it is open at no address of Filament's (after
+   * a restart): its next turn weighs them as it goes (`#runTurn`).
+   * @param {import("../../../core/ports.js").AgentChat} where @returns {Promise<string | null>}
+   */
+  async staleTools(where) {
+    const conv = this.holds(where) ? this.#goesOn(where) : null;
+    const first = conv && !agentToolsAnew(where.upstream) && moveFor(conv, where.base ?? null).move === "stay" ? firstRead(conv) : null;
+    const now = first && conv?.mcpToken ? await this.toolsReadFor(conv.mcpToken, { chain: conv.toolsChain ?? null }).catch(() => null) : null;
+    const moved = now && first ? toolsMoved(first, now.read, now.unknown) : null;
+    return moved && staleMaking(moved) ? movedWords(moved) : null;
+  }
+  /**
    * The session a harness chat's next turn could go on in, as the bridge keeps it: none where the chat holds none, or
    * where the model's provider refused its last turn there (`refused`), which the next turn lets go.
    * @param {import("../../../core/ports.js").AgentChat} where
@@ -6020,8 +6065,9 @@ export class AcpBridge extends TurnBridge {
           offeredNow = true;
           this.#sessionOp(upstream, method, found.sessionId);
           const offer = readSessionOffer(res || {});
-          // It holds none of a chat that had turns before it (`takenInOwes`).
-          conv = { ...resumedConversation({ found, proc, upstream, acp, cwd: useCwd, offer }), basedOn: base ?? 0, openedAs: "reopened", openedAt: Date.now(), queryFrom: "saved", ...(takenInOwes([...history, last], headers) ? { partial: true } : {}) };
+          // It holds none of a chat that had turns before it (`takenInOwes`), and of Filament's tools what it first read
+          // (`#takenIn`).
+          conv = { ...resumedConversation({ found, proc, upstream, acp, cwd: useCwd, offer }), basedOn: base ?? 0, openedAs: "reopened", openedAt: Date.now(), queryFrom: "saved", toolsRead: this.#takenIn(upstream.id, found.sessionId), ...(takenInOwes([...history, last], headers) ? { partial: true } : {}) };
           this.#replace(convKey, conv);
           resumed = true;
           reused = true;
@@ -6248,15 +6294,18 @@ export class AcpBridge extends TurnBridge {
    *   conversationId?: string | null, effort?: string | null, resumeSessionId?: string | null, mcpBase?: string | null,
    *   chain?: string | null, context?: import("../context.js").AgentContext | null, bare?: boolean, tasksHeldMs?: number,
    *   beforePrompt?: (account: any) => void, refreshAccount?: (carried?: boolean) => Promise<void>,
-   *   ownTurns?: number, reserved?: { pictures: boolean }, lineNow?: (() => number | null) | null, follow?: import("../turn-bridge.js").FollowHook | null }} opts
+   *   ownTurns?: number, reserved?: { pictures: boolean }, lineNow?: (() => number | null) | null, follow?: import("../turn-bridge.js").FollowHook | null,
+   *   toolsStale?: import("../turn-bridge.js").ToolsStale | null, notesBefore?: string[] }} opts
    *   `ownTurns`: a later prompt of the request's own turn, the user turns its history holds of that turn so far
    *   (prompt.js `ownTurnsSeen`). `lineNow`: the chat's compaction line as it stands, read at each step (a chat's own
    *   turn; none for a side agent's), so a line moved under what the agent holds makes room in its turn (room-step.js).
    *   `follow`: a change of the chat's model or effort, read at each step, which the turn follows there (room-step.js).
+   *   `toolsStale`: what the chat says of a session whose tools moved since it first read them (a harness chat's).
+   *   `notesBefore`: the turn's notes from before it began again in a fresh session.
    * @param {{ flat: any[], convKey: string, cwd: string, turn?: BridgeTurn | null }} at
    */
-  async #runTurn(
-    {
+  async #runTurn(opts, { flat, convKey, cwd, turn = null }) {
+    let {
       upstream,
       modelId,
       format,
@@ -6281,9 +6330,9 @@ export class AcpBridge extends TurnBridge {
       beforePrompt,
       refreshAccount,
       follow = null,
-    },
-    { flat, convKey, cwd, turn = null },
-  ) {
+      toolsStale = null,
+      notesBefore = [],
+    } = opts;
     const acp = upstream.acp || {};
     this.latestAcp.set(upstream.id, acp);
     if (!turn)
@@ -6312,12 +6361,16 @@ export class AcpBridge extends TurnBridge {
     });
     notes.push(
       `acp: conversation ${convKey} (${conversationId ? "client session id" : "fingerprint of the first message"})`,
+      ...notesBefore,
     );
     const reminders = flat.reduce((n, m) => n + (m.reminders || 0), 0);
     if (reminders)
       notes.push(
         `acp: ${reminders} <system-reminder> block(s) from the client removed (they address the client's own model, not the agent)`,
       );
+    // Notes from here on are said once (of its process, or of a session let go): a turn begun again in a fresh session
+    // carries them (`notesBefore`), as it says the rest again.
+    const sayOnce = notes.length;
     // A stop while the agent starts ends the turn there; its start goes on, for the chat's next turn. One whose session
     // wants its agent's own tools held back where Filament's stand in, or a switch of the person's stands for them, runs
     // where they are off, where only a start can (own-agents.js).
@@ -6419,8 +6472,8 @@ export class AcpBridge extends TurnBridge {
     // k18), read as the turn's plan reads its mode (toolset.js `toolsetMode`) and the chat's print does.
     const handsGiven = toolsetMode({ acp, upstream, bridge: turn.bridge, mcpHttpOk: httpMcpOf(proc.initResult), mcpBase }).hands;
     const handsOffNow = handsGiven ? handsOffOf(turn.toolsAt?.off || []).join(",") : "";
-    /** Filament's own tools whose switch moved since the session opened, by name. */
-    const switched = !prior
+    /** Filament's own tools' switches, as the session opened with them and as this turn gives them, by name. */
+    const switches = !prior
       ? []
       : /** @type {[unknown, unknown, string][]} */ ([
           [prior.toolsGraph === true, graphWanted, "the task graph's tool"],
@@ -6442,9 +6495,9 @@ export class AcpBridge extends TurnBridge {
           // Another machine's agents' chat whose Full control was switched since it opened (app/acp-turn.js `fenced`):
           // the card's servers go and come with it, which the chat's key alone does not say.
           [prior.opened?.fenced === true, turn.toolsAt?.agentsChat === true, "another machine's agents' fence"],
-        ])
-          .filter(([had, wants]) => had !== wants)
-          .map(([, , name]) => name);
+        ]);
+    /** Those whose switch moved since the session opened. */
+    const switched = switches.filter(([had, wants]) => had !== wants).map(([, , name]) => name);
     const flipped = switched.length > 0;
     const chatMoved = !!prior && (String(prior.toolsMcp || "") !== mcpKey || String(prior.toolsDirs || "") !== dirsKey);
     // The process the chat's session goes on in: the turn's, or its own where the turn's was chosen for another session a
@@ -6460,7 +6513,12 @@ export class AcpBridge extends TurnBridge {
     const line = compactionOf(headers) == null && !(side && lineOf(headers) != null) ? (prior?.line ?? null) : lineOf(headers);
     // The variables its process starts with: what its own settings read from — an added account's folder among them.
     const launchEnv = agentEnv(agentLaunchEnv(upstream), acp.envRemove).env;
-    const plan = planToolset({
+    /**
+     * The turn's plan of the session's tools: at a new address where the session opens again for them (`reopens`), else
+     * at the one it holds. Its notes go to `into`, which the turn takes where it takes the plan.
+     * @param {boolean} reopens @param {string[]} into
+     */
+    const planned = (reopens, into) => planToolset({
       acp,
       upstream,
       proc,
@@ -6483,8 +6541,8 @@ export class AcpBridge extends TurnBridge {
       skillsWanted,
       askWanted,
       spaceWanted,
-      existingToken: toolsFlip || chatReopen ? null : prior?.mcpToken,
-      notes,
+      existingToken: reopens ? null : prior?.mcpToken,
+      notes: into,
       line,
       side,
       modelConfig: !!launchEnv.CLAUDE_MODEL_CONFIG,
@@ -6501,6 +6559,126 @@ export class AcpBridge extends TurnBridge {
       // The variables of Filament's lifts the person's own settings set, read where its process reads them: theirs stand.
       ...(agentKey(upstream) === "claude-code" ? { prior, ...claudeSessionDefaults({ cwd, env: launchEnv, user: turn.toolsAt?.agentsChat !== true }) } : {}),
     });
+    /**
+     * Filament's switches as the plan `p` gives them, on the session's record (`switches`), whose address serves its tools
+     * by them (`#mcpAt`): set as it opens with them, or as it goes on at its address held (below).
+     * @param {any} c @param {ReturnType<typeof planToolset>} p
+     */
+    const switchesTaken = (c, p) => {
+      c.toolsGraph = p.wantMcp && graphWanted;
+      c.toolsMemory = p.wantMcp && memoryWanted;
+      c.toolsAsksLead = "";
+      c.toolsTeam = false;
+      c.toolsLaunch = p.wantMcp ? launchWanted : "";
+      c.toolsReads = false;
+      c.toolsVisuals = p.wantMcp && visualsWanted;
+      c.toolsArtifacts = p.wantMcp && artifactsWanted;
+      c.toolsThread = p.wantMcp && threadWanted;
+      c.toolsFlow = p.wantMcp && flowWanted;
+      c.toolsBrowser = p.wantMcp && browserWanted;
+      c.toolsSkills = p.wantMcp && skillsWanted;
+      c.toolsAsk = p.wantMcp && askWanted;
+      c.toolsSpace = p.wantMcp && spaceWanted;
+      c.toolsChecklist = !checklistOff;
+      c.toolsHandsOff = p.handsOff.join(",");
+    };
+    // An agent that keeps the tool definitions it first read (`agentToolsAnew` none: Claude Code, as the parity probe's
+    // `toolsMove` saw) goes on calling a tool gone since, or one whose input lost what its calls send, as it no longer is
+    // (core/tools-read.js; the lead's replies to lt_d54ddc90 and lt_a9458d1c). What the session reads of its tools as this
+    // turn gives them is weighed against what it first read: where some went stale, its session is let go, and this turn
+    // starts a fresh one from Filament's copy, which reads them as they stand. New tools, new words and input that only
+    // grew it goes on past, and a change undone is none. A session opened before Filament kept what it read holds what is
+    // not known: it goes fresh too, once. The chat's word comes first (`toolsStale`): the person's Send as it is goes on
+    // in it, and a head of the chat's that only that session holds is written out by it first, the turn composed again
+    // from that.
+    const keepsTools = !agentToolsAnew(upstream);
+    /**
+     * The plan's tools made ready for the session as it opens or goes on: the address's context kept for its calls, its
+     * conversation's key with it, whose hooks folder's events the address may hear while it opens (`#hookFor`); an agent
+     * that keeps only so much of its servers' tools (Antigravity: past its budget the heaviest go unseen) given one split
+     * of them before its agent lists them (http/mcp.js `splitFor`, s6 g-agy): its share of Filament's and of each of the
+     * chat's servers, the rest at Filament's door — whose addresses name its key. None made: Filament's core set alone is
+     * declared, the rest at the door, so nothing is left out unseen. Weighed on the tools as they stand now, as the rest of
+     * what an open hands over is: a session goes on with the split it opened with (`conv.toolsSplit`), its words said
+     * where it opens (`chatWords`). → the servers it is given, and what it reads of its tools as this turn gives them
+     * (core/tools-read.js) where its agent keeps what it first read (`keepsTools`): none of Filament's where it is given
+     * no server of Filament's.
+     * @param {ReturnType<typeof planToolset>} p
+     */
+    const ready = async (p) => {
+      let servers = p.mcpServers;
+      if (p.pending) this.pendingMcp.set(p.mcpToken, { ...p.pending, convKey, ...(proc.ownOff === true ? { ownOff: true } : {}) });
+      const pendingNow = p.budgeted ? this.pendingMcp.get(p.mcpToken) : null;
+      if (pendingNow) {
+        const split = await this.toolSplitFor(p.mcpToken).catch((/** @type {any} */ e) => {
+          p.chatWords.push(`acp: Filament could not weigh ${agentTitle(upstream)}'s tools against its budget for its servers' tools (${String(e?.message || e).slice(0, 200)}): its core tools alone are declared, the rest reached through Filament's mcp tool`);
+          return null;
+        });
+        if (split) {
+          pendingNow.split = split;
+          if (pendingNow.door) pendingNow.door = { ...pendingNow.door, split: split.key };
+          if (p.door) p.door = { ...p.door, split: split.key };
+          p.split = split;
+          servers = splitGiven(servers, String(mcpBase || ""), split.key);
+          if (split.over) p.chatWords.push(`acp: Filament's core tools alone pass ${agentTitle(upstream)}'s budget for its servers' tools (${split.room.toLocaleString("en-US")} bytes): the lightest of them are declared, the rest reached through Filament's mcp tool`);
+        }
+      }
+      if (!keepsTools) return { servers, read: null };
+      return { servers, read: p.pending ? await this.toolsReadFor(p.mcpToken).catch(() => null) : { read: {}, unknown: [] } };
+    };
+    const priorRead = firstRead(prior);
+    // Whether this turn goes on in the session the chat holds: not one a `#id` names, nor one a compaction or an undo
+    // moves it from (`moveFor`), which `#establish` leaves.
+    const staysIn = !!prior && (!named || named === prior.sessionId) && moveFor(prior, compactionOf(headers, upstream.id)).move === "stay";
+    // Such an agent takes nothing from its session opened again for a switch of Filament's tools but those new since: a
+    // reopen that brings none costs a new process and a cold prefix, and changes nothing it holds. A flip is weighed by
+    // what the session would read as the plan stands: opened again where tools came, else held at its address (below).
+    // Never another machine's agents' fence, which decides what servers the session is given at all.
+    const weighs = staysIn && toolsFlip && !chatReopen && keepsTools && !!priorRead && (prior.opened?.fenced === true) === (turn.toolsAt?.agentsChat === true);
+    let held = false;
+    /** @type {string[]} */
+    let planNotes = [];
+    let plan = planned(toolsFlip || chatReopen, planNotes);
+    let { servers: mcpServers, read: readNow } = await ready(plan);
+    const moved = priorRead && readNow ? toolsMoved(priorRead, readNow.read, readNow.unknown) : null;
+    const stale = staysIn && !!readNow && (!moved || staleMaking(moved));
+    if (stale && prior && readNow) {
+      const title = agentTitle(upstream);
+      const what = moved ? movedWords(moved) : "Filament was updated";
+      // The session writes a summary in this turn's place in its queue: `summarize` would wait for this very turn.
+      /** @type {Parameters<import("../turn-bridge.js").ToolsStale>[0]["write"]} */
+      const write = (instruction, signal) => this.#summarize({ upstream, instruction, signal }, convKey);
+      /** @type {Awaited<ReturnType<import("../turn-bridge.js").ToolsStale>>} */
+      const answer = toolsStale ? await toolsStale({ moved, write }).catch((/** @type {any} */ e) => ({ goOn: `Filament could not make its copy ready for a fresh session (${String(e?.message || e).slice(0, 200)})` })) : { fresh: true };
+      if (!("goOn" in answer)) {
+        this.convs.delete(convKey);
+        for (let c = prior; c; c = c.before) this.#leave(c, proc, turn);
+        this.convs.save();
+        // The tools planned for the session let go: the fresh one is planned anew, at an address of its own.
+        this.pendingMcp.delete(plan.mcpToken);
+        const letGo = `acp: ${title} keeps the tool definitions session ${prior.sessionId.slice(0, 8)} first read, and ${what} since: the session was let go, and this turn starts a fresh one from Filament's copy of the conversation${"body" in answer ? ", composed again from the summary that session wrote of what only it held" : ""}`;
+        onEvent({ type: "text", own: true, text: `_filament: ⌁ Fresh ${title} session: it keeps the tool definitions it first read, and ${what} since._\n\n` });
+        const again = { ...opts, onEvent, toolsStale: null, notesBefore: [...notesBefore, ...notes.slice(sayOnce), letGo] };
+        if ("body" in answer) return this.#runTurn({ ...again, body: answer.body, headers: answer.headers }, { flat: flattenMessages(format, answer.body), convKey, cwd, turn });
+        return this.#runTurn(again, { flat, convKey, cwd, turn });
+      }
+      // The person's word takes the tools as they stand: the same change asks nothing again.
+      if (answer.chosen) prior.toolsRead = readNow.read;
+      notes.push(`acp: ${title} keeps the tool definitions session ${prior.sessionId.slice(0, 8)} first read, and ${what} since: it goes on in it as it is, as ${answer.goOn}`);
+      onEvent({ type: "text", own: true, text: `_filament: ${title} goes on in its session with the tool definitions it first read, though ${what} since: ${answer.goOn}._\n\n` });
+    }
+    // Held, the session goes on at its address, which serves its tools by the switches as they stand now (`#mcpAt`): a
+    // tool switched off is refused there, though its agent holds its definition still, and the next turn finds no flip.
+    if (weighs && prior && moved && !moved.added.length) {
+      held = true;
+      this.pendingMcp.delete(plan.mcpToken);
+      planNotes = [];
+      plan = planned(false, planNotes);
+      switchesTaken(prior, plan);
+      ({ servers: mcpServers, read: readNow } = await ready(plan));
+      if (!stale) planNotes.push(`acp: ${switched.join(", ")} changed since session ${prior.sessionId.slice(0, 8)} opened, and ${agentTitle(upstream)} keeps the tool definitions it first read: none it holds went stale and no tool came, so it goes on as it is, not opened again`);
+    }
+    notes.push(...planNotes);
     // One that cannot be opened again keeps what it opened with until a new session — Filament's own tools as the
     // chat's servers and folders; said once for each change, and again for a change made again. Filament's tools never
     // reach an agent that takes no MCP server over HTTP, so a switch of them moves nothing there.
@@ -6534,7 +6712,7 @@ export class AcpBridge extends TurnBridge {
     const optionsOf = (m) => JSON.stringify(m?._meta?.claudeCode?.options ?? null, (k, v) => (k === "autoCompactWindow" ? undefined : v));
     const optionsMoved = canReopen && !!prior?.opened && optionsOf(prior.opened.sessionMeta) !== optionsOf(plan.sessionMeta);
     const changed = [
-      toolsFlip && plan.mcpOk && "the task graph, memory's tools, what Filament's agent tool offers it, or the project's Space, changed the tools it takes",
+      toolsFlip && !held && plan.mcpOk && "the task graph, memory's tools, what Filament's agent tool offers it, or the project's Space, changed the tools it takes",
       chatReopen && "the chat's own MCP servers or added folders changed what it opens with",
     ].filter(Boolean);
     const reopen =
@@ -6557,31 +6735,7 @@ export class AcpBridge extends TurnBridge {
       prior.windowTold = plan.line ?? 0;
     }
     const { native, steering, toolsetOffered, wantMcp, mcpToken } = plan;
-    let { mcpServers } = plan;
     turn.bridgeEffective = plan.bridgeEffective;
-    // Its conversation's key, whose hooks folder's events its address may hear while it opens (`#hookFor`).
-    if (plan.pending) this.pendingMcp.set(mcpToken, { ...plan.pending, convKey, ...(proc.ownOff === true ? { ownOff: true } : {}) });
-    // An agent that keeps only so much of its servers' tools (Antigravity: past its budget the heaviest go unseen) is
-    // given one split of them as the session opens, before its agent lists them (http/mcp.js `splitFor`, s6 g-agy): its
-    // share of Filament's and of each of the chat's servers, the rest at Filament's door — whose addresses name its key.
-    // None made: Filament's core set alone is declared, the rest at the door, so nothing is left out unseen. Weighed on
-    // the tools as they stand now, as the rest of what an open hands over is (its servers, its system prompt's words): a
-    // session goes on with the split it opened with (`conv.toolsSplit`), its words said where it opens (`chatWords`).
-    const pendingNow = plan.budgeted ? this.pendingMcp.get(mcpToken) : null;
-    if (pendingNow) {
-      const split = await this.toolSplitFor(mcpToken).catch((/** @type {any} */ e) => {
-        plan.chatWords.push(`acp: Filament could not weigh ${agentTitle(upstream)}'s tools against its budget for its servers' tools (${String(e?.message || e).slice(0, 200)}): its core tools alone are declared, the rest reached through Filament's mcp tool`);
-        return null;
-      });
-      if (split) {
-        pendingNow.split = split;
-        if (pendingNow.door) pendingNow.door = { ...pendingNow.door, split: split.key };
-        if (plan.door) plan.door = { ...plan.door, split: split.key };
-        plan.split = split;
-        mcpServers = splitGiven(mcpServers, String(mcpBase || ""), split.key);
-        if (split.over) plan.chatWords.push(`acp: Filament's core tools alone pass ${agentTitle(upstream)}'s budget for its servers' tools (${split.room.toLocaleString("en-US")} bytes): the lightest of them are declared, the rest reached through Filament's mcp tool`);
-      }
-    }
     // The context that stands for the session (AC4-1), in Claude's system prompt where its adapter takes it, or
     // Antigravity's through its own channel (the trial of 11-11, signed in): whole at every open — new, loaded, resumed.
     // `snapshot: false`: Claude Code records a conversation's system prompt at its
@@ -6651,7 +6805,7 @@ export class AcpBridge extends TurnBridge {
       headers,
       cwdHint,
       reopen,
-      keepOpening: !flipped && !chatMoved,
+      keepOpening: (!flipped || held) && !chatMoved,
       bare,
       signal,
       hooksAt,
@@ -6735,6 +6889,11 @@ export class AcpBridge extends TurnBridge {
     // One opened again with its system prompt as it was (`keptPrompt`) keeps that.
     const keptAt = keptPrompt ? promptIn(conv.opened.sessionMeta) : null;
     const openedMeta = keptAt ? withPrompt(sessionMeta, keptAt.prompt, keptAt.at) : sessionMeta;
+    // What it read of its tools as it opened, where its agent keeps them (`ready`): a new session's is what this turn
+    // gives it; one opened again keeps what it first read, with the tools new since as they are now, and one whose first
+    // read is not known stays so.
+    const readFirst = reused ? firstRead(conv) : {};
+    if (offeredNow && readNow && readFirst) conv.toolsRead = withAdded(readFirst, readNow.read);
     // Its own copy, frozen (sessions.js `SHARED`): the turn's servers and options are the turn's.
     if (offeredNow) conv.opened = ownedWhole({ mcpServers, sessionMeta: openedMeta, modelId: modelId ?? null, full: fullBridge === true, ...(proc.heldNames?.length ? { held: heldWants } : {}), can: sessionCan(proc), ...(chatNames.length ? { chat: chatNames } : {}), ...(ownAtDoor ? { ownAtDoor: true } : {}), ...(turn.toolsAt?.agentsChat === true ? { fenced: true } : {}) });
     // The line the session stands on (HarnessV4_Tasks A3): the one it was opened with, said then, or a later one that
@@ -6756,20 +6915,8 @@ export class AcpBridge extends TurnBridge {
     // The chat whose settings its answers go by, kept for when no turn of it runs (`#mcpAt` `privacyChain`, k15).
     if (turn.toolsAt?.chain) conv.toolsChain = String(turn.toolsAt.chain);
     if (offeredNow) {
-      conv.toolsGraph = wantMcp && graphWanted;
-      conv.toolsMemory = wantMcp && memoryWanted;
+      switchesTaken(conv, plan);
       conv.toolsReport = wantMcp && reportWanted;
-      conv.toolsAsksLead = "";
-      conv.toolsTeam = false;
-      conv.toolsLaunch = wantMcp ? launchWanted : "";
-      conv.toolsReads = false;
-      conv.toolsVisuals = wantMcp && visualsWanted;
-      conv.toolsArtifacts = wantMcp && artifactsWanted;
-      conv.toolsThread = wantMcp && threadWanted;
-      conv.toolsFlow = wantMcp && flowWanted;
-      conv.toolsBrowser = wantMcp && browserWanted;
-      conv.toolsSkills = wantMcp && skillsWanted;
-      conv.toolsAsk = wantMcp && askWanted;
       // Its split of its agent's budget for its servers' tools, as it opened with it (s6 g-agy): its list holds its share.
       conv.toolsSplit = wantMcp ? (plan.split ?? null) : null;
       // What its agent's own skills took of that budget as it opened (agent-skills.js): its split was weighed within the rest.
@@ -6777,9 +6924,6 @@ export class AcpBridge extends TurnBridge {
       conv.toolsShape = plan.shape;
       // Its door to the chat's servers, as it opened with it (s6 g-door): Filament's server lists it, and its words stand.
       conv.toolsDoor = plan.door;
-      conv.toolsSpace = wantMcp && spaceWanted;
-      conv.toolsChecklist = !checklistOff;
-      conv.toolsHandsOff = plan.handsOff.join(",");
       conv.toolsOffNamed = plan.offNamed;
       conv.toolsMcp = mcpKey;
       conv.toolsDirs = dirsKey;

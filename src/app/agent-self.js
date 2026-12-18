@@ -60,6 +60,16 @@ export function createAgentSelf({ config, destination }) {
       return c?.bridge.session ? c.bridge.session(c.where) : null;
     },
     /**
+     * What went stale since of the tool definitions the session the chat's next turn goes on in first read, where its
+     * agent keeps them (core/tools-read.js), in words for the chat's card; null where none did, or nothing can say now.
+     * @param {AgentSessionRef} o
+     * @returns {Promise<string | null>}
+     */
+    async staleTools(o) {
+      const c = chatOf(o);
+      return c?.bridge.staleTools ? c.bridge.staleTools(c.where) : null;
+    },
+    /**
      * Let go of the session the agent's bridge keeps for the chat, as `/new` does (commands/acp.js): the chat's next
      * turn starts a new one from Filament's copy of the chat. After a rewind of turns the session holds (rewind.js).
      * @param {AgentSessionRef} o

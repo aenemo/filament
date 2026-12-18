@@ -2132,15 +2132,15 @@ function askedChats() {
  * Now lists each under Working while it is (the owner's of 11-21: "when open a chat and compact this, then it should
  * move from project to Working section"). The server's word, every chat's (`state.compacting`); and this page's ask
  * before its first word comes (`compactAsked`), its start not said yet (0). Not the summary of Filament's copy alone
- * (C29), which nobody asked for, nor one a turn makes as it starts (at its line, or the fold a restart's resume makes),
- * nor where this page's turn runs: the turn's row says it.
+ * (C29), which nobody asked for, nor one a turn makes as it starts (at its line, or for the fresh session its agent's
+ * stale tools ask for), nor where this page's turn runs: the turn's row says it.
  * @returns {Map<string, { at: number }>}
  */
 function compactingChats() {
   /** @type {Map<string, { at: number }>} */
   const out = new Map();
   for (const [chain, p] of state.compacting) {
-    if (!p || p.door === "copy" || p.door === "line" || p.door === "resume" || chatByChain(String(chain))?.live) continue;
+    if (!p || p.door === "copy" || p.door === "line" || p.door === "fresh" || chatByChain(String(chain))?.live) continue;
     out.set(String(chain), { at: Number(p.since) || 0 });
   }
   for (const c of state.chats.values()) {

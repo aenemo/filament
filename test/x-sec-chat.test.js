@@ -691,4 +691,24 @@ describe("a coding agent in another machine's agents' chat", () => {
       await acp.shutdown();
     }
   });
+
+  // (fails before: yes — a18's hold of a session whose Filament tools moved nothing it holds, applied to the fence, kept
+  // the session opened under Full control with the card's servers once the chat ran fenced again)
+  test("an ACP agent that keeps the tools it first read, its Filament tools the same either way: the fence's move still opens its session again, the card's servers with it or without", async () => {
+    const FULL = { chain: "c-theirs", turn: "t2", space: false, mcp: [] };
+    const acpCalls = join(dir, "acp-keeps.jsonl");
+    const ag = { id: "keys", name: "keys", acp: { command, args: [FAKE_ACP_AGENT], mcpServers: [KEYS], env: { FAKE_ACP_CALLS: acpCalls, FAKE_ACP_LOG: join(dir, "acp-keeps-prompts.jsonl"), FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: dir, permissions: "allow-all" } };
+    const acp = new AcpBridge(/** @type {any} */ ({ log: () => {}, stateFile: join(dir, "acp-keeps.json") }));
+    // What the session reads of Filament's tools is the same whatever the fence: nothing of them moves.
+    acp.toolsReadFor = async () => ({ read: { filament: { tasks: { p: {}, r: [] } } }, unknown: [] });
+    try {
+      // Filament's server given at an address, its graph's tool on either way, so the session's first read is kept.
+      for (const [toolsAt, text] of /** @type {const} */ ([[THEIRS, "one"], [FULL, "two"], [THEIRS, "three"]])) await acp.run({ upstream: ag, modelId: "fake-a", conversationId: "keeps", toolsAt: { ...toolsAt, graph: true }, mcpBase: "http://127.0.0.1:9", ...asked(text) });
+      assert.ok([...acp.convs.values()].some((c) => c.toolsRead), "the session's first read is kept");
+      const opens = lines(acpCalls).filter((c) => /^session\/(new|load|resume)$/.test(c.method)).map((c) => [c.method, c.servers ?? []]);
+      assert.deepEqual(opens, [["session/new", []], ["session/resume", ["keys:stdio"]], ["session/resume", []]]);
+    } finally {
+      await acp.shutdown();
+    }
+  });
 });

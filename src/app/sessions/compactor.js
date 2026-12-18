@@ -49,9 +49,9 @@ export const ASSUMED_WINDOW = 128_000;
  * Which row kind a compaction writes, by what asked for it (the stored vocabulary every reader knows): `resume`, the
  * fold Filament makes by itself as it goes on with a turn a restart cut off, is no press of the person's.
  */
-const KIND_BY_TRIGGER = Object.freeze({ line: "plain", manual: "manual", resume: "plain", switch: "plain" });
-/** What asked for a compaction, as its note says it. @param {"line" | "manual" | "resume" | "switch"} trigger */
-const triggerWords = (trigger) => (trigger === "line" ? "at the compaction line" : trigger === "resume" ? "for the fresh session a restart's resume opens" : trigger === "switch" ? "for a model switch" : "on request");
+const KIND_BY_TRIGGER = Object.freeze({ line: "plain", manual: "manual", fresh: "plain", switch: "plain" });
+/** What asked for a compaction, as its note says it. @param {"line" | "manual" | "fresh" | "switch"} trigger */
+const triggerWords = (trigger) => (trigger === "line" ? "at the compaction line" : trigger === "fresh" ? "for the fresh session that reads the agent's tools as they stand" : trigger === "switch" ? "for a model switch" : "on request");
 /**
  * The least room a fork's reply may have: a short summary of 2,048 tokens. With less,
  * the summary is written from the transcript instead.
@@ -910,7 +910,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
    * (the filament-agent plan's D6). `job` and `onStep` go to the summary's writer: its calls carry the job's id, and
    * it says its steps (HarnessV3-FailurePoints §5.1 item 3).
    * @param {{ chain: any, doc: any, turns: any[], compactions: any[], sessionModel: string, window: number | null, measure: MeasureFn, held?: number | null, live?: LiveSummary | null, inTurn?: boolean, orFold?: boolean,
-   *   trigger: "line" | "manual" | "resume" | "switch", method?: string | null, signal?: AbortSignal | null, fallback?: boolean, skip?: AbortSignal | null,
+   *   trigger: "line" | "manual" | "fresh" | "switch", method?: string | null, signal?: AbortSignal | null, fallback?: boolean, skip?: AbortSignal | null,
    *   transfer?: ((model: string, self: boolean) => string | { message: string }) | null, guard?: (() => string | null) | null, root?: string | null, self?: SelfWriter | null, selfOnly?: boolean, job?: string | null, onStep?: StepSink | null }} o
    * @returns {Promise<{ ok: true, method: Method, kind: string, id: number, fromTurn: number, toTurn: number, chars: number, before: number, after: number, model: string | null, how: string, note: string, learning: Learning | null, refusal?: SummaryRefusal["refusal"] }
    *   | { ok: false, method: Method | null, status: number, error: string, refusal?: SummaryRefusal["refusal"], covered?: true }>} `covered`: a fold asked where every turn is

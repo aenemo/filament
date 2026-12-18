@@ -226,10 +226,11 @@ run inside the draft.
 - **Back after a break** (`context.compaction.resumeQuestion`) asks before a full-price cold read.
   *Send as it is* skips compaction.
 - **After an update** (`context.compaction.changeQuestion`) asks *Update the session before this message?*
-  on instruction or tool changes or agent reopen. **Just send from now on** stops it.
+  on instruction or tool changes (for Claude Code only a tool gone or its input changed; with no way to make room,
+  *⌁ Fresh … session*). **Just send from now on** stops it.
   Restart recovery uses Instant fold if possible, else Send as it is.
-- Filament reuses agent summaries. Handoffs, recovery and wakes try an allowed local fold, then one automatic
-  summary pass at most, possibly sliced, never two.
+- Filament reuses agent summaries. Handoffs, recovery and wakes try an allowed local fold, then at most one
+  automatic summary pass, possibly sliced.
 - What waited (reports, results, letters) rides the next message oldest first, in half the room under the line;
   the rest waits, across a restart too, for the turn after. Each goes once.
 - **Compact now…** or `/compaction` opens the card. **Show summary** opens the result. **Undo** until next send.

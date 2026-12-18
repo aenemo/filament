@@ -6561,10 +6561,10 @@ but its screenshots are files in the temp folder, outside the project, which the
   run's log (its rounds and tool calls), and Filament goes on with it by itself: as it starts, it sends the chat a turn
   of its own, drawn as *Filament went on by itself — a restart cut off the turn above*, which tells the agent what
   happened and asks it to go on from where it stopped. That turn is like any other: it asks you for permissions, and
-  Stop stops it. In a coding agent's chat whose session would ask *Update the session before this message?* (Filament
-  was updated under it, say), that turn answers it itself, as **Instant fold** does: the earlier turns fold and the
-  agent starts a fresh session that reads the update, the fold in the chat's History; where there is nothing to fold,
-  it goes on in its session, as **Send it as it is** does. Your next message asks nothing of it.
+  Stop stops it. In a coding agent's chat updated under its session, that turn asks nothing: where a tool the session
+  first read is gone or takes its input otherwise, and the agent keeps the definitions it first read (Claude Code), it
+  starts a fresh session from Filament's copy, which reads the tools as they stand; else it goes on in its session.
+  Your next message asks nothing of it.
   It does not go on in a chat you archived or one of a project you archived, nor where sending would first ask you something (the
   session asks before compacting and is past its line, or the model changed), nor a second time when the turn it sent
   was cut again before it ran anything; the cut turn then says why, and your next message goes on with it. With **Go on after a restart** off
@@ -9170,10 +9170,14 @@ the same page as Settings (a project holds none of these). A chat follows your d
     hour. Filament uses the lifetime reported by a coding agent's requests, or an hour if none was reported.
   - **After an update** — *Ask me* (the default) or *Send as it is*. A message sent once what the chat sends ahead of
     its history changed — Filament updated, an MCP server connected, removed or changed, a tool, a skill, web or the
-    browser switched — asks first: see the card below. In a coding agent's chat, a switch that opens its session again
-    asks: a tool its session is opened without, the browser, memory's tools, and the skill tool coming or going. Where
-    it works with Filament's own file tools (native or steering mode), a switch of Read, Write, Edit, Bash, Glob or Grep
-    keeps Filament's from its list too: the agent is told it is not offered, and a call to it is refused.
+    browser switched — asks first: see the card below. In a coding agent's chat, it asks only where the change takes
+    something away from what the agent's session holds and the agent keeps the tool definitions it first read, as
+    Claude Code does: a tool, the browser, memory's tools or the skill tool switched off, an MCP server removed or
+    changed, an update that changed Filament's tool definitions, or a tool the session holds gone or taking its input
+    otherwise since it first read it (a server at Filament's door updated, say). Something added asks nothing, and an
+    agent that reads its tools anew each time its session opens (Codex, Antigravity) is never asked. Where it works
+    with Filament's own file tools (native or steering mode), a switch of Read, Write, Edit, Bash, Glob or Grep keeps
+    Filament's from its list too: the agent is told it is not offered, and a call to it is refused.
 - **How it makes room**
   - **The way** — *One summary* unless you choose *Instant fold* (every finished turn, the newest too, folds to your
     words, the model's and one line per tool call, with no model call). Its ▾ lists each with what it would leave now —
@@ -9276,17 +9280,25 @@ Through the API a turn's `carry`, `sendAsIs` or Compact and send is followed as 
   chat sends ahead of its history changed — MCP server linear connected — so going on writes all ≈96K to its cache
   again". Every request of Filament's own chats sends its instructions and tools as they are now, so going on while
   the cache is warm writes the whole chat to it again; compacting first leaves less to write. (Once the cache is cold
-  the chat is written whole anyway: the cold card asks, and says what changed too.) A coding agent's session that goes
-  on can keep what it already loaded in its old form — Filament hands a reopened session the chat's MCP servers as they
-  are, but a resumed Claude Code session keeps the tool definitions its transcript holds — so there compacting starts a
-  fresh agent session from the compaction, which reads it all anew; the chat stays one
-  transcript. **Instant fold** is recommended, else **Side model**, the kind your chat chose where it is one of them;
-  the agent's own compaction is not offered, as it keeps the session. **Send it as it is** comes after the ways: in
-  Filament's chats the message goes with the new instructions and tools, the whole chat written to the cache again;
-  in an agent's, it goes on in its session as it is. A compaction since the chat's last turn asks nothing.
+  the chat is written whole anyway: the cold card asks, and says what changed too.) Claude Code keeps the tool
+  definitions its session first read, even when the session is opened again, so it would go on calling a tool that is
+  gone, or one whose input changed, as it no longer is. There, compacting starts a fresh agent session from the
+  compaction, which reads its tools as they stand; the chat stays one transcript. **Instant fold** is recommended,
+  else **Side model**, the kind your chat chose where it is one of them; the agent's own compaction is not offered, as
+  it keeps the session. **Send it as it is** comes after the ways: in Filament's chats the message goes with the new
+  instructions and tools, the whole chat written to the cache again; in an agent's, it goes on in its session as it
+  is, and the same change asks nothing again. Only your own Send it as it is on a card that named the change does so:
+  where Filament answers the card for you (Settings › Experimental › Ask before compacting off), a session whose tools
+  went stale starts fresh. A compaction since the chat's last turn asks nothing.
   **Just send from now on** stops the question (switch it back in **How earlier turns are kept › After an update**).
-  The turn Filament sends to go on with one a restart cut off answers it for you: Instant fold where there is
-  something to fold, else Send it as it is (**After a restart**, above).
+- **Where no way could make the chat smaller** — a short chat, or one just compacted — nothing is asked. If a tool
+  Claude Code's session first read is gone or takes its input otherwise, the message starts a fresh session by itself
+  from Filament's copy, which reads the tools as they stand, and the chat says *⌁ Fresh Claude Code session: it keeps
+  the tool definitions it first read, and … since.* New tools, new words for a tool, and input that only takes more
+  (a new optional field, a value more) never do: the session goes on, opened again only where tools came. The turn
+  Filament sends to go on with one a restart cut off does the same. Where the agent compacted its own context and
+  handed Filament no summary, its session alone holds those turns: it writes their summary first, and the fresh
+  session starts from it; where it cannot, the turn goes on in that session and says why.
 
 **To bring the card up yourself**, press **Compact now…** on the ring, or type `/compaction` in the chat's box: it
 comes after the last turn, asks *Make room now?* and says what the chat holds against your line, with every way.

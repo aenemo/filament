@@ -12,6 +12,7 @@ import { join, relative, sep } from "node:path";
 import { globToRegExp } from "../core/path-glob.js";
 import { canonicalOf } from "../core/tool-vocab.js";
 import { shortHash } from "../core/hash.js";
+import { toolsRead } from "../core/tools-read.js";
 import { limitsNamed } from "../core/tool-limits.js";
 import { callClock, createProgress, handBackAfter, handedBackWords, handingWords, stillRunningWords } from "../core/call-clock.js";
 import { answerText, fittedResult, resultBudget } from "../core/result-fit.js";
@@ -651,6 +652,28 @@ export class McpToolServer {
   heldFor(token) {
     const ctx = token ? this.contextFor(token) : null;
     return ctx ? this.#fitted(ctx, String(token)).whole : null;
+  }
+  /**
+   * What a session reads of its tools as it stands (core/tools-read.js): Filament's own as its address lists them, and
+   * each of its chat's servers at Filament's MCP door as the session is listed them, by their own names. A server that
+   * does not answer now is named apart (`unknown`): what it serves is not known. Null for a token that names no session.
+   * `chain`: the chat the session serves, where its address names none — between its turns, once the plan its last turn
+   * made is let go — so its tools are read as that chat lists them, not as no chat's.
+   * @param {string | null | undefined} token @param {{ chain?: string | null }} [o]
+   * @returns {Promise<{ read: import("../core/tools-read.js").ToolsRead, unknown: string[] } | null>}
+   */
+  async readFor(token, { chain = null } = {}) {
+    const at = token ? this.contextFor(token) : null;
+    const ctx = at && at.chain == null && chain ? { ...at, chain } : at;
+    if (!ctx) return null;
+    const own = Array.isArray(ctx.asOpened?.tools) ? ctx.asOpened.tools : this.#fitted(ctx, String(token)).listed;
+    const chat = ctx.door?.servers?.length && this.connectors ? String(ctx.door.chat || "") : "";
+    const theirs = chat ? await /** @type {NonNullable<McpToolServer["connectors"]>} */ (this.connectors).tools(chat, this.#servedAs(ctx.door), ctx.door.servers) : [];
+    const known = theirs.filter((s) => !s.problem);
+    return {
+      read: toolsRead([{ server: "filament", tools: own }, ...known.map((s) => ({ server: s.server, tools: s.tools.filter((t) => s.listed.has(String(t.name))) }))]),
+      unknown: theirs.filter((s) => s.problem).map((s) => s.server),
+    };
   }
 
   /**

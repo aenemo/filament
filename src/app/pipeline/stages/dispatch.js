@@ -96,6 +96,21 @@ export const dispatch = (agentTurn) => async (ctx, deps) => {
         }
       : asked;
   /**
+   * What a session turn's chat says of an agent's session whose tools moved since it first read them (core/tools-read.js):
+   * a request it composed again is stamped on the record, as a seed made to fit is. @param {string} agentId
+   * @returns {AcpTurnArgs["toolsStale"]}
+   */
+  const toolsStaleAt = (agentId) => {
+    const said = ctx.pre?.api === "session" ? ctx.pre.toolsStale ?? null : null;
+    if (!said) return null;
+    return async (o) => {
+      const r = await said(o);
+      if (!("body" in r)) return r;
+      if (r.composition) stampComposed(rec, r.composition, r.body, format);
+      return { ...r, body: await forAgent(r.body, agentId) };
+    };
+  };
+  /**
    * Where the turn failed so far, on a provider's word: each agent that failed before its output (`failedEarly`), and
    * each provider's model that failed before the next candidate was asked.
    * @type {NonNullable<AcpTurnArgs["failedBefore"]>}
@@ -269,6 +284,7 @@ export const dispatch = (agentTurn) => async (ctx, deps) => {
         phase,
         named,
         reseed: transfer ? "ask" : reseedAt(candUp.id),
+        toolsStale: transfer ? null : toolsStaleAt(candUp.id),
         // The session's compaction line as it stands, read at each of its agent's steps (acp/room-step.js).
         lineNow: transfer ? () => transfer.line : ctx.pre?.api === "session" ? ctx.pre.lineNow ?? null : null,
         workerSpeed: ctx.pre?.api === "session" ? ctx.pre.workerSpeed : undefined,
