@@ -4449,12 +4449,15 @@ export class Archive {
    * round's window begins before its record, at a snapshot or at its turn's start (`addRoundChange`). One this opening
    * begins starts after every write it found held; one begun before it is a paused turn's parked place (`treeFrom`, until
    * the pause runs out), or goes back to the start of a turn that may still be gone on with: its chat's newest, with no
-   * answer, or one a request of this opening ran again. Each bound is read once, and the places by their index.
+   * answer, or one a request of this opening ran again. Each bound is read once, and the places by their index. A place
+   * parked as a bare commit (a pause kept before its time was, turn-tree.js `Parked`) has no window of its own: the
+   * round that goes on from it begins at its turn's start.
    */
   #dropGoneWrites() {
     const { rounds, at, reachBack } = this.#opened;
     const newest = this.#q(`SELECT MIN((SELECT CASE WHEN t.ended_at IS NULL THEN t.started_at END FROM turns t WHERE t.chain_id = ch.id ORDER BY t.n DESC LIMIT 1)) AS m FROM chains ch`).get()?.m;
-    const parked = this.#q(`SELECT MIN(json_extract(e.value, '$.taken')) AS m FROM chains ch, json_each(CASE WHEN json_valid(ch.meta_json) THEN ch.meta_json END, '$.paused.treeFrom') e
+    const parked = this.#q(`SELECT MIN(CASE WHEN e.type = 'object' AND json_type(e.value, '$.taken') IN ('integer', 'real') THEN json_extract(e.value, '$.taken') END) AS m
+      FROM chains ch, json_each(CASE WHEN json_valid(ch.meta_json) THEN ch.meta_json END, '$.paused.treeFrom') e
       WHERE CASE WHEN json_valid(ch.meta_json) THEN json_extract(ch.meta_json, '$.paused.expires') END > ?`).get(this.now())?.m;
     this.#q(`DELETE FROM writes_gone WHERE at <= ? AND at < ? AND NOT EXISTS (SELECT 1 FROM round_changes c LEFT JOIN turns t ON t.id = c.turn_id
         LEFT JOIN round_windows w ON w.turn_id = c.turn_id AND w.seq = c.seq

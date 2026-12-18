@@ -1044,6 +1044,22 @@ describe("a deleted chat's writes are kept while a round still to be recorded ma
     a.close();
   });
 
+  // (fails before: yes — the area D review of 12-18: a place a pause the build before parked is a bare commit, which
+  // json_extract cannot read, and every delete while it lived failed whole)
+  test("a pause parked before its places' times were kept stops no delete, and holds nothing back", () => {
+    let a = open("parked-bare");
+    const paused = turn(a, "paused-bare").chain;
+    writer(a);
+    a.mergeMeta(paused, { paused: { kind: "question", treeFrom: { "C:/p": sha("c") }, expires: t + 3_600_000 } });
+    a.close();
+    a = open("parked-bare");
+    const gone = turn(a, "deleted").chain;
+    a.deleteChain(gone);
+    assert.equal(a.getChain(gone), null, "deleted");
+    assert.equal(kept(a), 0, "the round that goes on from a bare commit begins at its own turn's start");
+    a.close();
+  });
+
   test("a delete reads the kept writes' places and the open turns by their indexes", () => {
     const a = open("plans");
     /** @type {string[]} */
