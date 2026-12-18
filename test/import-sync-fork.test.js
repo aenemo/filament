@@ -330,3 +330,16 @@ test("a turn read again whose new messages repeat the work it holds keeps them a
   read(a, [worked([call("a"), res("a"), call("a"), res("a"), call("c"), res("c")], { ids: ["s1:a", "s1:u", "s2:a", "s2:u", "s3:a", "s3:u"] })], { key: "cu:again" });
   assert.deepEqual(workAt(a, "cu:again").work, [call("a"), res("a"), call("a"), res("a"), call("c"), res("c")]);
 });
+
+// (fails before: yes — g1's C1: an agent's own summary was found again by where it fell alone (core/pointer.js
+// `ownCompactionKey`), so a read that places its cut otherwise — the Claude reader's of 12-04 — wrote a second row of it)
+test("an agent's own summary read again, placed otherwise, is the row an earlier read kept: one compaction, one row", () => {
+  const a = openArchive();
+  const { sink, chain, ns } = read(a, agentCopy(3), { key: "cu:placed", compactions: [{ toTurn: 2, text: "The agent's summary." }] });
+  const placed = { fromTurn: 1, toTurn: ns[1], text: "The agent's summary.", kind: "plain", method: "own", detail: { by: "Cursor", during: ns[2], cutAfter: "call_2" } };
+  assert.equal(sink.compaction(chain, placed), false);
+  assert.deepEqual(a.getCompactions(chain.id).map((c) => [c.to_turn, c.detail]), [[ns[1], { by: "Cursor" }]], "the row the earlier read kept, as it kept it");
+  // Another summary is another compaction.
+  assert.equal(sink.compaction(chain, { ...placed, text: "A later summary." }), true);
+  assert.equal(a.getCompactions(chain.id).length, 2);
+});

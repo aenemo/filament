@@ -640,6 +640,10 @@ export class Sink {
       const same = rows.filter((/** @type {any} */ c) => ownCompactionKey(c) === key);
       // A row that says it already is the one: an older read's beside it never becomes a second.
       if (same.length) return h != null && !same.some((/** @type {any} */ c) => c.summary_hash === h) && this.a.pointCompaction(same[0].id, { summaryText: String(text), detail });
+      // The summary the agent handed over is that compaction's own words: a row an older read kept of them, placed by
+      // that read's cut (the Claude reader's of 12-04 placed it otherwise), is the same one. A pointer's words are
+      // Filament's, said alike of two compactions in one turn: its place alone tells it.
+      if (h != null && detail?.pointer !== true && rows.some((/** @type {any} */ c) => c.summary_hash === h && c.kind === kind)) return false;
     } else if (text == null) {
       if (rows.some((/** @type {any} */ c) => c.summary_hash == null && c.method === method && c.kind === kind && Number(c.to_turn) === Number(toTurn))) return false;
     } else if (rows.some((/** @type {any} */ c) => c.summary_hash === h && c.kind === kind)) return false;
