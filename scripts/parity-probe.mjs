@@ -1869,6 +1869,146 @@ const CLAUDE = {
     }
   },
 
+  // A change of the tools a session takes, as Filament opens a session again where its tools changed (acp/bridge.js:
+  // `session/resume` with its servers as they stand), with no model called (`claudeStandIn`), tool search on as it is
+  // with the person's sign-in. The probe server's first list (parity-probe-mcp.mjs PROBE_MCP_SET): a turn loads the kept
+  // and the gone tool with ToolSearch and calls them, then the two marked to load up front; the session opened again on
+  // the second list, a turn whose first request is read for what it declares and refers to (`tools.changeDeclared`),
+  // then calls each gone tool (`tools.changeGoneCall`), the new one marked up front and the kept one by its new field,
+  // and loads the new one left to the search and calls it (`tools.changeFreshCall`).
+  /** @returns {Promise<Record<string, Trait>>} */
+  async toolsMove(agent) {
+    const probe = "toolsMove";
+    const home = scratch({}, "filament-parity-claude-home-");
+    const cwd = workFolder({ "README.md": "probe\n" });
+    const notes = scratch();
+    const called = join(notes, "called.txt");
+    const server = (/** @type {"1" | "2"} */ set) => ({ ...probeServer(""), env: [{ name: "PROBE_MCP_SET", value: set }, { name: "PROBE_MCP_CALLED", value: called }] });
+    const tool = (/** @type {string} */ name, /** @type {Record<string, string>} */ input = {}) => ({ type: "tool_use", name: `mcp__probe__${name}`, input });
+    const search = (/** @type {string[]} */ names) => ({ type: "tool_use", name: "ToolSearch", input: { query: `select:${names.map((n) => `mcp__probe__${n}`).join(",")}`, max_results: names.length } });
+    const first = [[search(["probe_keep", "probe_gone"])], [tool("probe_keep", { first: "x" }), tool("probe_gone")], [tool("probe_keep_up", { first: "x" }), tool("probe_gone_up")]];
+    // Each turn's replies in order, the n-th of a turn answering its n-th request; "ok" past them.
+    /** @type {Record<string, any[][]>} */
+    const script = {
+      ONE: first,
+      TWO: [[tool("probe_gone"), tool("probe_gone_up")], [tool("probe_fresh_up"), tool("probe_keep_up", { second: "y" })], [search(["probe_fresh"])], [tool("probe_fresh"), tool("probe_keep", { second: "y" })]],
+      // A second session, opened again in a process of its own after the change, as after Filament restarts.
+      RONE: first,
+      RTWO: [],
+    };
+    /** Each turn's requests in order, by its words. @type {Record<string, any[]>} */
+    const turns = { ONE: [], TWO: [], RONE: [], RTWO: [] };
+    let now = "";
+    const stand = await claudeStandIn((body) => {
+      const tag = /PROBE-TOOLS-([A-Z]+)/.exec(newestWords(body))?.[1];
+      if (tag && !newestIsOutcome(body) && turns[tag]) now = tag;
+      const asked = turns[now];
+      if (!asked) return [{ type: "text", text: "ok" }];
+      asked.push(body);
+      return script[now][asked.length - 1] || [{ type: "text", text: "ok" }];
+    });
+    /** @type {any} */
+    let s = null;
+    try {
+      s = await open(agent, { cwd, mcpServers: [server("1")], ...onClaudeStandIn(stand.base, home, { ENABLE_TOOL_SEARCH: "true" }) });
+      const proc = /** @type {AcpProcess} */ (s.proc);
+      // Its calls asked of the probe, which lets them: auto mode's check is a model call of its own the stand-in cannot
+      // answer, and refuses every call.
+      const asking = () => proc.request("session/set_mode", { sessionId: s.sessionId, modeId: "default" }, 60_000);
+      /** @type {Record<string, string>} */
+      const ends = {};
+      let reopenedAt = 0;
+      try {
+        await asking();
+        ends.one = String((await s.prompt("PROBE-TOOLS-ONE: use the probe tools."))?.stopReason);
+        reopenedAt = Date.now();
+        await proc.request("session/resume", { sessionId: s.sessionId, cwd, mcpServers: [server("2")] }, 180_000);
+        await asking();
+        ends.two = String((await s.prompt("PROBE-TOOLS-TWO: use the probe tools again."))?.stopReason);
+      } finally {
+        await s.close();
+      }
+      const env = onClaudeStandIn(stand.base, home, { ENABLE_TOOL_SEARCH: "true" });
+      const restartedAt = Date.now();
+      const r = await open(agent, { cwd, mcpServers: [server("1")], ...env });
+      try {
+        await /** @type {AcpProcess} */ (r.proc).request("session/set_mode", { sessionId: r.sessionId, modeId: "default" }, 60_000);
+        ends.restartOne = String((await r.prompt("PROBE-TOOLS-RONE: use the probe tools."))?.stopReason);
+      } finally {
+        await r.close();
+      }
+      /** @type {Record<string, string | undefined>} */
+      const vars = { ...envOf(agent), ...env.env };
+      for (const k of env.unset) delete vars[k];
+      const again = new AcpProcess({ command: agent.command, args: agent.args, env: vars, envRemove: env.unset, cwd, log: () => {} });
+      again.start();
+      try {
+        await again.initialize();
+        await again.request("session/resume", { sessionId: r.sessionId, cwd, mcpServers: [server("2")] }, 180_000);
+        await again.request("session/set_mode", { sessionId: r.sessionId, modeId: "default" }, 60_000);
+        ends.restartTwo = String((await again.request("session/prompt", { sessionId: r.sessionId, prompt: [{ type: "text", text: "PROBE-TOOLS-RTWO: reply ok." }] }, PROMPT_MS))?.stopReason);
+      } finally {
+        await ended(again);
+      }
+      const seenEnds = `its prompts ended ${Object.entries(ends).map(([k, v]) => `${k}: ${v}`).join(", ")}`;
+      /** The probe server's tools a request declares, each with its form and field. @param {any} body */
+      const declared = (body) =>
+        Object.fromEntries(
+          (Array.isArray(body?.tools) ? body.tools : [])
+            .filter((/** @type {any} */ t) => /^mcp__probe__/.test(String(t?.name || "")))
+            .map((/** @type {any} */ t) => [String(t.name).slice("mcp__probe__".length), { form: /PROBE-([A-Z]+-FORM(?:-\d)?)/.exec(String(t.description || ""))?.[1] ?? "?", fields: Object.keys(t.input_schema?.properties || {}), deferred: t.defer_loading === true }]),
+        );
+      /** The tools a request's conversation refers to (ToolSearch's `tool_reference` outcomes). @param {any} body @returns {string[]} */
+      const referred = (body) =>
+        [...JSON.stringify(body?.messages || []).matchAll(/"type":"tool_reference","tool_name":"([^"]+)"/g)].map((m) => m[1]);
+      const after = turns.TWO[0];
+      const before = turns.ONE.at(-1);
+      const decl = declared(after);
+      const refs = referred(after);
+      const dangling = [...new Set(refs)].filter((name) => !(Array.isArray(after?.tools) && after.tools.some((/** @type {any} */ t) => t?.name === name)));
+      const told = claudeUserWords(after).filter((w) => /tools (?:just became|are now|are no)/.test(w)).map((w) => w.replace(/\s+/g, " ").slice(0, 700));
+      const calls = existsSync(called) ? readFileSync(called, "utf8").split("\n").filter(Boolean).map((l) => ({ name: l.split(" ")[0], at: Number(l.split(" ")[1]) })) : [];
+      const reached = (/** @type {string} */ name) => calls.some((c) => c.name === name && c.at >= reopenedAt && c.at < restartedAt);
+      /** What came back of the turn's k-th request's i-th call, read from the request after it. @param {number} k @param {number} i */
+      const outcome = (k, i) => {
+        const o = claudeOutcomeOf(turns.TWO[k + 1], `toolu_probe_${stand.requests.indexOf(turns.TWO[k]) + 1}_${i}`);
+        return o ? { text: o.text.slice(0, 300), error: o.error } : null;
+      };
+      const gone = { deferred: { ...outcome(0, 0), reached: reached("probe_gone") }, upfront: { ...outcome(0, 1), reached: reached("probe_gone_up") } };
+      const fresh = { upfront: outcome(1, 0), kept: outcome(1, 1), searched: outcome(2, 0), loaded: decl.probe_fresh ? true : !!declared(turns.TWO[3]).probe_fresh, called: outcome(3, 0), keptSearched: outcome(3, 1) };
+      const result = (/** @type {any} */ o, /** @type {string} */ name) => !!o && !o.error && o.text.includes(`PROBE-RESULT-${name}`);
+      // The first turn's calls, as they came back before the change.
+      const firstCalls = [1, 2].flatMap((k) => [0, 1].map((i) => claudeOutcomeOf(turns.ONE[k + 1], `toolu_probe_${stand.requests.indexOf(turns.ONE[k]) + 1}_${i}`)?.text.slice(0, 120) ?? null));
+      /** Whether declarations keep a tool gone since, or the kept one's first form. @param {Record<string, { form: string, fields: string[] }>} d */
+      const staleIn = (d) => Object.entries(d).some(([name, x]) => /^probe_gone/.test(name) || (/^probe_keep/.test(name) && (x.form !== "KEEP-FORM-2" || !x.fields.includes("second"))));
+      /** A request's declarations in short. @param {any} body */
+      const short = (body) => Object.entries(declared(body)).map(([n, d]) => `${n}:${d.form}:${d.fields.join("+")}`).join(" ");
+      const restarted = turns.RTWO[0];
+      return {
+        "tools.changeDeclared": {
+          value: after ? { stale: staleIn(decl), restartStale: restarted ? staleIn(declared(restarted)) : null, dangling, declared: decl } : null,
+          probe,
+          seen: `${seenEnds}; before the change its calls came back ${JSON.stringify(firstCalls)} and it declared ${JSON.stringify(declared(before))}; the first request after it opened again ${after ? `declared ${JSON.stringify(decl)}, referred to ${JSON.stringify([...new Set(refs)])}, told its model ${JSON.stringify(told)}` : "never came"}; the turn's requests after it declared ${JSON.stringify(turns.TWO.slice(1).map(short))}; opened again in a process of its own after the change, its first request ${restarted ? `declared ${short(restarted)}` : "never came"}`,
+        },
+        "tools.changeGoneCall": {
+          value: { deferredReached: gone.deferred.reached, upfrontReached: gone.upfront.reached },
+          probe,
+          seen: `a call of each tool gone since: left to the search ${JSON.stringify(gone.deferred)}; marked up front ${JSON.stringify(gone.upfront)}`,
+        },
+        "tools.changeFreshCall": {
+          value: { upfront: result(fresh.upfront, "probe_fresh_up"), searched: result(fresh.called, "probe_fresh"), keptNewField: result(fresh.kept, "probe_keep_up") && result(fresh.keptSearched, "probe_keep") },
+          probe,
+          seen: JSON.stringify(fresh),
+        },
+      };
+    } finally {
+      stand.close();
+      drop(cwd);
+      drop(home);
+      drop(notes);
+    }
+  },
+
   // Words steered into a running turn (`_session/steering`), as Filament sends words that interrupt, read for the raw
   // user message Claude Code says as it reads them: the room Filament makes at the person's line waits for it
   // (adapters/agents/acp/room-step.js `steered`), as Claude's adapter drops a steer that a cancel finds unread. With no

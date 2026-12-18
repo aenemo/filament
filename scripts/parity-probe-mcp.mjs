@@ -23,7 +23,24 @@ import { BINARY_KINDS, BINARY_RESULT, LONG_RESULT_CHARS, NAME_LENGTHS, ODD_NAMES
 const LIMITS = process.env.PROBE_MCP_LIMITS === "1";
 const TAILS = process.env.PROBE_MCP_NAME_TAILS === "1";
 const DIRECT = [{ name: "probe_direct", description: "Parity probe tool whose server's config asks it loaded up front. Returns PROBE-DIRECT-RESULT.", inputSchema: { type: "object", properties: {} } }];
-const TOOLS = LIMITS ? (process.env.PROBE_MCP_BULK_ONLY === "1" ? [] : limitTools({ tails: TAILS })) : process.env.PROBE_MCP_DIRECT === "1" ? DIRECT : [
+// Where PROBE_MCP_SET is 1 or 2, one of the two lists a change of tools moves between (the toolsMove probe): a tool in
+// both, its words and its schema's field each list's own, and one tool of each list alone; each of them once left to
+// the agent's tool search and once marked to load up front (`_up`).
+const SET = process.env.PROBE_MCP_SET === "1" || process.env.PROBE_MCP_SET === "2" ? process.env.PROBE_MCP_SET : null;
+/** @param {string} name @param {string} words @param {string} field @param {boolean} up */
+const setTool = (name, words, field, up) => ({
+  name,
+  description: `Parity probe tool ${words}. Returns PROBE-RESULT-${name}.`,
+  inputSchema: { type: "object", properties: field ? { [field]: { type: "string" } } : {} },
+  ...(up ? { _meta: { "anthropic/alwaysLoad": true } } : {}),
+});
+const MOVED = SET
+  ? ["", "_up"].flatMap((up) => [
+      setTool(`probe_keep${up}`, `kept across a change of tools, PROBE-KEEP-FORM-${SET}`, SET === "1" ? "first" : "second", !!up),
+      SET === "1" ? setTool(`probe_gone${up}`, "of the first list alone, PROBE-GONE-FORM", "", !!up) : setTool(`probe_fresh${up}`, "of the second list alone, PROBE-FRESH-FORM", "", !!up),
+    ])
+  : null;
+const TOOLS = LIMITS ? (process.env.PROBE_MCP_BULK_ONLY === "1" ? [] : limitTools({ tails: TAILS })) : process.env.PROBE_MCP_DIRECT === "1" ? DIRECT : MOVED || [
   { name: "probe_upfront", description: "Parity probe tool marked to load up front. Returns PROBE-UPFRONT-RESULT.", inputSchema: { type: "object", properties: {} }, _meta: { "anthropic/alwaysLoad": true } },
   { name: "probe_plain", description: "Parity probe tool with no loading mark. Returns PROBE-PLAIN-RESULT.", inputSchema: { type: "object", properties: {} } },
   {
@@ -120,6 +137,7 @@ function handle(msg, out) {
     } else if (name === "probe_upfront") out({ id: msg.id, result: said("PROBE-UPFRONT-RESULT") });
     else if (name === "probe_plain") out({ id: msg.id, result: said("PROBE-PLAIN-RESULT") });
     else if (name === "probe_direct" && TOOLS === DIRECT) out({ id: msg.id, result: said("PROBE-DIRECT-RESULT") });
+    else if (MOVED?.some((t) => t.name === name)) out({ id: msg.id, result: said(`PROBE-RESULT-${name}`) });
     else if (String(name).startsWith("probe_bulk_")) out({ id: msg.id, result: said("PROBE-BULK-RESULT") });
     else if (name === "probe_permit") out({ id: msg.id, result: said(JSON.stringify({ behavior: "deny", message: "PROBE-PERMIT-DENY: Filament's permission tool refused this." })) });
     else out({ id: msg.id, error: { code: -32601, message: `no tool ${name}` } });

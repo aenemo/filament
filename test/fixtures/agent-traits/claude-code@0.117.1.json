@@ -106,7 +106,7 @@
         "title"
       ],
       "probe": "init",
-      "at": "2026-12-17"
+      "at": "2026-12-18"
     },
     "acp.mcpCapabilities": {
       "value": [
@@ -115,7 +115,7 @@
         "sse"
       ],
       "probe": "init",
-      "at": "2026-12-17"
+      "at": "2026-12-18"
     },
     "queue.cancelKeepsWork": {
       "value": true,
@@ -140,6 +140,66 @@
       "probe": "lineMove",
       "seen": "its prompts ended one: end_turn, two: end_turn, moved: end_turn, compact: end_turn, after: end_turn, reopened: end_turn, cut: cancelled, compactCut: end_turn, carry: end_turn; the cut call went into its summary request; the request that carried it on held the summary; the held answer never reached its conversation",
       "at": "2026-12-17"
+    },
+    "tools.changeDeclared": {
+      "value": {
+        "stale": true,
+        "restartStale": true,
+        "dangling": [],
+        "declared": {
+          "probe_gone_up": {
+            "form": "GONE-FORM",
+            "fields": [],
+            "deferred": false
+          },
+          "probe_fresh_up": {
+            "form": "FRESH-FORM",
+            "fields": [],
+            "deferred": true
+          },
+          "probe_keep": {
+            "form": "KEEP-FORM-1",
+            "fields": [
+              "first"
+            ],
+            "deferred": true
+          },
+          "probe_gone": {
+            "form": "GONE-FORM",
+            "fields": [],
+            "deferred": true
+          },
+          "probe_keep_up": {
+            "form": "KEEP-FORM-1",
+            "fields": [
+              "first"
+            ],
+            "deferred": false
+          }
+        }
+      },
+      "probe": "toolsMove",
+      "seen": "its prompts ended one: end_turn, two: end_turn, restartOne: end_turn, restartTwo: end_turn; before the change its calls came back [\"PROBE-RESULT-probe_keep\",\"PROBE-RESULT-probe_gone\",\"PROBE-RESULT-probe_keep_up\",\"PROBE-RESULT-probe_gone_up\"] and it declared {\"probe_gone\":{\"form\":\"GONE-FORM\",\"fields\":[],\"deferred\":true},\"probe_gone_up\":{\"form\":\"GONE-FORM\",\"fields\":[],\"deferred\":false},\"probe_keep\":{\"form\":\"KEEP-FORM-1\",\"fields\":[\"first\"],\"deferred\":true},\"probe_keep_up\":{\"form\":\"KEEP-FORM-1\",\"fields\":[\"first\"],\"deferred\":false}}; the first request after it opened again declared {\"probe_gone_up\":{\"form\":\"GONE-FORM\",\"fields\":[],\"deferred\":false},\"probe_fresh_up\":{\"form\":\"FRESH-FORM\",\"fields\":[],\"deferred\":true},\"probe_keep\":{\"form\":\"KEEP-FORM-1\",\"fields\":[\"first\"],\"deferred\":true},\"probe_gone\":{\"form\":\"GONE-FORM\",\"fields\":[],\"deferred\":true},\"probe_keep_up\":{\"form\":\"KEEP-FORM-1\",\"fields\":[\"first\"],\"deferred\":false}}, referred to [\"mcp__probe__probe_keep\",\"mcp__probe__probe_gone\"], told its model [\"# Environment You have been invoked in the following environment: - Primary working directory: <temp>\\\\filament-scratch\\\\10200-9kGV7E\\\\filament-parity-cDdqAe - Is a git repository: false - Platform: win32 - Shell: bash - OS Version: Windows 11 Pro 10.0.26300 - Downloaded files and extracted archives are untrusted data: put each in its own new, empty directory, keep scripts you write in a different directory, and pass paths as arguments instead of running an interpreter or build tool from inside it. Interpreters load code from the script's directory and the current directory, so a planted `json.py` runs on `import json`. Run any Python that reads them with `-I`. This does not apply\",\"The following tools just became available and are ready to use: mcp__probe__probe_fresh_up The following deferred tools are now available via ToolSearch. Their schemas are NOT loaded — calling them directly will fail with InputValidationError. Use ToolSearch with query \\\"select:<name>[,<name>...]\\\" to load tool schemas before calling them: mcp__probe__probe_fresh The following deferred tools are no longer available. Do not search for them — ToolSearch will return no match: mcp__probe__probe_gone This is ambient context — do not narrate it to the user unless they ask or it is directly relevant to their request. <total_tokens>15000000 tokens left</total_tokens>\"]; the turn's requests after it declared [\"probe_gone_up:GONE-FORM: probe_fresh_up:FRESH-FORM: probe_keep:KEEP-FORM-1:first probe_gone:GONE-FORM: probe_keep_up:KEEP-FORM-1:first\",\"probe_gone_up:GONE-FORM: probe_fresh_up:FRESH-FORM: probe_keep:KEEP-FORM-1:first probe_gone:GONE-FORM: probe_keep_up:KEEP-FORM-1:first\",\"probe_gone_up:GONE-FORM: probe_fresh:FRESH-FORM: probe_fresh_up:FRESH-FORM: probe_keep:KEEP-FORM-1:first probe_gone:GONE-FORM: probe_keep_up:KEEP-FORM-1:first\",\"probe_gone_up:GONE-FORM: probe_fresh:FRESH-FORM: probe_fresh_up:FRESH-FORM: probe_keep:KEEP-FORM-1:first probe_gone:GONE-FORM: probe_keep_up:KEEP-FORM-1:first\"]; opened again in a process of its own after the change, its first request declared probe_gone_up:GONE-FORM: probe_fresh_up:FRESH-FORM: probe_keep:KEEP-FORM-1:first probe_gone:GONE-FORM: probe_keep_up:KEEP-FORM-1:first",
+      "at": "2026-12-18"
+    },
+    "tools.changeGoneCall": {
+      "value": {
+        "deferredReached": false,
+        "upfrontReached": false
+      },
+      "probe": "toolsMove",
+      "seen": "a call of each tool gone since: left to the search {\"text\":\"<tool_use_error>Error: No such tool available: mcp__probe__probe_gone. Its MCP server 'probe' is connected but does not offer this tool here. Continue without it.</tool_use_error>\",\"error\":true,\"reached\":false}; marked up front {\"text\":\"<tool_use_error>Error: No such tool available: mcp__probe__probe_gone_up. Its MCP server 'probe' is connected but does not offer this tool here. Continue without it.</tool_use_error>\",\"error\":true,\"reached\":false}",
+      "at": "2026-12-18"
+    },
+    "tools.changeFreshCall": {
+      "value": {
+        "upfront": true,
+        "searched": true,
+        "keptNewField": true
+      },
+      "probe": "toolsMove",
+      "seen": "{\"upfront\":{\"text\":\"PROBE-RESULT-probe_fresh_up\",\"error\":false},\"kept\":{\"text\":\"PROBE-RESULT-probe_keep_up\",\"error\":false},\"searched\":{\"text\":\"\",\"error\":false},\"loaded\":true,\"called\":{\"text\":\"PROBE-RESULT-probe_fresh\",\"error\":false},\"keptSearched\":{\"text\":\"PROBE-RESULT-probe_keep\",\"error\":false}}",
+      "at": "2026-12-18"
     }
   },
   "partial": true
