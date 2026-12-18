@@ -9,6 +9,7 @@ import { newGoal } from "../src/services/memory/goal.js";
 import { LETTER_WAKE_LINE } from "../src/app/sessions/wake.js";
 import { reply, signed, text, use, upgradeWorker, wireChat } from "./helpers/loop-wire.js";
 import { matrix } from "./helpers/loop-matrix.js";
+import { NODE } from "./helpers/runtime.js";
 
 // Keep the draw order stable so a failing seed can be replayed.
 function random(seed) {
@@ -29,7 +30,7 @@ const recovery = ["tool-start", "tool-end", "provider-error", "ask-fork", "ask-r
   "worker-summary", "worker-error", "worker-file", "rule", "parallel-fork"];
 const model = process.env.WALK_MODEL || "claude-fable-5-2";
 const fixture = fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url));
-const server = { name: "sample", command: process.versions.electron ? "node" : process.execPath, args: [fixture], load: "core" };
+const server = { name: "sample", command: NODE, args: [fixture], load: "core" };
 
 const system = b => typeof b.system === "string" ? b.system : b.system.map(p => p.text).join("\n");
 const hasTool = (b, name) => b.tools.some(t => t.name === name);

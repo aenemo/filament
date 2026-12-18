@@ -3,10 +3,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { invalidAt, signed, text, ticks, use, wireChat } from "./helpers/loop-wire.js";
+import { NODE } from "./helpers/runtime.js";
 
 const fixture = fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url));
 const server = (name, load = "core", echo = "echo") => ({
-  name, load, command: process.versions.electron ? "node" : process.execPath, args: [fixture, "--echo-name", echo],
+  name, load, command: NODE, args: [fixture, "--echo-name", echo],
 });
 const connectors = list => cfg => {
   cfg.sessions = { ...cfg.sessions, defaults: { plugins: { mcp: list() } } };

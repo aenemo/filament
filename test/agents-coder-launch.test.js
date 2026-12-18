@@ -34,6 +34,7 @@ import { askLine } from "../src/core/messages.js";
 import { FAKE_ACP_AGENT, FIXTURES, TEST_ENVIRONMENT, anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
 import { besideIn } from "./helpers/fake-calls.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const root = tmpdir();
 /** @type {import("../src/app/agent/tools.js").Askable[]} */
@@ -566,7 +567,7 @@ describe("through the app", () => {
           name: id,
           type: "acp",
           enabled: true,
-          acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(logs, "calls.jsonl"), FAKE_ACP_LOG: join(logs, "prompts.jsonl"), ...env }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" },
+          acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(logs, "calls.jsonl"), FAKE_ACP_LOG: join(logs, "prompts.jsonl"), ...env }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" },
         });
         // `cli` as Claude's adapter is: its system prompt takes Filament's words. `plain` has no such channel.
         const CLI = agent("cli", { FAKE_ACP_CLAUDE: "1", FAKE_ACP_MCP_CAPS: "http", FAKE_ACP_SESSION_CAPS: "resume,close" });
@@ -1000,7 +1001,7 @@ describe("the tool through Codex and through Cursor's SDK", () => {
   test("Codex: the thread's developer instructions say it, Filament's server rides its config with the tool, and a changed offer opens the thread again", async () => {
     const bridge = new CodexBridge({ log: () => {}, stateFile: join(dir, "codex-sessions.json") });
     bridge.agentTools = tools;
-    const up = { id: "cx", name: "cx", type: "codex", acp: { command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: join(dir, "cx.jsonl") }, cwdDefault: dir, permissions: "allow-all" } };
+    const up = { id: "cx", name: "cx", type: "codex", acp: { command: NODE, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: join(dir, "cx.jsonl") }, cwdDefault: dir, permissions: "allow-all" } };
     const heard = (/** @type {string} */ method) => lines(join(dir, "cx.jsonl")).filter((m) => m.method === method);
     const said = () => heard("turn/start").at(-1)?.params.input[0].text;
     /** What Filament said beside the newest prompt. */
@@ -1073,7 +1074,7 @@ describe("the tool through Codex and through Cursor's SDK", () => {
     // Filament's commands, which a sub-agent's background_command runs (agent-tools.js `runsCommands`).
     const subTools = createAgentTools({ memory: null, memoryToolsOn: () => false, graphs: () => null, turns: createAgentTurns(), subagents: () => ({ offer: () => now, asks: () => now.asks }), commands: /** @type {any} */ ({}) });
     bridge.agentTools = subTools;
-    const up = { id: "cx", name: "cx", type: "codex", acp: { command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: join(dir, "cx-sub.jsonl") }, cwdDefault: dir, permissions: "allow-all" } };
+    const up = { id: "cx", name: "cx", type: "codex", acp: { command: NODE, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: join(dir, "cx-sub.jsonl") }, cwdDefault: dir, permissions: "allow-all" } };
     const body = { model: "m", max_tokens: 100, messages: [{ role: "user", content: "map the folder" }] };
     try {
       await bridge.run({ upstream: up, modelId: "gpt-6-astra", format: "anthropic", body, conversationId: "sub", onEvent: () => {}, mcpBase: MCP_BASE, context: agentContext({ format: "anthropic", body, graph: false }), toolsAt: { chain: "c1", turn: "t1", graph: false, team: false, launch: "", by: { id: "lead-run", exchange: 1 } } });
@@ -1098,7 +1099,7 @@ describe("the tool through Codex and through Cursor's SDK", () => {
     const bridge = new CodexBridge({ log: () => {}, stateFile: join(dir, "codex-off-sessions.json") });
     bridge.agentTools = tools;
     const calls = join(dir, "cx-off.jsonl");
-    const up = { id: "cx", name: "cx", type: "codex", acp: { command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: calls }, cwdDefault: dir, permissions: "allow-all" } };
+    const up = { id: "cx", name: "cx", type: "codex", acp: { command: NODE, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: calls }, cwdDefault: dir, permissions: "allow-all" } };
     const heard = (/** @type {string} */ method) => lines(calls).filter((m) => m.method === method);
     const run = async (/** @type {string} */ text, /** @type {string[]} */ off) => {
       const body = { model: "m", max_tokens: 100, messages: [{ role: "user", content: text }] };

@@ -24,6 +24,7 @@ import { agentHeld, agentLine, agentWay, hadSession, seedRoom } from "../src/app
 import { AGENT_CACHE_MS, cacheClock, idleWords, resumeWords } from "../src/app/sessions/cache-clock.js";
 import { postTurn, setInboundKey } from "../src/ui/harness/lib/api.js";
 import { KNOBS } from "../src/services/session-settings.js";
+import { NODE } from "./helpers/runtime.js";
 
 const quiet = () => {};
 /** JSON lines of a file, oldest first. @param {string} file */
@@ -253,7 +254,7 @@ describe("an ACP agent's session (AC5-1)", () => {
     id: "ag",
     name: "ag",
     type: "acp",
-    acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(dir, "acp-calls.jsonl"), FAKE_ACP_LOG: join(dir, "acp-prompts.jsonl"), FAKE_ACP_SESSION_CAPS: "resume,close", FAKE_ACP_ALLOW_LOAD: "1" }, cwdDefault: dir, permissions: "allow-all" },
+    acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(dir, "acp-calls.jsonl"), FAKE_ACP_LOG: join(dir, "acp-prompts.jsonl"), FAKE_ACP_SESSION_CAPS: "resume,close", FAKE_ACP_ALLOW_LOAD: "1" }, cwdDefault: dir, permissions: "allow-all" },
   });
   before(() => {
     bridge = new AcpBridge(/** @type {any} */ ({ log: quiet, stateFile: state() }));
@@ -373,7 +374,7 @@ describe("an ACP agent's session (AC5-1)", () => {
 describe("Codex's thread (AC5-1)", () => {
   /** @type {CodexBridge} */ let bridge;
   const heard = (/** @type {string} */ method) => lines(join(dir, "codex.jsonl")).filter((m) => m.method === method);
-  const up = { id: "cx", name: "cx", type: "codex", acp: { command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: join(dir, "codex.jsonl") }, cwdDefault: dir, permissions: "allow-all" } };
+  const up = { id: "cx", name: "cx", type: "codex", acp: { command: NODE, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: join(dir, "codex.jsonl") }, cwdDefault: dir, permissions: "allow-all" } };
   before(() => {
     bridge = new CodexBridge({ log: quiet, stateFile: join(dir, "codex-sessions.json") });
   });
@@ -471,7 +472,7 @@ describe("through the app: Compact now, then the next message (AC5-1)", () => {
     shim = await startApp({
       configure: (cfg) => {
         cfg.upstreams = [
-          { id: "ag", name: "ag", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, "calls.jsonl"), FAKE_ACP_LOG: join(root, "prompts.jsonl"), FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
+          { id: "ag", name: "ag", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, "calls.jsonl"), FAKE_ACP_LOG: join(root, "prompts.jsonl"), FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true, pricing: { "m-1": { input: 1, output: 1, contextTokens: 200000 } } },
         ];
         cfg.routes = [

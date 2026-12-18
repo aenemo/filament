@@ -13,12 +13,13 @@ import { fileURLToPath } from "node:url";
 import { startApp, anthropicReply } from "./helpers/app.js";
 import { countedUpstream } from "./helpers/counted-upstream.js";
 import { removeDirs } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url));
 // Their tools ride every request in full (E49: load core); a server on demand weighs its names (mcp-on-demand.test.js).
-const NOTES = { name: "notes", command: process.execPath, args: [FIXTURE], load: "core" };
+const NOTES = { name: "notes", command: NODE, args: [FIXTURE], load: "core" };
 /** The same tools under a long name: every tool's name is longer, so they weigh more. */
-const PAD = { name: "pad-with-a-much-longer-name", command: process.execPath, args: [FIXTURE], load: "core" };
+const PAD = { name: "pad-with-a-much-longer-name", command: NODE, args: [FIXTURE], load: "core" };
 const WINDOW = 200000;
 /** @type {string} */ let root;
 /** @type {any} */ let up;

@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { sidecarEnv } from "../src/adapters/sidecar/client.js";
 import { engineState, EMBEDDING_MODEL } from "../src/memory-install.js";
 import { world } from "./fixtures/memory-world.mjs";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-sidecar.mjs", import.meta.url));
 const MULTI = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2";
@@ -46,7 +47,7 @@ test("a store's vectors are made again once a model: none recorded, then another
     // A release's bundle changed the model: the restart's engine runs another one.
     const state = join(w.dir, "fake-state.json");
     const log = join(w.dir, "sidecar-ops.jsonl");
-    process.env.FILAMENT_MEMORY_SIDECAR = JSON.stringify({ command: process.execPath, args: [FAKE], env: { FAKE_SIDECAR_STATE: state, FAKE_SIDECAR_LOG: log, MNEMOSYNE_EMBEDDING_MODEL: MULTI } });
+    process.env.FILAMENT_MEMORY_SIDECAR = JSON.stringify({ command: NODE, args: [FAKE], env: { FAKE_SIDECAR_STATE: state, FAKE_SIDECAR_LOG: log, MNEMOSYNE_EMBEDDING_MODEL: MULTI } });
     try {
       w.svc.start();
     } finally {

@@ -25,6 +25,7 @@ import { pressClass } from "../src/http/admin/press.js";
 import { startApp, fakeUpstream } from "./helpers/app.js";
 import { stubDocument } from "./helpers/dom-stub.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const g = /** @type {any} */ (globalThis);
 /** The modules as a test reads what they may not have yet. */
@@ -289,7 +290,7 @@ describe("in a real Filament: the sheet's read, and the press that is of it", ()
   const kept = (id) => /** @type {any} */ (shim.app).spaces.get(project).routines.find((/** @type {any} */ x) => x.id === id);
 
   test("GET …/script answers the seal and the files, ?file= one of them alone; it is a read, not a press", async () => {
-    const w = propose({ title: "Mentions", text: "", trigger: { kind: "script", command: [process.execPath, "scripts/two.mjs"], everyMin: 5 }, wakes: "you" });
+    const w = propose({ title: "Mentions", text: "", trigger: { kind: "script", command: [NODE, "scripts/two.mjs"], everyMin: 5 }, wakes: "you" });
     const path = `${at()}/routines/${encodeURIComponent(w.id)}/script`;
     const read = await shim.api(path);
     assert.equal(read.status, 200, await read.clone().text());
@@ -309,7 +310,7 @@ describe("in a real Filament: the sheet's read, and the press that is of it", ()
   });
 
   test("Switch on is of the seal: none is refused, another's switches nothing on and says which file moved, the sheet's own pins the bytes", async () => {
-    const w = propose({ title: "Sealed", text: "", trigger: { kind: "script", command: [process.execPath, "scripts/two.mjs"], everyMin: 5 }, wakes: "you" });
+    const w = propose({ title: "Sealed", text: "", trigger: { kind: "script", command: [NODE, "scripts/two.mjs"], everyMin: 5 }, wakes: "you" });
     const path = `${at()}/routines/${encodeURIComponent(w.id)}`;
     const { seal } = await (await shim.api(`${path}/script`)).json();
     // An old page's press, with no seal: nothing is approved unseen.

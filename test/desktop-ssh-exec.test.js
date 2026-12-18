@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BEGAN, ENDED, KILL_GRACE_MS, OUTPUT_MAX, PROBE_PS, PROBE_SH, PS_LINE_MAX, SCRIPT_MAX, batchArgs, clixmlWords, commandOf, execWords, jsonIn, platformOf, probeSsh, psQuote, runEither, runSsh, shQuote, sshTerminal } from "../desktop/lib/ssh-exec.js";
 import { sshOwn } from "../desktop/lib/ssh-route.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** What a marked script for sh says around its command: that it began, then the command in a shell of its own, then its end and code — each with the run's mark. @param {string} m */
 const shHead = (m) => `printf '%s\\n' ${BEGAN}-${m} >&2\n(\n`;
@@ -289,7 +290,7 @@ else fail("unknown command " + script + "\n", 127);
   /** ssh, as the fake: the app's own arguments after its folder. */
   const spawn = (/** @type {string} */ _file, /** @type {string[]} */ args, /** @type {any} */ o) => {
     started.push(args);
-    return spawnChild(process.execPath, [fake, dir, ...args], o);
+    return spawnChild(NODE, [fake, dir, ...args], o);
   };
 
   test("a command there: its output and code come back; a secret goes on its standard input, never in its words", async () => {
@@ -474,7 +475,7 @@ else fail("unknown command " + script + "\n", 127);
     const ps = (said, code) => (/** @type {string} */ _f, /** @type {string[]} */ args, /** @type {any} */ o) => {
       const script = Buffer.from(/** @type {string} */ (args.at(-1)).split(" ").at(-1) || "", "base64").toString("utf16le");
       const mark = /began-([0-9a-f]+)/.exec(script)?.[1];
-      return spawnChild(process.execPath, ["-e", `process.stderr.write(${JSON.stringify(said)}.replace(/MARK/g, ${JSON.stringify(mark)}));process.exit(${code})`], o);
+      return spawnChild(NODE, ["-e", `process.stderr.write(${JSON.stringify(said)}.replace(/MARK/g, ${JSON.stringify(mark)}));process.exit(${code})`], o);
     };
     const what = /** @type {const} */ ({ script: "x", shell: "powershell" });
     const own = await runSsh("winbox", what, { spawn: ps(`${BEGAN}-MARK\r\nnope\r\n${ENDED}-MARK 4\r\n`, 4) });

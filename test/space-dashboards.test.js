@@ -51,6 +51,7 @@ import { backOf, barOf, commandWords, faultsOf, footOf, keepLines, pressWords, r
 import { changeWords, fixWords } from "../src/ui/harness/space/dashboards.js";
 import { agoWords as ysAgoWords, asOfWords as ysAsOfWords } from "../src/ui/harness/lib/your-space.js";
 import { until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const MIN = 60_000;
 const dirs = /** @type {string[]} */ ([]);
@@ -707,14 +708,14 @@ describe("a command run as a source", () => {
   writeFileSync(join(dir, "cwd.mjs"), "console.log(JSON.stringify([{ at: process.cwd() }]));\n");
   // (fails before: yes — nothing ran one)
   test("its output, in its folder, no shell; a failure in words: its exit and last lines, not found, too much", async () => {
-    assert.deepEqual(await runCommand([process.execPath, "ok.mjs"], dir), { ok: true, out: '[{"a":1},{"a":2}]\n' });
-    const cwd = await runCommand([process.execPath, "cwd.mjs"], dir);
+    assert.deepEqual(await runCommand([NODE, "ok.mjs"], dir), { ok: true, out: '[{"a":1},{"a":2}]\n' });
+    const cwd = await runCommand([NODE, "cwd.mjs"], dir);
     assert.ok(cwd.ok && JSON.parse(cwd.out)[0].at.toLowerCase() === dir.toLowerCase(), "run in the folder given");
-    const fail = await runCommand([process.execPath, "fail.mjs"], dir);
-    assert.deepEqual(fail, { ok: false, error: `${process.execPath} exited 2: first · You are not signed in` });
+    const fail = await runCommand([NODE, "fail.mjs"], dir);
+    assert.deepEqual(fail, { ok: false, error: `${NODE} exited 2: first · You are not signed in` });
     assert.deepEqual(await runCommand(["filament-no-such-program-x9"], dir), { ok: false, error: "filament-no-such-program-x9 was not found on this computer" });
-    assert.deepEqual(await runCommand([process.execPath, "big.mjs"], dir), { ok: false, error: "it said more than 1 MB" });
-    const shell = await runCommand([process.execPath, "ok.mjs", "&&", "echo", "hi"], dir);
+    assert.deepEqual(await runCommand([NODE, "big.mjs"], dir), { ok: false, error: "it said more than 1 MB" });
+    const shell = await runCommand([NODE, "ok.mjs", "&&", "echo", "hi"], dir);
     assert.ok(shell.ok && !shell.out.includes("hi"), "&& is an argument, not a shell's");
   });
 
@@ -724,12 +725,12 @@ describe("a command run as a source", () => {
     writeFileSync(join(dir, "slow.mjs"), "setTimeout(() => console.log('[]'), 30_000);\n");
     const stop = new AbortController();
     const from = Date.now();
-    const going = runCommand([process.execPath, "slow.mjs"], dir, stop.signal);
+    const going = runCommand([NODE, "slow.mjs"], dir, stop.signal);
     await new Promise((r) => setTimeout(r, 200));
     stop.abort();
     assert.deepEqual(await going, { ok: false, error: "it was stopped" });
     assert.ok(Date.now() - from < 20_000, "ended at once, not when it finished");
-    assert.deepEqual(await runCommand([process.execPath, "ok.mjs"], dir, AbortSignal.abort()), { ok: false, error: "it was stopped" }, "stopped before it ran");
+    assert.deepEqual(await runCommand([NODE, "ok.mjs"], dir, AbortSignal.abort()), { ok: false, error: "it was stopped" }, "stopped before it ran");
   });
 });
 
@@ -977,12 +978,12 @@ describe("a button's command run", () => {
   writeFileSync(join(dir, "wait.mjs"), "setInterval(() => {}, 1000);\n");
   // (fails before: yes — nothing ran one)
   test("what it said, both streams; a failure in words; no clock on it — it runs until it ends, or is stopped", async () => {
-    const ok = await runActionCommand([process.execPath, "ok.mjs", "3f2a"], dir);
+    const ok = await runActionCommand([NODE, "ok.mjs", "3f2a"], dir);
     assert.ok(ok.ok && ["Rolling back", "warn: slow", "Rolled back to 3f2a"].every((l) => ok.said.includes(l)), ok.said);
-    assert.deepEqual(await runActionCommand([process.execPath, "fail.mjs"], dir), { ok: false, error: `${process.execPath} exited 3: Version not found`, said: "Version not found\n" });
+    assert.deepEqual(await runActionCommand([NODE, "fail.mjs"], dir), { ok: false, error: `${NODE} exited 3: Version not found`, said: "Version not found\n" });
     assert.deepEqual(await runActionCommand(["filament-no-such-program-x9"], dir), { ok: false, error: "filament-no-such-program-x9 was not found on this computer", said: "" });
     const abort = new AbortController();
-    const going = runActionCommand([process.execPath, "wait.mjs"], dir, abort.signal);
+    const going = runActionCommand([NODE, "wait.mjs"], dir, abort.signal);
     await new Promise((r) => setTimeout(r, 200));
     abort.abort();
     const stopped = await going;

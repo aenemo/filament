@@ -17,6 +17,7 @@ import { LocalHands } from "../src/adapters/tools/local-hands.js";
 import { runHook } from "../src/app/agent/hooks.js";
 import { MemoryEngine } from "../src/memory-engine.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const WIN = process.platform === "win32";
 const ONLY_WIN = { skip: !WIN && "taskkill is Windows'" };
@@ -72,7 +73,7 @@ const refusingTaskkill = (t) => {
  */
 const hangingTaskkill = (t) => {
   const dir = mkdtempSync(join(tmpdir(), "filament-killtree-hang-"));
-  copyFileSync(process.execPath, join(dir, "taskkill.exe"));
+  copyFileSync(NODE, join(dir, "taskkill.exe"));
   const pidFile = join(dir, "pid");
   const wait = join(dir, "wait.cjs");
   writeFileSync(wait, `require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000);`);
@@ -94,7 +95,7 @@ const hangingTaskkill = (t) => {
 /** A running parent and the process it started. @param {import("node:test").TestContext} t */
 const family = async (t) => {
   const file = join(scratch(t), "pid");
-  const parent = spawn(process.execPath, ["-e", PARENT, file], { stdio: "ignore", windowsHide: true });
+  const parent = spawn(NODE, ["-e", PARENT, file], { stdio: "ignore", windowsHide: true });
   const kid = Number(await until(() => existsSync(file) && readFileSync(file, "utf8"), "the parent to start its child"));
   t.after(() => {
     for (const pid of [parent.pid, kid]) if (pid && alive(pid)) process.kill(pid);
@@ -252,7 +253,7 @@ test("a terminal whose tree taskkill could not end has its shell killed, and the
   const hands = new LocalHands({ log: (level, msg) => lines.push(`${level} ${msg}`) });
   /** @type {any} */
   const term = { output: "", exit: null };
-  const ran = hands.runTerminal(/** @type {any} */ ({ command: process.execPath, args: ["-e", "setTimeout(()=>{},60000)"], cwd: scratch(t) }), term);
+  const ran = hands.runTerminal(/** @type {any} */ ({ command: NODE, args: ["-e", "setTimeout(()=>{},60000)"], cwd: scratch(t) }), term);
   const pid = Number(term.child.pid);
   t.after(() => {
     if (alive(pid)) process.kill(pid);
@@ -272,7 +273,7 @@ test("memory's engine is ended by its tree while it still runs; a taskkill that 
   refusingTaskkill(t);
   /** @type {string[]} */
   const lines = [];
-  const e = new MemoryEngine(/** @type {any} */ ({ command: process.execPath, args: [FAKE_ENGINE], env: { FAKE_SIDECAR_HANG_ON: "get" }, writeConfig: false, log: (/** @type {string} */ level, /** @type {string} */ msg) => lines.push(`${level} ${msg}`) }));
+  const e = new MemoryEngine(/** @type {any} */ ({ command: NODE, args: [FAKE_ENGINE], env: { FAKE_SIDECAR_HANG_ON: "get" }, writeConfig: false, log: (/** @type {string} */ level, /** @type {string} */ msg) => lines.push(`${level} ${msg}`) }));
   t.after(() => e.stop());
   await e.ensure();
   const pid = Number(e.status().pid);

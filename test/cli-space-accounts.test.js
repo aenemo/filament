@@ -15,6 +15,7 @@ import { runSpace } from "../src/cli/space-tools.js";
 import { routineFields } from "../src/core/routines.js";
 import { FAKE_ACP_AGENT, FIXTURES, fakeUpstream, startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 describe("filament agents account and filament space, against a running Filament", () => {
   /** @type {string} */
@@ -31,13 +32,13 @@ describe("filament agents account and filament space, against a running Filament
     for (const d of ["proj", "bin", "default-home"]) mkdirSync(join(root, d));
     // Claude's adapter, as the fake plays it, under the name detection knows it by.
     const exe = join(root, "bin", process.platform === "win32" ? "claude-agent-acp.exe" : "claude-agent-acp");
-    if (process.platform === "win32") copyFileSync(process.execPath, exe);
-    else symlinkSync(process.execPath, exe);
+    if (process.platform === "win32") copyFileSync(NODE, exe);
+    else symlinkSync(NODE, exe);
     up = await fakeUpstream(() => undefined);
     shim = await startApp({
       configure: (cfg) => {
         cfg.upstreams = [
-          { id: "codex", name: "Codex", type: "codex", enabled: true, acp: { command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], cwdDefault: projDir } },
+          { id: "codex", name: "Codex", type: "codex", enabled: true, acp: { command: NODE, args: [join(FIXTURES, "fake-codex-app-server.mjs")], cwdDefault: projDir } },
           { id: "claude-code", name: "Claude Code (agent via ACP)", type: "acp", acp: { command: exe, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_HOME_LOGIN: "1", CLAUDE_CONFIG_DIR: join(root, "default-home"), MY_SERVICE_TOKEN: "tok-default", MAX_THINKING_TOKENS: "32000" }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
         ];

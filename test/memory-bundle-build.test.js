@@ -14,6 +14,7 @@ import { basename, dirname, join } from "node:path";
 import { buildBundle, findIdentity, machOType, runTool, signArchives, signMachO, signWheel } from "../scripts/build-memory-bundle.mjs";
 import { installEngine, readBundle, engineDir, DEFAULT_VERSION } from "../src/adapters/sidecar/install.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { NODE } from "./helpers/runtime.js";
 
 const WIN = process.platform === "win32";
 const UV = WIN ? "uv.exe" : "uv";
@@ -396,11 +397,11 @@ test("the proof takes only an install from the bundle; --keep leaves a failed bu
 test("the build's runner: a tool's output, its lines as they come, and a failure with its last lines", async () => {
   /** @type {string[]} */
   const heard = [];
-  const r = await runTool(process.execPath, ["-e", "console.log('one'); console.log('two')"], { env: { FILAMENT_BUILD_TEST: "1" }, onLine: (l) => heard.push(l) });
+  const r = await runTool(NODE, ["-e", "console.log('one'); console.log('two')"], { env: { FILAMENT_BUILD_TEST: "1" }, onLine: (l) => heard.push(l) });
   assert.equal(r.stdout.replace(/\r\n/g, "\n"), "one\ntwo\n");
   assert.deepEqual(heard, ["one", "two"]);
-  assert.equal((await runTool(process.execPath, ["-e", "console.log(process.env.FILAMENT_BUILD_TEST)"], { env: { FILAMENT_BUILD_TEST: "seen" } })).stdout.trim(), "seen");
-  await assert.rejects(runTool(process.execPath, ["-e", "console.error('it broke'); process.exit(3)"]), (/** @type {any} */ e) => /exited with code 3/.test(e.message) && /it broke/.test(e.message));
+  assert.equal((await runTool(NODE, ["-e", "console.log(process.env.FILAMENT_BUILD_TEST)"], { env: { FILAMENT_BUILD_TEST: "seen" } })).stdout.trim(), "seen");
+  await assert.rejects(runTool(NODE, ["-e", "console.error('it broke'); process.exit(3)"]), (/** @type {any} */ e) => /exited with code 3/.test(e.message) && /it broke/.test(e.message));
   await assert.rejects(runTool(join(tmpdir(), "no-such-tool-filament"), []), /could not start/);
 });
 

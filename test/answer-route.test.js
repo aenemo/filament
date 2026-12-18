@@ -19,6 +19,7 @@ import { startTwoMachines } from "./helpers/two-machines.js";
 import { pinnedFetch } from "../src/services/machines/pinned.js";
 import { runCli } from "../src/cli/main.js";
 import { EXIT } from "../src/cli/client.js";
+import { NODE } from "./helpers/runtime.js";
 
 const JSON_TYPE = { "content-type": "application/json" };
 const toolUse = (/** @type {string} */ id, /** @type {string} */ name, /** @type {any} */ input) => ({ type: "tool_use", id, name, input });
@@ -52,7 +53,7 @@ const brain = (slow) => async (call) => {
 const configure = (cfg, url, root) => {
   cfg.upstreams = [
     { id: "m", name: "m", type: "anthropic", baseUrl: url, apiKey: "s", enabled: true },
-    { id: "coder", name: "coder", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: {}, cwdDefault: root, permissions: "allow-all", hints: false } },
+    { id: "coder", name: "coder", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: {}, cwdDefault: root, permissions: "allow-all", hints: false } },
   ];
   cfg.routes = [
     { match: "brain-*", upstream: "m", upstreamModel: "{model}", enabled: true },

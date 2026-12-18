@@ -21,6 +21,7 @@ import { createRoomStep } from "../src/adapters/agents/acp/room-step.js";
 import { COMPACTION_HEADER, LINE_HEADER } from "../src/adapters/agents/compactions.js";
 import { carryOnParts, roomWords } from "../src/core/relay-words.js";
 import { confirmedOf } from "../src/core/catalogues.js";
+import { NODE } from "./helpers/runtime.js";
 
 const quiet = () => {};
 /** JSON lines of a file, oldest first. @param {string} file */
@@ -44,7 +45,7 @@ const programNamed = (root, name) => {
     writeFileSync(join(dir, `${name}.cmd`), `@"%~dp0\\node.exe" "%dp0%\\fake-acp-agent.mjs" %*\r\n`);
     return join(dir, `${name}.cmd`);
   }
-  writeFileSync(join(dir, name), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_ACP_AGENT}" "$@"\n`);
+  writeFileSync(join(dir, name), `#!/bin/sh\nexec "${NODE}" "${FAKE_ACP_AGENT}" "$@"\n`);
   chmodSync(join(dir, name), 0o755);
   return join(dir, name);
 };
@@ -291,7 +292,7 @@ describe("Claude Code's turn, its line moved under what it holds", () => {
   test("no room while the line stands over what it holds, nor for an agent whose cancel is not known to keep its work", async () => {
     await stepped(up("over"), { line: 170_000, moveTo: 160_000, chat: "over" });
     assert.deepEqual(prompts("over"), ["~steps ~holds 150000"]);
-    const plain = await stepped(up("plain", {}, process.execPath), { line: 170_000, moveTo: 80_000, chat: "plain" });
+    const plain = await stepped(up("plain", {}, NODE), { line: 170_000, moveTo: 80_000, chat: "plain" });
     assert.deepEqual(prompts("plain"), ["~steps ~holds 150000"], "an agent of another name runs on past the line");
     assert.equal(plain.out.point?.step, undefined);
     const older = await stepped(up("older", { FAKE_ACP_CLAUDE_VERSION: "0.92.0" }), { line: 170_000, moveTo: 80_000, chat: "older" });

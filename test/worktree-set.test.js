@@ -14,6 +14,7 @@ import { planWorktreeSet } from "../src/adapters/git/worktree-set.js";
 import { endBatch, openBatch } from "../src/adapters/git/worktree.js";
 import { createWorktreeSets } from "../src/app/worktree-sets.js";
 import { worktreeFolders } from "../src/app/worktree-folders.js";
+import { NODE } from "./helpers/runtime.js";
 
 const base = realpathSync.native(mkdtempSync(join(tmpdir(), "filament-set-")));
 after(() => removeDirs(base));
@@ -441,7 +442,7 @@ test("set apply recovers after a process exit and retries only the unresolved fi
     const sets = createWorktreeSets({ memory: { archive }, config: { get: () => (${JSON.stringify(config.get())}) }, inUse: () => null });
     await sets.applyWorker(${JSON.stringify(set)}, "builder", ${JSON.stringify(run.id)}, ${JSON.stringify(run.root)});
   `);
-  const child = spawnSync(process.execPath, [script], { encoding: "utf8", windowsHide: true, timeout: 30000 });
+  const child = spawnSync(NODE, [script], { encoding: "utf8", windowsHide: true, timeout: 30000 });
   assert.equal(child.status, 73, child.stderr || String(child.error));
   const paths = set.members.map((m) => join(m.repo, "file.txt"));
   const read = () => paths.map((p) => readFileSync(p, "utf8"));
@@ -727,7 +728,7 @@ test("a second process can recover a Git record made just before the creator exi
     const sets = createWorktreeSets({ memory: { archive }, config: { get: () => (${JSON.stringify(f.config.get())}) }, inUse: () => null });
     await sets.create(${JSON.stringify(plan)}, "interrupted");
   `);
-  const child = spawnSync(process.execPath, [script], { encoding: "utf8", windowsHide: true, timeout: 30000 });
+  const child = spawnSync(NODE, [script], { encoding: "utf8", windowsHide: true, timeout: 30000 });
   assert.equal(child.status, 73, child.stderr || String(child.error));
   const archive = new Archive({ file: db });
   t.after(() => archive.close());

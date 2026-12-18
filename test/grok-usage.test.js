@@ -22,6 +22,7 @@ import { createAgentAccounts } from "../src/services/agent-accounts.js";
 import { checkWords, notYetWords } from "../src/ui/lib/accounts.js";
 import { FIXTURES, copyFakeAcp, startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const WEEK_MINS = 7 * 24 * 60;
 const MONTH_MINS = 30 * 24 * 60;
@@ -45,7 +46,7 @@ const programNamed = (root, name) => {
     writeFileSync(join(dir, `${name}.cmd`), `@"%~dp0\\node.exe" "%dp0%\\fake-acp-agent.mjs" %*\r\n`);
     return join(dir, `${name}.cmd`);
   }
-  writeFileSync(join(dir, name), `#!/bin/sh\nexec "${process.execPath}" "${join(FIXTURES, "fake-acp-agent.mjs")}" "$@"\n`);
+  writeFileSync(join(dir, name), `#!/bin/sh\nexec "${NODE}" "${join(FIXTURES, "fake-acp-agent.mjs")}" "$@"\n`);
   chmodSync(join(dir, name), 0o755);
   return join(dir, name);
 };

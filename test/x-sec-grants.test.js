@@ -25,6 +25,7 @@ import { createDevices, GRANTS } from "../src/services/devices.js";
 import { execRoutes } from "../src/http/admin/exec.js";
 import { createRouter } from "../src/http/router.js";
 import { renderRemote, GRANT_ROWS } from "../src/ui/harness/settings/remote.js";
+import { NODE } from "./helpers/runtime.js";
 
 const JSON_TYPE = { "content-type": "application/json" };
 /** Filament's own loop on the model: a chat's tools and asks are its. */
@@ -183,7 +184,7 @@ describe("another machine's agents' chats, under this machine's switches for the
         configure: (cfg) => {
           cfg.upstreams = [
             { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
-            { id: "cc", name: "Claude Code", type: "acp", acp: { command: process.execPath, args: [wrapper], env: { FAKE_ACP_CLAUDE: "1" }, cwdDefault: project, permissions: "allow-all", hints: false } },
+            { id: "cc", name: "Claude Code", type: "acp", acp: { command: NODE, args: [wrapper], env: { FAKE_ACP_CLAUDE: "1" }, cwdDefault: project, permissions: "allow-all", hints: false } },
           ];
           cfg.routes = [
             { match: "m-*", upstream: "m", upstreamModel: "{model}", enabled: true },

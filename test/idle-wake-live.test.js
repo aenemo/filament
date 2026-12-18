@@ -18,6 +18,7 @@ import { ANY_WAKE_LINE, IDLE_WAKE_LINE, WAKE_LINE } from "../src/app/sessions/wa
 import { endChatShells, startCommandShell } from "../src/adapters/tools/hands.js";
 import { transcriptTurns } from "../src/ui/harness/conversation/history.js";
 import { deliveredWords } from "../src/ui/harness/conversation/turn.js";
+import { NODE } from "./helpers/runtime.js";
 
 const MINUTE_MS = 400;
 /** A coding agent as Claude Code's SDK speaks: `~wake` ends a background task of its own after its turn, and it goes on. */
@@ -74,7 +75,7 @@ before(async () => {
     configure: (cfg) => {
       cfg.upstreams = [
         { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
-        { id: "claude", name: "Claude Code", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_CLAUDE: "1" }, cwdDefault: root, permissions: "allow-all", hints: false } },
+        { id: "claude", name: "Claude Code", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_CLAUDE: "1" }, cwdDefault: root, permissions: "allow-all", hints: false } },
       ];
       cfg.routes = [
         { match: "m-*", upstream: "m", upstreamModel: "{model}", enabled: true },

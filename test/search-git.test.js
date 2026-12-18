@@ -16,6 +16,7 @@ import { gitProgram } from "../src/adapters/git/snapshot.js";
 import { SPAWN_CHANNEL } from "../src/adapters/git/spawn-pool.js";
 import { searchNames } from "../src/adapters/tools/workspace.js";
 import { gitFaultsHere } from "./helpers/git-fault.js";
+import { SELF, selfEnv } from "./helpers/runtime.js";
 
 /** Git calls answered otherwise in this process, armed before the pool starts its first thread. */
 const armed = gitFaultsHere();
@@ -102,7 +103,7 @@ test("a git that could not run says so in its own words, never as git refusing t
   const script = `const { searchNames } = await import(${JSON.stringify(url)}); try { await searchNames(${JSON.stringify(dir)}, ""); process.stdout.write("listed"); } catch (e) { process.stdout.write(String(e?.message || e)); }`;
   // The temp folder gone, where the pool's threads write what git says: git cannot run there.
   const nowhere = join(dir, "no-such-folder");
-  const out = execFileSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", env: { ...process.env, TEMP: nowhere, TMP: nowhere, TMPDIR: nowhere }, windowsHide: true });
+  const out = execFileSync(SELF, ["--input-type=module", "-e", script], { encoding: "utf8", env: selfEnv({ ...process.env, TEMP: nowhere, TMP: nowhere, TMPDIR: nowhere }), windowsHide: true });
   assert.match(out, /^git ls-files could not run \(the files the process's output goes to could not be made/);
   assert.doesNotMatch(out, /git refuses/);
 });

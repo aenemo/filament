@@ -7,6 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { SELF, selfEnv } from "./helpers/runtime.js";
 
 const url = (/** @type {string} */ p) => JSON.stringify(new URL(p, import.meta.url).href);
 
@@ -15,13 +16,13 @@ const url = (/** @type {string} */ p) => JSON.stringify(new URL(p, import.meta.u
  * `collect()` collects it. Its last line, read as JSON. @param {string} script @returns {any}
  */
 function inNode(script) {
-  const run = spawnSync(process.execPath, ["--expose-gc", "--input-type=module", "-e", `
+  const run = spawnSync(SELF, ["--expose-gc", "--input-type=module", "-e", `
 const { stubDocument } = await import(${url("./helpers/dom-stub.js")});
 const stored = new Map();
 globalThis.localStorage = { getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => void stored.set(k, String(v)) };
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const collect = async () => { await tick(); globalThis.gc(); await tick(); globalThis.gc(); };
-${script}`], { encoding: "utf8", timeout: 60_000 });
+${script}`], { env: selfEnv(), encoding: "utf8", timeout: 60_000 });
   assert.equal(run.status, 0, run.stderr);
   return JSON.parse(run.stdout.trim().split("\n").at(-1) || "{}");
 }

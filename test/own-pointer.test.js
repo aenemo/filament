@@ -31,6 +31,7 @@ import { blockPlan, reattachBlock, withRecall } from "../src/app/sessions/reatta
 import { rollout, tagged } from "./helpers/codex-rollout.js";
 import { besidePrompt, filamentMessage } from "../src/adapters/agents/context.js";
 import { REFUSED_USER } from "../src/app/sessions/shapes.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** A pointer row: Codex compacted during turn 8 after call c3, turns 1–7 before it. */
 const POINTER = { id: 5, method: "own", kind: "plain", from_turn: 1, to_turn: 7, created_at: 800, text: pointerLine({ by: "Codex", from: 1, to: 7, during: 8, cutKnown: true }), detail: { during: 8, cutAfter: "c3", by: "Codex", how: "agent-own", pointer: true } };
@@ -716,10 +717,10 @@ describe("through the app, on Codex", () => {
     shim = await startApp({
       configure: (cfg) => {
         cfg.upstreams = [
-          { id: "cx", name: "Codex", type: "codex", acp: { command: process.execPath, args: [CODEX], env: { FAKE_CODEX_CALLS: heard }, cwdDefault: projDir, permissions: "allow-all" } },
-          { id: "cc", name: "Claude Code (agent via ACP)", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
+          { id: "cx", name: "Codex", type: "codex", acp: { command: NODE, args: [CODEX], env: { FAKE_CODEX_CALLS: heard }, cwdDefault: projDir, permissions: "allow-all" } },
+          { id: "cc", name: "Claude Code (agent via ACP)", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
           // An agent that says none of its compactions, as Gemini CLI compressed its history.
-          { id: "qt", name: "Quiet (agent via ACP)", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
+          { id: "qt", name: "Quiet (agent via ACP)", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true, pricing: { "m-1": { input: 1, output: 1, contextTokens: 200000 } } },
         ];
         cfg.routes = [
@@ -1234,8 +1235,8 @@ describe("an update over marks written before the copy followed them (A9, I4)", 
   /** @param {any} cfg */
   const configure = (cfg) => {
     cfg.upstreams = [
-      { id: "cx", name: "Codex", type: "codex", acp: { command: process.execPath, args: [CODEX], env: { CODEX_HOME: join(root, "codex-home") }, cwdDefault: root, permissions: "allow-all" } },
-      { id: "ac", name: "Gemini (agent via ACP)", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: root, permissions: "allow-all", hints: false } },
+      { id: "cx", name: "Codex", type: "codex", acp: { command: NODE, args: [CODEX], env: { CODEX_HOME: join(root, "codex-home") }, cwdDefault: root, permissions: "allow-all" } },
+      { id: "ac", name: "Gemini (agent via ACP)", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: root, permissions: "allow-all", hints: false } },
       { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true, pricing: { "m-1": { input: 1, output: 1, contextTokens: 200000 } } },
     ];
     cfg.routes = [
@@ -1248,7 +1249,7 @@ describe("an update over marks written before the copy followed them (A9, I4)", 
   const PAD = "and the words around them ".repeat(300).trim();
   /** The probe over a data folder: its exit and what it said. @param {string} dataDir */
   const probe = (dataDir) => {
-    const r = spawnSync(process.execPath, [fileURLToPath(new URL("../scripts/own-marks-probe.mjs", import.meta.url)), "--data-dir", dataDir, "--scratch", root], { encoding: "utf8" });
+    const r = spawnSync(NODE, [fileURLToPath(new URL("../scripts/own-marks-probe.mjs", import.meta.url)), "--data-dir", dataDir, "--scratch", root], { encoding: "utf8" });
     return { status: r.status, out: r.stdout, err: r.stderr };
   };
 

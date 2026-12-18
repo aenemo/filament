@@ -16,6 +16,7 @@ import { removeDirs, until } from "./helpers/wait.js";
 import { readOnlyRefusal } from "../src/app/agent/tools.js";
 import { CORE_TOOLS } from "../src/app/agent-tools.js";
 import { MCP_TOOLS } from "../src/http/mcp.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FIXTURES = join(import.meta.dirname, "fixtures");
 const MCP_FIXTURE = join(FIXTURES, "mcp-server.mjs");
@@ -35,14 +36,14 @@ describe("Filament's door for a coding agent, end to end (s6 g-door)", () => {
   const pre = join(root, "pre.jsonl");
   const post = join(root, "post.jsonl");
   /** The chat's server: a real one over stdio, started at Filament's MCP door in the chat's folder. */
-  const FILES = { name: "files", command: process.execPath, args: [MCP_FIXTURE] };
+  const FILES = { name: "files", command: NODE, args: [MCP_FIXTURE] };
   before(async () => {
     mkdirSync(folder);
     shim = await startApp({
       memory: true,
       configure: (cfg) => {
         /** @param {Record<string, string>} more */
-        const acp = (more) => ({ command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_SEEN: seen, FAKE_ACP_MCP_CAPS: "http", FAKE_ACP_ALLOW_LOAD: "1", FILAMENT_AGENT_ONLY: "1", ...more }, cwdDefault: folder, permissions: "allow-all", hints: false });
+        const acp = (more) => ({ command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_SEEN: seen, FAKE_ACP_MCP_CAPS: "http", FAKE_ACP_ALLOW_LOAD: "1", FILAMENT_AGENT_ONLY: "1", ...more }, cwdDefault: folder, permissions: "allow-all", hints: false });
         // A plain agent, whose own hooks carry none of Filament's words, and a Claude-shaped one, which names each call's tool.
         cfg.upstreams = [
           { id: "coder", name: "coder", type: "acp", acp: acp({}) },
@@ -165,7 +166,7 @@ const programNamed = (root, name) => {
     writeFileSync(join(dir, `${name}.cmd`), `@"%~dp0\\node.exe" "%dp0%\\fake-acp-agent.mjs" %*\r\n`);
     return join(dir, `${name}.cmd`);
   }
-  writeFileSync(join(dir, name), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_ACP_AGENT}" "$@"\n`);
+  writeFileSync(join(dir, name), `#!/bin/sh\nexec "${NODE}" "${FAKE_ACP_AGENT}" "$@"\n`);
   chmodSync(join(dir, name), 0o755);
   return join(dir, name);
 };
@@ -177,7 +178,7 @@ describe("Antigravity at Filament's door, end to end: its door calls, and its ow
   const folder = join(root, "project");
   const seen = join(root, "seen.jsonl");
   const post = join(root, "post.jsonl");
-  const FILES = { name: "files", command: process.execPath, args: [MCP_FIXTURE] };
+  const FILES = { name: "files", command: NODE, args: [MCP_FIXTURE] };
   before(async () => {
     mkdirSync(folder);
     shim = await startApp({
@@ -250,7 +251,7 @@ describe("Antigravity at Filament's door, end to end: its door calls, and its ow
   // taken before its turn held the session, which named 12 of Filament's 27 tools)
   test("its session opens with its split's share of Filament's tools, the rest named at the door, and its first prompt says nothing changed", { timeout: 120_000 }, async () => {
     // Beside a server past its budget (64 tools, some 89 KB), so the split leaves some of Filament's own to the door.
-    const planted = { name: "planted", command: process.execPath, args: [join(FIXTURES, "mcp-bulk-server.mjs")] };
+    const planted = { name: "planted", command: NODE, args: [join(FIXTURES, "mcp-bulk-server.mjs")] };
     const r = await shim.api("/api/sessions", { method: "POST", body: { cwd: folder, model: "agycli/gemini-3.8-flash-high", preset: "plain", settings: { plugins: { mcp: [FILES, planted] } } } });
     assert.equal(r.status, 200, await r.clone().text());
     const id = String((await r.json()).id);
@@ -272,8 +273,8 @@ describe("Antigravity at Filament's door, end to end: its door calls, and its ow
   // (fails before: yes — s6 g-ui: a server that did not start was said on the record alone, and the chat's MCP servers
   // panel said nothing of how Antigravity was given each server)
   test("the chat's panel says how Antigravity was given each server, every tool's way in; one that does not start is said on the chat's page, once", { timeout: 120_000 }, async () => {
-    const planted = { name: "planted", command: process.execPath, args: [join(FIXTURES, "mcp-bulk-server.mjs")] };
-    const broken = { name: "broken", command: process.execPath, args: [MCP_FIXTURE, "--crash"] };
+    const planted = { name: "planted", command: NODE, args: [join(FIXTURES, "mcp-bulk-server.mjs")] };
+    const broken = { name: "broken", command: NODE, args: [MCP_FIXTURE, "--crash"] };
     const r = await shim.api("/api/sessions", { method: "POST", body: { cwd: folder, model: "agycli/gemini-3.8-flash-high", preset: "plain", settings: { plugins: { mcp: [FILES, planted, broken] } } } });
     assert.equal(r.status, 200, await r.clone().text());
     const id = String((await r.json()).id);

@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { AcpBridge } from "../src/adapters/agents/acp/bridge.js";
 import { createAgentPermits } from "../src/app/agent-permits.js";
 import { removeDirs } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
 const root = mkdtempSync(join(tmpdir(), "filament-ask-ids-"));
@@ -26,7 +27,7 @@ after(async () => {
 // prompt's question took the id of an earlier one's, ended: the chat's asks listed none, no card showed, and the turn
 // waited on a yes nobody could give)
 test("a run's prompts number its agent's questions on from each other: no two of its asks share an id", async () => {
-  const upstream = { id: "plain", name: "plain", type: "acp", acp: { command: process.execPath, args: [FAKE], cwdDefault: root, permissions: "allow-all", hints: false } };
+  const upstream = { id: "plain", name: "plain", type: "acp", acp: { command: NODE, args: [FAKE], cwdDefault: root, permissions: "allow-all", hints: false } };
   /** @type {string[]} */
   const ids = [];
   const asks = { n: 0 };
@@ -50,7 +51,7 @@ test("a run's prompts number its agent's questions on from each other: no two of
 // (fails before: yes — 11-26, k2's review: a TypeError in the page's asker left an agent's permission waiting with no
 // answer, and its turn ran on for minutes with nothing to end it)
 test("an asker that throws ends its question as nobody answered it: the turn goes on, the ask is closed and the fault on its record", async () => {
-  const upstream = { id: "plain", name: "plain", type: "acp", acp: { command: process.execPath, args: [FAKE], cwdDefault: root, permissions: "allow-all", hints: false } };
+  const upstream = { id: "plain", name: "plain", type: "acp", acp: { command: NODE, args: [FAKE], cwdDefault: root, permissions: "allow-all", hints: false } };
   for (const [text, permits] of /** @type {[string, any][]} */ ([
     ["~elicit", null],
     ["~permbash", createAgentPermits({ rules: [], modeNow: () => /** @type {any} */ ("ask"), learned: null })],

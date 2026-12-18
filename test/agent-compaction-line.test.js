@@ -24,6 +24,7 @@ import { packageHome } from "../src/adapters/agents/agent-process.js";
 import { ownTested } from "../src/adapters/agents/tested.js";
 import { admitHeaders, houseAuth } from "../src/services/house.js";
 import { confirmedOf } from "../src/core/catalogues.js";
+import { NODE } from "./helpers/runtime.js";
 
 const quiet = () => {};
 /** JSON lines of a file, oldest first. @param {string} file */
@@ -238,7 +239,7 @@ describe("an ACP agent's session", () => {
     id,
     name: id,
     type: "acp",
-    acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(dir, `${id}-calls.jsonl`), FAKE_ACP_LOG: join(dir, `${id}-prompts.jsonl`), FAKE_ACP_CLAUDE: "1", FAKE_ACP_SESSION_CAPS: "resume,close", ...env }, cwdDefault: dir, permissions: "allow-all" },
+    acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(dir, `${id}-calls.jsonl`), FAKE_ACP_LOG: join(dir, `${id}-prompts.jsonl`), FAKE_ACP_CLAUDE: "1", FAKE_ACP_SESSION_CAPS: "resume,close", ...env }, cwdDefault: dir, permissions: "allow-all" },
   });
   /** The sessions an agent was asked to open, each with the settings it was given. @param {string} id */
   const opens = (id) => lines(join(dir, `${id}-calls.jsonl`)).filter((c) => /^session\/(new|load|resume)$/.test(c.method)).map((c) => [c.method, withoutAttribution(c.settings, CLAUDE_NO_ATTRIBUTION, c.mcpUrl)]);
@@ -427,7 +428,7 @@ describe("through the app: the session's line reaches its agent", () => {
     shim = await startApp({
       overrides: { sessionsNow: () => Date.now() + late },
       configure: (cfg) => {
-        cfg.upstreams = [{ id: "ag", name: "ag", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, "calls.jsonl"), FAKE_ACP_CLAUDE: "1", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all", hints: false } }];
+        cfg.upstreams = [{ id: "ag", name: "ag", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, "calls.jsonl"), FAKE_ACP_CLAUDE: "1", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all", hints: false } }];
         cfg.routes = [{ match: "ag/*", upstream: "ag", upstreamModel: "{1}", enabled: true }];
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
       },

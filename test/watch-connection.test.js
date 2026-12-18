@@ -20,6 +20,7 @@ import { createSpaceStore } from "../src/services/spaces.js";
 import { createSpaceTools } from "../src/app/space-tools.js";
 import { createConnectionWatch } from "../src/app/watchers/connection.js";
 import { removeDirs, scaledMs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FEED = fileURLToPath(new URL("./fixtures/mcp-feed.mjs", import.meta.url));
 /** @type {string[]} */
@@ -160,7 +161,7 @@ const rig = (tool = "mcp__feed__feed", args = undefined, { server = "feed", minu
   const dir = fresh("space");
   const clock = { at: T };
   const now = minuteMs ? Date.now : () => clock.at;
-  const spec = { name: server, command: process.execPath, args: [FEED] };
+  const spec = { name: server, command: NODE, args: [FEED] };
   const tools = createSpaceTools({ serverFor: (p, n) => (p === "p1" && n === server ? { ok: true, spec, cwd } : { ok: false, error: `${n} is no MCP server of this project's chats` }) });
   /** @type {any[][]} */
   const woke = [];

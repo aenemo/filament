@@ -15,6 +15,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AcpProcess } from "../src/acp.js";
 import { useTaskkill } from "../src/adapters/tools/kill-tree.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
 /** The process module carries no types of its own. */
@@ -40,7 +41,7 @@ const until = async (ok, what) => {
 const agent = async (t) => {
   /** @type {string[]} */
   const lines = [];
-  const p = new Acp({ command: process.execPath, args: [FAKE], log: (/** @type {string} */ level, /** @type {string} */ msg) => lines.push(`${level} ${msg}`) }).start();
+  const p = new Acp({ command: NODE, args: [FAKE], log: (/** @type {string} */ level, /** @type {string} */ msg) => lines.push(`${level} ${msg}`) }).start();
   const pid = Number(p.child?.pid);
   t.after(() => {
     if (alive(pid)) process.kill(pid);

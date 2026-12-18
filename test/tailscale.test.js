@@ -34,6 +34,7 @@ import { isArtifactOrigin } from "../src/core/artifacts.js";
 import { validateConfig } from "../src/services/config/store.js";
 import { defaultConfig } from "../src/config.js";
 import { startApp } from "./helpers/app.js";
+import { NODE } from "./helpers/runtime.js";
 
 const NAME = "desktop-1.tail5e6f7a.ts.net";
 const OWNER = "owner@example.com";
@@ -195,12 +196,12 @@ describe("Tailscale, as its command line says it", () => {
     try {
       delete process.env.SHLVL;
       delete process.env.TERM;
-      assert.equal((await runCli(process.execPath, says, { timeoutMs: CLI_MS })).out, "1 -");
+      assert.equal((await runCli(NODE, says, { timeoutMs: CLI_MS })).out, "1 -");
       process.env.TERM = "xterm";
-      assert.equal((await runCli(process.execPath, says, { timeoutMs: CLI_MS })).out, "- xterm");
+      assert.equal((await runCli(NODE, says, { timeoutMs: CLI_MS })).out, "- xterm");
       process.env.SHLVL = "3";
       delete process.env.TERM;
-      assert.equal((await runCli(process.execPath, says, { timeoutMs: CLI_MS })).out, "3 -");
+      assert.equal((await runCli(NODE, says, { timeoutMs: CLI_MS })).out, "3 -");
     } finally {
       for (const [k, v] of Object.entries(was)) {
         if (v === undefined) delete process.env[k];

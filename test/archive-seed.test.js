@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { MemoryService } from "../src/memory-service.js";
 import { seedBudgetOf } from "../src/services/memory/index.js";
+import { NODE } from "./helpers/runtime.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-p7-"));
 const UA = "opencode/1.0";
@@ -232,7 +233,7 @@ test("end to end: a new agent session is seeded from the ARCHIVE, not from the c
   cfg.memory = { ...cfg.memory, enabled: true, folder: join(appDir, "memory"), engine: { embeddings: false }, autopilot: { enabled: false, tools: false }, capture: { turns: true, learn: false }, commands: { enabled: false }, privacy: { encryptArchive: false } };
   cfg.upstreams = [
     { id: "api", name: "api", type: "anthropic-compatible", baseUrl: `http://127.0.0.1:${api.address().port}`, apiKey: "s" },
-    { id: "ag", name: "agent", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_LOG: agentLog }, cwdDefault: appDir, permissions: "allow-all" } },
+    { id: "ag", name: "agent", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_LOG: agentLog }, cwdDefault: appDir, permissions: "allow-all" } },
     // The Cursor SDK bridge too: the last three reviews each found a feature wired into one bridge and not the other,
     // so "both bridges" is only a claim until both are driven end to end.
     { id: "sd", name: "sdk", type: "cursor-sdk", apiKey: "ck-test", acp: { cwdDefault: appDir, permissions: "allow-all" } },

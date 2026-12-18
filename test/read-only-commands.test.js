@@ -15,6 +15,7 @@ import { SHELL } from "../src/adapters/tools/shell.js";
 import { gate, toolSetFor } from "../src/app/agent/tools.js";
 import { runAgentTurn } from "../src/app/agent/loop.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { ON_NODE } from "./helpers/runtime.js";
 
 const WIN = process.platform === "win32";
 /** The programs a fake Git (Windows) or the fake PATH folder (elsewhere) holds; rg, node and python sit in their own. */
@@ -770,15 +771,18 @@ describe("readOnlyCommand (HarnessV3-Launch LD-D11)", () => {
   // bare name was read, so every status asked)
   test("Filament's command line as the Environment names it: this Node on Filament's own script, outside the working folder — not one the agent could rewrite", () => {
     const script = fileURLToPath(new URL("../bin/filament.js", import.meta.url)).replaceAll("\\", "/");
-    const node = process.execPath.replaceAll("\\", "/");
+    const node = ON_NODE.execPath.replaceAll("\\", "/");
     yes(`node ${script} status`);
-    yes(`"${node}" ${script} keys --json`);
+    yes(`"${node}" ${script} keys --json`, { runtime: ON_NODE });
     no(`node ${script} chat hello`, /^filament chat hello is not one of its forms that only read/);
     no(`node ${script} status --data-dir x`, /^filament --data-dir: of its flags/);
     no("node other.js status", /^of node, only/);
     // Filament's own checkout as the working folder: its script is the agent's to change.
     const repo = fileURLToPath(new URL("..", import.meta.url));
     no(`node ${script} status`, /^of node, only/, { root: repo });
+    // The program Filament runs on inside the working folder: the agent could have written it.
+    const inside = tool(join(root, "runtime"), "node");
+    no(`"${inside.replaceAll("\\", "/")}" ${script} status`, /is not one of the programs known to only read$/, { runtime: { electron: false, execPath: inside } });
   });
 
   // (fails before: yes — whether Filament runs in the app was read off the process, so no test could set it)

@@ -13,6 +13,7 @@ import { AcpBridge } from "../src/adapters/agents/acp/bridge.js";
 import { endTree, freezeUnder, leftRunning, leftRunningWords, listProcesses, orphansOf, readPsRows, readWindowsRows, startedSince, startedUnder, stillRunning } from "../src/adapters/agents/left-running.js";
 import { FAKE_ACP_AGENT } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** Whether a process of this id still runs. @param {number} pid */
 const alive = (pid) => {
@@ -70,7 +71,7 @@ describe("the system's process table, read", () => {
     const said = [];
     // The program that reads the table answers after 5 s, run as the real one is: under the read's own wait. Windows'
     // own table is one whose type cannot run here, so it is that program that reads it.
-    const slow = /** @type {any} */ ((_file, _args, options, done) => execFile(process.execPath, ["-e", `setTimeout(() => process.stdout.write(${JSON.stringify(rows)}), 5000)`], options, done));
+    const slow = /** @type {any} */ ((_file, _args, options, done) => execFile(NODE, ["-e", `setTimeout(() => process.stdout.write(${JSON.stringify(rows)}), 5000)`], options, done));
     const none = async () => ({ procs: null, started: false, why: "its type could not load" });
     const began = Date.now();
     const was = await startedSince({ agentPid: 60, since: 1760000004000, platform: "win32", log: (_l, t) => void said.push(t), list: (o) => listProcesses({ ...o, exec: slow, table: none }) });
@@ -347,7 +348,7 @@ describe("on a real agent's process", () => {
   });
   after(() => removeDirs(dir));
   /** @param {string} id @param {Record<string, string>} env */
-  const upstreamOf = (id, env) => ({ id, name: id, type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env, cwdDefault: dir, permissions: "allow-all" } });
+  const upstreamOf = (id, env) => ({ id, name: id, type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env, cwdDefault: dir, permissions: "allow-all" } });
   /** @param {string} text */
   const bodyOf = (text) => ({ model: "m", max_tokens: 100, messages: [{ role: "user", content: text }] });
   /**

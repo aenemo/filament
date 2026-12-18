@@ -28,6 +28,7 @@ import { OUTBOX_MOST, createLetters } from "../src/app/letters.js";
 import { openedLetters, openedText } from "../src/app/agent/envelopes.js";
 import { briefBlock } from "../src/core/threads.js";
 import { LEAD_KEEPS_MAX, LEAD_PATTERN_MAX, keepsProblem, threadKeepsOf } from "../src/services/session-settings.js";
+import { NODE } from "./helpers/runtime.js";
 
 const JSON_TYPE = { "content-type": "application/json" };
 
@@ -1422,7 +1423,7 @@ describe("a thread on another machine, from the machine of the chat that starts 
         memory: true,
         configure: (cfg) => {
           models(cfg);
-          cfg.upstreams.push({ id: "coder", name: "coder", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: sentTo, FAKE_ACP_MCP_CAPS: "http" }, cwdDefault: gadgets, permissions: "allow-all", hints: false } });
+          cfg.upstreams.push({ id: "coder", name: "coder", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: sentTo, FAKE_ACP_MCP_CAPS: "http" }, cwdDefault: gadgets, permissions: "allow-all", hints: false } });
           cfg.routes.push({ match: "coder/*", upstream: "coder", upstreamModel: "{1}", enabled: true });
         },
       },

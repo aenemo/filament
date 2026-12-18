@@ -24,6 +24,7 @@ import { CursorSdkBridge } from "../src/adapters/agents/cursor-sdk.js";
 import { COMPACTED_WORDS, COMPACTION_HEADER, EARLIER_WORDS } from "../src/adapters/agents/compactions.js";
 import { estimateTokens, estimateBodyTokens } from "../src/core/tokens.js";
 import { flattenMessages, withShared } from "../src/core/wire/flatten.js";
+import { NODE } from "./helpers/runtime.js";
 
 const quiet = () => {};
 /** JSON lines of a file, oldest first. @param {string} file */
@@ -83,7 +84,7 @@ describe("an ACP agent's fresh session", () => {
     id: "ag",
     name: "ag",
     type: "acp",
-    acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_LOG: join(dir, "acp-prompts.jsonl") }, cwdDefault: dir, permissions: "allow-all", ...acp },
+    acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_LOG: join(dir, "acp-prompts.jsonl") }, cwdDefault: dir, permissions: "allow-all", ...acp },
   });
   before(() => {
     bridge = new AcpBridge(/** @type {any} */ ({ log: quiet }));
@@ -188,7 +189,7 @@ describe("an ACP agent's fresh session", () => {
   const publishing = (id, when) => {
     const b = new AcpBridge(/** @type {any} */ ({ log: quiet }));
     const log = join(dir, `${id}-prompts.jsonl`);
-    const upstream = { id, name: id, type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_LOG: log, FAKE_ACP_COMMANDS_MS: when }, cwdDefault: dir, permissions: "allow-all" } };
+    const upstream = { id, name: id, type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_LOG: log, FAKE_ACP_COMMANDS_MS: when }, cwdDefault: dir, permissions: "allow-all" } };
     return {
       b,
       sent: () => lines(log).map((p) => p.prompt),
@@ -406,7 +407,7 @@ describe("Codex's fresh thread", () => {
   /** @type {CodexBridge} */ let bridge;
   /** @type {any[]} */ const asked = [];
   const heard = (/** @type {string} */ method) => lines(join(dir, "codex.jsonl")).filter((m) => m.method === method);
-  const up = { id: "cx", name: "cx", type: "codex", acp: { command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: join(dir, "codex.jsonl") }, cwdDefault: dir, permissions: "allow-all" } };
+  const up = { id: "cx", name: "cx", type: "codex", acp: { command: NODE, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: join(dir, "codex.jsonl") }, cwdDefault: dir, permissions: "allow-all" } };
   before(() => {
     bridge = new CodexBridge({ log: quiet, stateFile: join(dir, "codex-sessions.json") });
     bridge.archivedTranscript = (/** @type {any} */ args, /** @type {any} */ opts) => (asked.push(opts), ARCHIVED);
@@ -719,7 +720,7 @@ describe("through the app: a switch into an agent", () => {
             id: "ag",
             name: "ag",
             type: "acp",
-            acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, "calls.jsonl"), FAKE_ACP_LOG: join(root, "prompts.jsonl") }, cwdDefault: projDir, permissions: "allow-all", hints: false },
+            acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, "calls.jsonl"), FAKE_ACP_LOG: join(root, "prompts.jsonl") }, cwdDefault: projDir, permissions: "allow-all", hints: false },
             // What Filament knows of the agent's windows: a small one, and a large one.
             pricing: { "fake-small": { contextTokens: 4000 }, "fake-big": { contextTokens: 1_000_000 } },
           },
@@ -728,7 +729,7 @@ describe("through the app: a switch into an agent", () => {
             id: "agtight",
             name: "agtight",
             type: "acp",
-            acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, "calls.jsonl"), FAKE_ACP_LOG: join(root, "prompts.jsonl"), FAKE_ACP_OVERFLOW_SEEDED: "1000000", FAKE_ACP_SESSION_CAPS: "close" }, cwdDefault: projDir, permissions: "allow-all", hints: false },
+            acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, "calls.jsonl"), FAKE_ACP_LOG: join(root, "prompts.jsonl"), FAKE_ACP_OVERFLOW_SEEDED: "1000000", FAKE_ACP_SESSION_CAPS: "close" }, cwdDefault: projDir, permissions: "allow-all", hints: false },
             pricing: { "fake-big": { contextTokens: 1_000_000 } },
           },
           // One that refuses the same, takes words into its turn, and says no commands: its prompts wait for a file.
@@ -736,11 +737,11 @@ describe("through the app: a switch into an agent", () => {
             id: "agquiet",
             name: "agquiet",
             type: "acp",
-            acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_STEERING: "1", FAKE_ACP_CALLS: join(root, "calls.jsonl"), FAKE_ACP_LOG: join(root, "prompts.jsonl"), FAKE_ACP_OVERFLOW_SEEDED: "1", FAKE_ACP_SESSION_CAPS: "close", FAKE_ACP_COMMANDS_GATE: join(root, "quiet-gate"), FAKE_ACP_NO_COMMANDS: "1" }, cwdDefault: projDir, permissions: "allow-all", hints: false },
+            acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_STEERING: "1", FAKE_ACP_CALLS: join(root, "calls.jsonl"), FAKE_ACP_LOG: join(root, "prompts.jsonl"), FAKE_ACP_OVERFLOW_SEEDED: "1", FAKE_ACP_SESSION_CAPS: "close", FAKE_ACP_COMMANDS_GATE: join(root, "quiet-gate"), FAKE_ACP_NO_COMMANDS: "1" }, cwdDefault: projDir, permissions: "allow-all", hints: false },
             pricing: { "fake-big": { contextTokens: 1_000_000 } },
           },
           // Another account of the same agent, with no row for any model (HarnessV3-ACP AC3-7).
-          { id: "ag2", name: "ag2", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, "calls.jsonl"), FAKE_ACP_LOG: join(root, "prompts.jsonl") }, cwdDefault: projDir, permissions: "allow-all", hints: false, account: "Second" } },
+          { id: "ag2", name: "ag2", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, "calls.jsonl"), FAKE_ACP_LOG: join(root, "prompts.jsonl") }, cwdDefault: projDir, permissions: "allow-all", hints: false, account: "Second" } },
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true, pricing: { "m-1": { input: 1, output: 1, contextTokens: 200000 } } },
         ];
         cfg.routes = [
@@ -1156,7 +1157,7 @@ describe("through the app: an agent's model weighed on the scale its turns' mode
             id: "cc",
             name: "cc",
             type: "acp",
-            acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_LOG: join(root, "prompts.jsonl") }, cwdDefault: projDir, permissions: "allow-all", hints: false },
+            acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_LOG: join(root, "prompts.jsonl") }, cwdDefault: projDir, permissions: "allow-all", hints: false },
             // Two of the agent's models, each with the same small window.
             pricing: { alias: { contextTokens: 4000 }, unnamed: { contextTokens: 4000 } },
           },

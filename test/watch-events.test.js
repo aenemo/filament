@@ -20,6 +20,7 @@ import { createSubagentRegistry } from "../src/app/agent/subagents.js";
 import { onShellFailed, startCommandShell, stopShell } from "../src/adapters/tools/hands.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** @type {string[]} */
 const made = [];
@@ -441,7 +442,7 @@ describe("the sources say their events", () => {
     const failed = [];
     const off = onShellFailed((e) => failed.push(e));
     try {
-      const node = `"${process.execPath}"`;
+      const node = `"${NODE}"`;
       const bad = startCommandShell(`${node} -e "process.exit(3)"`, dir, { session: "c-shell", agent: null }, { onEnd: () => {} });
       startCommandShell(`${node} -e "process.exit(0)"`, dir, { session: "c-shell", agent: null }, { onEnd: () => {} });
       startCommandShell(`${node} -e "process.exit(4)"`, dir, { session: "c-shell", agent: "sa_1" }, { onEnd: () => {} });

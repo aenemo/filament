@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MemoryService } from "../src/memory-service.js";
 import { MemoryEngine } from "../src/memory-engine.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-sidecar.mjs", import.meta.url));
 let dir, svc, cfg, opsLog;
@@ -23,7 +24,7 @@ before(() => {
   cfg = { server: { port: 20396, inboundKeys: ["k"] }, memory: { enabled: true, folder: join(dir, "memory"), engine: { embeddings: true, bank: "default" }, autopilot: { enabled: true, mode: "conservative", briefingTokens: 1200, turnTokens: 300, minScore: 0.2, tools: true, cue: true }, capture: { turns: true, learn: true }, commands: { enabled: true, prefix: "@mem" }, privacy: { encryptArchive: true }, models: { summarizer: "claude-haiku-4-5" } } };
   svc = new MemoryService({ getConfig: () => cfg, dataDir: dir, log: () => {}, selfBase: () => "http://127.0.0.1:20396" });
   svc.start();
-  svc.store = new MemoryEngine({ command: process.execPath, args: [FAKE], env: { FAKE_SIDECAR_STATE: join(dir, "fake-state.json"), FAKE_SIDECAR_LOG: opsLog }, writeConfig: false });
+  svc.store = new MemoryEngine({ command: NODE, args: [FAKE], env: { FAKE_SIDECAR_STATE: join(dir, "fake-state.json"), FAKE_SIDECAR_LOG: opsLog }, writeConfig: false });
   svc.brain.store = svc.store;
 });
 after(async () => {

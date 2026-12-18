@@ -27,6 +27,7 @@ import { runCli } from "../src/cli/main.js";
 import { EXIT } from "../src/cli/client.js";
 import { consolePage } from "../desktop/lib/browser-host.js";
 import { OWNER_HEADER, ownerKeyOf } from "../src/services/owner.js";
+import { NODE } from "./helpers/runtime.js";
 
 const KEY = randomBytes(32).toString("base64url");
 const PRESS = { [PRESS_HEADER]: KEY };
@@ -336,7 +337,7 @@ describe("the press key, on one Filament", () => {
       configure: (cfg) => {
         cfg.upstreams = [
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
-          { id: "coder", name: "coder", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: {}, cwdDefault: root, permissions: "allow-all", hints: false } },
+          { id: "coder", name: "coder", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: {}, cwdDefault: root, permissions: "allow-all", hints: false } },
         ];
         cfg.routes = [
           { match: "brain-*", upstream: "m", upstreamModel: "{model}", enabled: true },

@@ -17,6 +17,7 @@ import { alignEvents, alignOnto, agentNoticeWords } from "../src/ui/harness/lib/
 import { noticesEl } from "../src/ui/harness/conversation/timeline.js";
 import { stubDocument } from "./helpers/dom-stub.js";
 import { until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
 const VERSION = String.raw`ACP schema (\d+\.\d+\.\d+)`;
@@ -170,7 +171,7 @@ describe("agents at work: the profile kept, failures by kind, sessions let go of
     cfg.memory.enabled = false;
     /** @param {Record<string, string>} env */
     const acp = (env) => ({
-      command: process.execPath,
+      command: NODE,
       args: [FAKE],
       env: { FAKE_ACP_LOG: prompts, FAKE_ACP_CALLS: calls, FAKE_ACP_ALLOW_LOAD: "1", ...env },
       cwdDefault: projDir,
@@ -437,7 +438,7 @@ test("an agent removed from the config takes what it declared with it: on the sa
   cfg.server.inboundKeys = ["k"];
   cfg.observability.logFile = "";
   cfg.memory.enabled = false;
-  const acp = { command: process.execPath, args: [FAKE], env: {}, cwdDefault: dataDir, permissions: "allow-all", hints: false };
+  const acp = { command: NODE, args: [FAKE], env: {}, cwdDefault: dataDir, permissions: "allow-all", hints: false };
   cfg.upstreams = [
     { id: "stays", name: "an agent that stays", type: "acp", acp },
     { id: "goes", name: "an agent that is removed", type: "acp", acp },

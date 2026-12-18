@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { bundleEntries } from "../scripts/bundle-entries.mjs";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { SELF, selfEnv } from "./helpers/runtime.js";
 
 /** An app's folder of modules, as electron-builder packs it: written, then bundled in place. @param {Record<string, string>} files */
 function appOf(files) {
@@ -56,11 +57,11 @@ test("each module of a bundled entry finds its own files, and one that runs as a
     assert.equal(built.length, 1);
     assert.equal(built[0].modules, 5, "the entry and its four modules in one file");
     assert.doesNotMatch(readFileSync(join(appDir, "bin", "cli.js"), "utf8"), /from "\.\.\/src\//, "no module of its own left as an import");
-    const r = spawnSync(process.execPath, [join(appDir, "bin", "cli.js")], { encoding: "utf8" });
+    const r = spawnSync(SELF, [join(appDir, "bin", "cli.js")], { env: selfEnv(), encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(JSON.parse(r.stdout.trim()), { own: "1.2.3", version: "1.2.3", docs: "the docs", named: "Named", later: "Named later" });
     assert.doesNotMatch(r.stdout, /RELAY RAN/, "a module that runs as a program of its own runs only as one");
-    const relay = spawnSync(process.execPath, [join(appDir, "src", "relay.js")], { encoding: "utf8" });
+    const relay = spawnSync(SELF, [join(appDir, "src", "relay.js")], { env: selfEnv(), encoding: "utf8" });
     assert.match(relay.stdout, /RELAY RAN/, "and its own file, left beside the bundle, still runs as one");
   } finally {
     removeTreeSync(appDir);
@@ -78,7 +79,7 @@ test("an app reached through a link keeps each module's own place", async () => 
   try {
     symlinkSync(appDir, link, process.platform === "win32" ? "junction" : "dir");
     await bundleEntries({ appDir: link, entries: ["bin/cli.js"] });
-    const r = spawnSync(process.execPath, [join(link, "bin", "cli.js")], { encoding: "utf8" });
+    const r = spawnSync(SELF, [join(link, "bin", "cli.js")], { env: selfEnv(), encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.stdout.trim(), "1.2.3");
   } finally {

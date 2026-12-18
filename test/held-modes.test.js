@@ -18,6 +18,7 @@ import { removeDirs, until } from "./helpers/wait.js";
 import { routineFields } from "../src/core/routines.js";
 import { agentModeOf, agentTurnModel } from "../src/app/engine.js";
 import { normalizeConfig } from "../src/services/config/store.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** The routes a name may take to the Claude-like agent: as named, a route that renders a mode, one that renders none. */
 const ROUTES = [
@@ -65,7 +66,7 @@ describe("a turn held to reading, and a mode set by a route, on one Filament", (
       configure: (/** @type {any} */ cfg) => {
         cfg.upstreams = [
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true, pricing: { "m-1": { input: 1, output: 1, contextTokens: 200000 } } },
-          { id: "claudeish", name: "claudeish", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CONFIG: "1", FAKE_ACP_CALLS: calls, FAKE_ACP_MCP_CAPS: "http" }, cwdDefault: root, permissions: "allow-all", hints: false } },
+          { id: "claudeish", name: "claudeish", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CONFIG: "1", FAKE_ACP_CALLS: calls, FAKE_ACP_MCP_CAPS: "http" }, cwdDefault: root, permissions: "allow-all", hints: false } },
         ];
         cfg.routes = ROUTES;
         cfg.memory.autopilot = { enabled: false };

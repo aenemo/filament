@@ -20,6 +20,7 @@ import { CHAT_KEPT_MS, idleStep } from "../src/adapters/agents/idle.js";
 import { settled } from "../src/adapters/agents/whole-file.js";
 import { FAKE_ACP_AGENT, FIXTURES, startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const quiet = () => {};
 const HOUR = 3600_000;
@@ -119,7 +120,7 @@ describe("an ACP agent's chats", () => {
     name: id,
     type: "acp",
     acp: {
-      command: process.execPath,
+      command: NODE,
       args: [FAKE_ACP_AGENT],
       env: { FAKE_ACP_CALLS: join(dir, `${id}-calls.jsonl`), FAKE_ACP_LOG: join(dir, `${id}-prompts.jsonl`), FAKE_ACP_SESSION_CAPS: "close", FAKE_ACP_ALLOW_LOAD: "1" },
       cwdDefault: dir,
@@ -576,7 +577,7 @@ describe("Codex's chats", () => {
     id,
     name: id,
     type: "codex",
-    acp: { command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: join(dir, `${id}.jsonl`) }, cwdDefault: dir, permissions: "allow-all", sessionIdleMinutes: 60 },
+    acp: { command: NODE, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: join(dir, `${id}.jsonl`) }, cwdDefault: dir, permissions: "allow-all", sessionIdleMinutes: 60 },
   });
   /** @param {CodexBridge} b @param {any} upstream @param {string} text @param {{ signal?: AbortSignal, onEvent?: (ev: any) => void }} [o] */
   const turn = (b, upstream, text, { signal, onEvent = () => {} } = {}) =>

@@ -17,6 +17,7 @@ import { defaultConfig } from "../src/config.js";
 import { houseAuth, houseKey } from "../src/services/house.js";
 import * as memoryLoop from "../src/app/pipeline/dispatch/memory-loop.js";
 import { until } from "./helpers/wait.js";
+import { NODE, SELF, selfEnv } from "./helpers/runtime.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FAKE_AGENT = join(here, "fixtures", "fake-acp-agent.mjs");
@@ -64,11 +65,11 @@ before(async () => {
   await new Promise((r) => up.listen(0, "127.0.0.1", r)); upPort = up.address().port;
   dataDir = mkdtempSync(join(tmpdir(), "filament-mem-")); logFile = join(dataDir, "prompts.jsonl"); opsLog = join(dataDir, "engine-ops.jsonl"); callsFile = join(dataDir, "acp-calls.jsonl");
   const stateFile = join(dataDir, "fake-engine-state.json"); writeFileSync(stateFile, JSON.stringify({ memories: MEMORIES, canonical: CANONICAL, seq: 10 }));
-  process.env.FILAMENT_MEMORY_SIDECAR = JSON.stringify({ command: process.execPath, args: [FAKE_SIDECAR], env: { FAKE_SIDECAR_STATE: stateFile, FAKE_SIDECAR_RECALL_ALL: "1", FAKE_SIDECAR_LOG: opsLog } });
+  process.env.FILAMENT_MEMORY_SIDECAR = JSON.stringify({ command: NODE, args: [FAKE_SIDECAR], env: { FAKE_SIDECAR_STATE: stateFile, FAKE_SIDECAR_RECALL_ALL: "1", FAKE_SIDECAR_LOG: opsLog } });
   const cfg = defaultConfig(); cfg.server.port = 0; cfg.server.loopbackTrust = "legacy"; cfg.server.inboundKeys = ["k"]; cfg.observability.logFile = "";
   // The agent loop, always on (the owner's of 11-09), claims the `agent/*` names this suite routes to its fake ACP
   // upstream only on a harness chat's turn or Filament's own call, and these are a client's requests.
-  cfg.upstreams = [{ id: "oai", name: "oai", type: "openai-compatible", baseUrl: `http://127.0.0.1:${upPort}`, apiKey: "s" }, { id: "rsp", name: "rsp", type: "openai-compatible", baseUrl: `http://127.0.0.1:${upPort}`, apiKey: "s", wireApi: "responses" }, { id: "fake", name: "fake agent", type: "acp", acp: { command: process.execPath, args: [FAKE_AGENT], env: { FAKE_ACP_LOG: logFile }, cwd: dataDir } }, { id: "fakeask", name: "fake agent that asks", type: "acp", acp: { command: process.execPath, args: [FAKE_AGENT], env: { FAKE_ACP_LOG: logFile }, cwd: dataDir, permissions: "ask" } }, { id: "fakeslow", name: "fake agent slow to open a session", type: "acp", acp: { command: process.execPath, args: [FAKE_AGENT], env: { FAKE_ACP_CALLS: callsFile, FAKE_ACP_SLOW_NEW_MS: "2000" }, cwd: dataDir } }];
+  cfg.upstreams = [{ id: "oai", name: "oai", type: "openai-compatible", baseUrl: `http://127.0.0.1:${upPort}`, apiKey: "s" }, { id: "rsp", name: "rsp", type: "openai-compatible", baseUrl: `http://127.0.0.1:${upPort}`, apiKey: "s", wireApi: "responses" }, { id: "fake", name: "fake agent", type: "acp", acp: { command: NODE, args: [FAKE_AGENT], env: { FAKE_ACP_LOG: logFile }, cwd: dataDir } }, { id: "fakeask", name: "fake agent that asks", type: "acp", acp: { command: NODE, args: [FAKE_AGENT], env: { FAKE_ACP_LOG: logFile }, cwd: dataDir, permissions: "ask" } }, { id: "fakeslow", name: "fake agent slow to open a session", type: "acp", acp: { command: NODE, args: [FAKE_AGENT], env: { FAKE_ACP_CALLS: callsFile, FAKE_ACP_SLOW_NEW_MS: "2000" }, cwd: dataDir } }];
   cfg.routes = [{ match: "gpt-*", upstream: "oai", upstreamModel: "{model}" }, { match: "rsp-*", upstream: "rsp", upstreamModel: "{model}" }, { match: "agent/*", upstream: "fake", upstreamModel: "{1}" }, { match: "ask/*", upstream: "fakeask", upstreamModel: "{1}" }, { match: "slow/*", upstream: "fakeslow", upstreamModel: "{1}" }];
   cfg.memory = { enabled: true, folder: join(dataDir, "mem"), autopilot: { enabled: true, mode: "conservative", briefingTokens: 1200, turnTokens: 300, minScore: 0.2, tools: true, toolIterations: 4, cue: true }, capture: { turns: true, learn: true, excludeModels: ["gpt-skip*"] }, commands: { enabled: true, prefix: "@mem" }, privacy: { encryptArchive: true } };
   writeFileSync(join(dataDir, "config.json"), JSON.stringify(cfg));
@@ -857,7 +858,7 @@ test("a session's day in the sessions list is the machine's own calendar day, no
     const archive = { listChains: () => [{ id: "c1", title: "t", started_at: at, last_at: at, turns: 1, meta: {}, state: {} }], items: {} };
     const [row] = new MemoryBrain({ archive }).sessions(null, { limit: 5 });
     process.stdout.write(JSON.stringify([row.when, row.created]));`;
-  const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], { env: { ...process.env, TZ: "Asia/Karachi" }, encoding: "utf8" });
+  const run = spawnSync(SELF, ["--input-type=module", "-e", script], { env: selfEnv({ ...process.env, TZ: "Asia/Karachi" }), encoding: "utf8" });
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(JSON.parse(run.stdout), ["2026-10-02", "2026-10-02"]);
 });

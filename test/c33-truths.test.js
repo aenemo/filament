@@ -17,6 +17,7 @@ import { afterWords, askChoices, shareLine } from "../src/ui/harness/widgets/com
 import { stoppedToAsk } from "../src/ui/harness/conversation/history.js";
 import { draftFor, saveDraft, startKept } from "../src/ui/harness/state.js";
 import { UsageStore } from "../src/services/records.js";
+import { NODE } from "./helpers/runtime.js";
 
 describe("what a coding agent holds after a way: Filament's copy, where it was measured", () => {
   // (fails before: yes — the owner's words of 10-24: "no need to show the claude code's own system prompt and tools",
@@ -72,7 +73,7 @@ describe("a harness chat on a coding agent", () => {
           id: "claude",
           name: "claude",
           type: "acp",
-          acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all" },
+          acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all" },
         }];
         cfg.routes = [{ match: "claude/*", upstream: "claude", upstreamModel: "{1}", enabled: true }];
       },

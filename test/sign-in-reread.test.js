@@ -25,6 +25,7 @@ import { runCli } from "../src/cli/main.js";
 import { startApp, FAKE_ACP_AGENT, FIXTURES } from "./helpers/app.js";
 import { removeDirs, scaledMs, until } from "./helpers/wait.js";
 import { mockTimers } from "./helpers/clock.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE_CODEX = join(FIXTURES, "fake-codex-app-server.mjs");
 /** The variable the fake reads its key from, and the way that names it. */
@@ -106,7 +107,7 @@ describe("the re-read's findings 4 and 15, and 14's ways: through the app, again
       id,
       name,
       type: "acp",
-      acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, `${id}.calls.jsonl`), ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false, authenticate: false },
+      acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, `${id}.calls.jsonl`), ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false, authenticate: false },
     });
     /** One that reads its key from a variable. @param {string} id @param {string} name @param {Record<string, string>} [env] */
     const keyed = (id, name, env = {}) => fake(id, name, { FAKE_ACP_AUTH_METHODS: KEY_WAY, FAKE_ACP_KEY_VAR: VAR, ...env });
@@ -133,7 +134,7 @@ describe("the re-read's findings 4 and 15, and 14's ways: through the app, again
           keyed("slow", "Slow", { FAKE_ACP_KEY_TAKES: GOOD, FAKE_ACP_AUTH_GATE: join(root, "slow.gate") }),
           // Signs in itself, a moment after it is asked.
           fake("twice", "Twice", { FAKE_ACP_AUTH_METHODS: OWN_WAY, FAKE_ACP_SIGNED_IN: join(root, "twice.signed-in"), FAKE_ACP_AUTHENTICATE_MS: "300" }),
-          { id: "cx", name: "Codex", type: "codex", acp: { command: process.execPath, args: [FAKE_CODEX], env: { FAKE_CODEX_SIGNED_OUT: "home", CODEX_HOME: join(root, "codex-home") }, cwdDefault: projDir, permissions: "allow-all" } },
+          { id: "cx", name: "Codex", type: "codex", acp: { command: NODE, args: [FAKE_CODEX], env: { FAKE_CODEX_SIGNED_OUT: "home", CODEX_HOME: join(root, "codex-home") }, cwdDefault: projDir, permissions: "allow-all" } },
         ];
         cfg.routes = cfg.upstreams.map((/** @type {any} */ u) => ({ match: `${u.id}/*`, upstream: u.id, upstreamModel: "{1}", enabled: true }));
       },
@@ -334,7 +335,7 @@ describe("the re-read's finding 15: a sign-in's start, one step at a time (app/a
   const stand = () => {
     const root = mkdtempSync(join(tmpdir(), "filament-sign-in-reread-steps-"));
     roots.push(root);
-    const upstreams = [{ id: "cx", name: "Codex", type: "codex", enabled: true, acp: { command: process.execPath, args: [], cwdDefault: root } }];
+    const upstreams = [{ id: "cx", name: "Codex", type: "codex", enabled: true, acp: { command: NODE, args: [], cwdDefault: root } }];
     const s = {
       started: 0,
       hold: false,
@@ -457,7 +458,7 @@ describe("a key kept in the place of one that worked, which nothing checked (app
     const root = mkdtempSync(join(tmpdir(), "filament-sign-in-reread-key-"));
     roots.push(root);
     /** @type {any} */
-    let cfg = { upstreams: [{ id: "keyed", name: "Keyed", type: "acp", enabled: true, acp: { command: process.execPath, args: [], cwdDefault: root, env: { [VAR]: FIRST } } }], routes: [] };
+    let cfg = { upstreams: [{ id: "keyed", name: "Keyed", type: "acp", enabled: true, acp: { command: NODE, args: [], cwdDefault: root, env: { [VAR]: FIRST } } }], routes: [] };
     const accounts = createAgentAccounts();
     const s = {
       hold: false,

@@ -27,6 +27,7 @@ import { FAKE_ACP_AGENT, FIXTURES, TEST_CLOCK, anthropicReply, fakeUpstream, sta
 import { scratchDir } from "../helpers/scratch.js";
 import { keptForAgents } from "../helpers/two-machines.js";
 import { removeDirs, until } from "../helpers/wait.js";
+import { NODE } from "../helpers/runtime.js";
 
 /** @typedef {import("../../src/core/parity/harness.js").Observation} Observation */
 /** @typedef {import("../../src/core/parity/contract.js").SessionKind} SessionKind */
@@ -205,7 +206,7 @@ function programNamed(root, name) {
     writeFileSync(join(dir, `${name}.cmd`), `@"%~dp0\\node.exe" "%dp0%\\fake-acp-agent.mjs" %*\r\n`);
     return join(dir, `${name}.cmd`);
   }
-  writeFileSync(join(dir, name), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_ACP_AGENT}" "$@"\n`);
+  writeFileSync(join(dir, name), `#!/bin/sh\nexec "${NODE}" "${FAKE_ACP_AGENT}" "$@"\n`);
   chmodSync(join(dir, name), 0o755);
   return join(dir, name);
 }
@@ -338,12 +339,12 @@ export async function openStage() {
         // Claude runs its hook before each call and its Stop hook as every turn would end, as Claude Code does.
         cfg.upstreams = [
           { id: "claude", name: "Claude", type: "acp", acp: { command: claudeProgram, args: [], env: env("claude-code", { FAKE_ACP_CLAUDE: "1", FAKE_ACP_PRE_HOOK: "1", FAKE_ACP_STOP_HOOK: "1", FAKE_ACP_COMPACT_HOOK: "1", FAKE_ACP_QUEUE_GATE: gateOf("claude-code"), FAKE_ACP_TICK_DIR: gateOf("claude-code"), ...capsOf("claude-code"), ...clockOf("claude-code") }), ...at } },
-          { id: "codex", name: "Codex", type: "codex", acp: { home: root, command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_SEEN: seenOf("codex"), FAKE_CODEX_CALLS: join(root, "codex-calls.jsonl"), FAKE_CODEX_TICK_DIR: gateOf("codex"), FAKE_CODEX_SERVED: "1", ...clockOf("codex") }, cwdDefault: projDir, permissions: "allow-all" } },
+          { id: "codex", name: "Codex", type: "codex", acp: { home: root, command: NODE, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_SEEN: seenOf("codex"), FAKE_CODEX_CALLS: join(root, "codex-calls.jsonl"), FAKE_CODEX_TICK_DIR: gateOf("codex"), FAKE_CODEX_SERVED: "1", ...clockOf("codex") }, cwdDefault: projDir, permissions: "allow-all" } },
           { id: "agy", name: "Antigravity", type: "acp", acp: { command: agyProgram, args: [], env: env("antigravity", { FAKE_ACP_AGY: "1", FAKE_ACP_AGY_STEER: "1", FAKE_ACP_TICK_DIR: gateOf("antigravity"), ...capsOf("antigravity-acp"), ...agyHooksOf(), ...clockOf("antigravity-acp") }), ...at } },
           { id: "grok", name: "Grok Build", type: "acp", acp: { command: grokProgram, args: [], env: env("grok-build", { FAKE_ACP_GROK: "2", FAKE_ACP_TICK_DIR: gateOf("grok-build"), FAKE_ACP_STEP_GATE: join(gateOf("grok-build"), "step"), FAKE_ACP_MCP_GATE: join(gateOf("grok-build"), "mcp"), ...capsOf("grok-build"), ...clockOf("grok-build") }), ...at } },
           { id: "copilot", name: "Copilot CLI", type: "acp", acp: { command: copilotProgram, args: [], env: env("copilot", { FAKE_ACP_TICK_DIR: gateOf("copilot"), FAKE_ACP_MCP_GATE: join(gateOf("copilot"), "mcp"), ...capsOf("github-copilot-cli"), ...clockOf("github-copilot-cli") }), ...at } },
           { id: "glm", name: "GLM Agent", type: "acp", acp: { command: glmProgram, args: [], env: env("glm", { FAKE_ACP_TICK_DIR: gateOf("glm"), FAKE_ACP_MCP_GATE: join(gateOf("glm"), "mcp"), ...capsOf("glm-acp-agent"), ...clockOf("glm-acp-agent") }), ...at } },
-          { id: "acp", name: "Some agent", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: env("acp", { FAKE_ACP_TICK_DIR: gateOf("acp"), FAKE_ACP_MCP_GATE: join(gateOf("acp"), "mcp") }), ...at } },
+          { id: "acp", name: "Some agent", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: env("acp", { FAKE_ACP_TICK_DIR: gateOf("acp"), FAKE_ACP_MCP_GATE: join(gateOf("acp"), "mcp") }), ...at } },
           // `brain-plain` takes no tools, as some models a person runs the loop on: a turn on it is offered none.
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true, pricing: { "brain-model": { input: 1, output: 1, contextTokens: 200000 }, "brain-plain": { input: 1, output: 1, contextTokens: 200000, tools: false } } },
         ];

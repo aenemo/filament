@@ -20,6 +20,7 @@ import { steerEl } from "../src/ui/harness/conversation/timeline.js";
 import { startApp, fakeUpstream, anthropicReply, FAKE_ACP_AGENT } from "./helpers/app.js";
 import { stubDocument } from "./helpers/dom-stub.js";
 import { removeDirs } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 // A PNG's signature and the start of its IHDR chunk; the filler's byte tells two pictures apart.
 const PNG_START = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52]);
@@ -265,7 +266,7 @@ describe("a coding agent's pictures through Filament: the fake Claude agent send
     shim = await startApp({
       memory: true,
       configure: (cfg) => {
-        cfg.upstreams = [{ id: "claude", name: "claude", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1" }, cwdDefault: root, permissions: "allow-all", hints: false } }];
+        cfg.upstreams = [{ id: "claude", name: "claude", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1" }, cwdDefault: root, permissions: "allow-all", hints: false } }];
         cfg.routes = [{ match: "claude/*", upstream: "claude", upstreamModel: "{1}", enabled: true }];
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
       },

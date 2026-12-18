@@ -19,6 +19,7 @@ import { CodexBridge } from "../src/adapters/agents/codex/bridge.js";
 import { SessionMap } from "../src/adapters/agents/acp/sessions.js";
 import { claudeAtDoor, claudeLaunchEnv, claudeSessionHeaders, claudeSettingsHeaders, filamentsDoor, withAddsNothing, withSettingsHeaders, CLAUDE_BASE_VAR, CLAUDE_HEADERS_VAR } from "../src/adapters/agents/acp/toolset.js";
 import { addsNothing } from "../src/core/conversation.js";
+import { NODE } from "./helpers/runtime.js";
 
 /**
  * Where a Filament is reached, as its server says it (server.js `ownPlaces`): its own port and a door's, this machine's
@@ -59,7 +60,7 @@ before(async () => {
     configure: (cfg) => {
       cfg.upstreams = [
         { id: "u", name: "u", type: "anthropic-compatible", baseUrl: up.url, apiKey: "s" },
-        { id: "agent", name: "agent", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], permissions: "allow-all", hints: false } },
+        { id: "agent", name: "agent", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], permissions: "allow-all", hints: false } },
       ];
       cfg.routes = [
         { match: "claude-*", upstream: "u", upstreamModel: "{model}" },
@@ -276,7 +277,7 @@ function fakeClaude(dir) {
     copyFakeAcp(dir);
     writeFileSync(join(dir, "claude-agent-acp.cmd"), `@"%~dp0\\node.exe" "%dp0%\\fake-acp-agent.mjs" %*\r\n`);
   } else {
-    writeFileSync(join(dir, "claude-agent-acp"), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_ACP_AGENT}" "$@"\n`);
+    writeFileSync(join(dir, "claude-agent-acp"), `#!/bin/sh\nexec "${NODE}" "${FAKE_ACP_AGENT}" "$@"\n`);
     chmodSync(join(dir, "claude-agent-acp"), 0o755);
   }
   return join(dir, win ? "claude-agent-acp.cmd" : "claude-agent-acp");
@@ -382,7 +383,7 @@ test("Codex's thread asks Filament's door to add nothing through the providers o
     ].join("\n"),
   );
   const calls = join(dir, "calls.jsonl");
-  const upstream = { id: "cx", name: "cx", type: "codex", acp: { command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: calls, CODEX_HOME: home }, cwdDefault: dir, permissions: "allow-all" } };
+  const upstream = { id: "cx", name: "cx", type: "codex", acp: { command: NODE, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: calls, CODEX_HOME: home }, cwdDefault: dir, permissions: "allow-all" } };
   /** @param {string} method */
   const opens = (method) => readFileSync(calls, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((m) => m.method === method);
   const ASK = "model_providers.filament.http_headers.x-filament-adds";
@@ -452,7 +453,7 @@ function fakeCodex(dir, id, config, env = {}) {
   const file = join(home, "config.toml");
   if (config != null) writeFileSync(file, config);
   const calls = join(dir, `${id}-calls.jsonl`);
-  const upstream = { id, name: id, type: "codex", acp: { command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: calls, CODEX_HOME: home, ...env }, cwdDefault: dir, permissions: "allow-all" } };
+  const upstream = { id, name: id, type: "codex", acp: { command: NODE, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: calls, CODEX_HOME: home, ...env }, cwdDefault: dir, permissions: "allow-all" } };
   return { upstream, file, opens: (/** @type {string} */ method) => jsonLines(calls).filter((m) => m.method === method) };
 }
 /** The providers a thread's config asks Filament's door to add nothing through, by name. @param {any} config */

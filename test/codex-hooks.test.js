@@ -16,6 +16,7 @@ import { HOOK_TOOL } from "../src/adapters/agents/turn-bridge.js";
 import { SLEEP_REFUSAL, SLEEP_REFUSAL_REASON } from "../src/app/agent/tools.js";
 import { parseSse, startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 const FAKE_CODEX = join(FIXTURES, "fake-codex-app-server.mjs");
@@ -92,7 +93,7 @@ describe("a Codex turn with Filament's hooks (s4-midturn)", () => {
     mkdirSync(ticks);
     writeFileSync(powershell, "");
     /** @param {Record<string, string>} env */
-    const codex = (env) => ({ command: process.execPath, args: [FAKE_CODEX], env: { FAKE_CODEX_TICK_DIR: ticks, ...env }, cwdDefault: folder, permissions: "allow-all" });
+    const codex = (env) => ({ command: NODE, args: [FAKE_CODEX], env: { FAKE_CODEX_TICK_DIR: ticks, ...env }, cwdDefault: folder, permissions: "allow-all" });
     shim = await startApp({
       configure: (cfg) => {
         cfg.upstreams = [
@@ -444,7 +445,7 @@ describe("a Codex turn with Filament's hooks (s4-midturn)", () => {
     fresh();
     done();
     writeFileSync(join(folder, "bad.js"), "bad(); // ERROR: bad is not defined\n");
-    const lsp = { servers: [{ name: "fake", command: process.execPath, args: [join(FIXTURES, "fake-lsp.mjs"), ...args], extensionToLanguage: { ".js": "javascript" } }] };
+    const lsp = { servers: [{ name: "fake", command: NODE, args: [join(FIXTURES, "fake-lsp.mjs"), ...args], extensionToLanguage: { ".js": "javascript" } }] };
     const from = lines(logs.seen).length;
     const t = await turn(await session(undefined, { lsp }), "~steer ~editfile bad.js");
     const answered = await until(() => lines(logs.seen).slice(from).find((s) => s.what === "hook-answered" && s.event === "PostToolUse" && s.tool === "apply_patch") || null, "the hook after Codex's edit");
@@ -735,7 +736,7 @@ describe("a Codex turn with Filament's hooks (s4-midturn)", () => {
     fresh();
     done();
     writeFileSync(join(folder, "bad.js"), "bad(); // ERROR: bad is not defined\n");
-    const lsp = { servers: [{ name: "fake", command: process.execPath, args: [join(FIXTURES, "fake-lsp.mjs")], extensionToLanguage: { ".js": "javascript" } }] };
+    const lsp = { servers: [{ name: "fake", command: NODE, args: [join(FIXTURES, "fake-lsp.mjs")], extensionToLanguage: { ".js": "javascript" } }] };
     const fix = hook(`write "${join(folder, "bad.js")}" good();`);
     const from = lines(logs.seen).length;
     const id = await session(undefined, { lsp, hooks: [{ on: "post-tool", tool: "edit", command: fix }] });
@@ -875,7 +876,7 @@ describe("a Codex turn whose chat launches Filament's sub-agents, with Filament'
     shim = await startApp({
       memory: true,
       configure: (cfg) => {
-        cfg.upstreams = [{ id: "codex", name: "Codex", type: "codex", acp: { command: process.execPath, args: [FAKE_CODEX], home: root, env: {}, cwdDefault: folder, permissions: "allow-all" } }];
+        cfg.upstreams = [{ id: "codex", name: "Codex", type: "codex", acp: { command: NODE, args: [FAKE_CODEX], home: root, env: {}, cwdDefault: folder, permissions: "allow-all" } }];
         cfg.routes = [{ match: "codex/*", upstream: "codex", upstreamModel: "{1}", enabled: true }];
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
         cfg.memory.autopilot = { enabled: false };

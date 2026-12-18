@@ -23,6 +23,7 @@ import { disposeBackgroundShells, peekShellExits, runningShellsOf, wakeDue } fro
 import { fakeH, fakeDrawIn, textOf } from "./helpers/fake-dom.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 after(() => disposeBackgroundShells());
 
@@ -650,7 +651,7 @@ describe("through a real Filament, its coding agent's own background task", () =
     shim = await startApp({
       memory: true,
       configure: (cfg) => {
-        cfg.upstreams = [{ id: "claude", name: "Claude Code", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_WAKE_MS: "2500" }, cwdDefault: projDir, permissions: "allow-all", hints: false } }];
+        cfg.upstreams = [{ id: "claude", name: "Claude Code", type: "acp", acp: { command: NODE, args: [FAKE_ACP], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_WAKE_MS: "2500" }, cwdDefault: projDir, permissions: "allow-all", hints: false } }];
         cfg.routes = [{ match: "claude/*", upstream: "claude", upstreamModel: "{1}", enabled: true }];
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
       },

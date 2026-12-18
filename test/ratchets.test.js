@@ -16,6 +16,7 @@ import { join, relative, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { DEPENDENCY_DIRS } from "../src/adapters/git/worktree.js";
+import { NODE } from "./helpers/runtime.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const FIXTURE = join(ROOT, "test", "fixtures", "ratchets.json");
@@ -345,33 +346,68 @@ describe("ratchets: the runtime", () => {
       'const app = process.versions["electron"]',
       "const { electron } = process.versions",
       "function f({ versions = process.versions } = {}) {}",
+      "const { execPath } = process",
+      'spawn(process["execPath"], [script])',
+      "const { versions: { electron } } = process",
     ]) assert.equal(runtimeReads("src/example.js", source).length, 1, source);
     assert.deepEqual(runtimeReads("src/example.js", "// process.execPath is the app\nconst major = Number(process.versions.node.split('.')[0]);"), []);
   });
+
+  // (fails before: yes — B2 §3, class 1: under Electron a test's process.execPath is the app, which a program run with
+  // its variables dropped, as Filament runs every program, starts as the app: fake agents, MCP servers and npm shims)
+  test("a test starts a stand-in on NODE and Filament's own code on SELF: it reads the program it runs on in helpers/runtime.js alone", () => {
+    const tests = walk(join(ROOT, "test")).map(rel).filter((f) => /\.[cm]?js$/.test(f) && f !== "test/helpers/runtime.js" && !CHILD_PROGRAMS.includes(f));
+    assert.deepEqual(tests.flatMap((f) => runtimeReads(f, read(f), ["execPath"])), []);
+  });
+
+  test("the test's guard sees the executable however it is reached, and leaves a child's own code and Electron's version alone", () => {
+    for (const source of ["spawn(process.execPath, [script])", "const { execPath: node } = process", 'const node = process["execPath"]'])
+      assert.deepEqual(runtimeReads("test/a.test.js", source, ["execPath"]).map((r) => r.replace(/^\S+ /, "")), ["reads process.execPath: a stand-in on NODE, Filament's own code on SELF (test/helpers/runtime.js)"], source);
+    assert.deepEqual(runtimeReads("test/a.test.js", "writeFileSync(f, 'spawn(process.execPath, [])'); if (process.versions.electron) skip();", ["execPath"]), []);
+  });
 });
+
+/** Programs a test starts on NODE: what they read of the Node they run on is their own. */
+const CHILD_PROGRAMS = ["test/fixtures/fake-acp-agent.mjs", "test/fixtures/fake-npm.mjs", "test/fixtures/fake-uv.mjs", "test/fixtures/mcp-server.mjs", "test/fixtures/stall/closing.mjs"];
 
 /**
  * Where a source file reads the program this process runs on (`process.execPath`) or whether it is Electron
- * (`process.versions.electron`, or the versions handed on whole), which core/runtime.js reads once.
- * @param {string} file @param {string} source
+ * (`process.versions.electron`, or the versions handed on whole), which core/runtime.js reads once — by name, by index
+ * or destructured from `process`. A test's reads, of `only` these, go through test/helpers/runtime.js.
+ * @param {string} file @param {string} source @param {string[]} [only]
  */
-function runtimeReads(file, source) {
+function runtimeReads(file, source, only = ["execPath", "versions"]) {
   if (!/\bprocess\b/.test(source)) return [];
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const fix = file.startsWith("test/") ? "a stand-in on NODE, Filament's own code on SELF (test/helpers/runtime.js)" : "take the runtime from core/runtime.js";
   /** @type {string[]} */
   const reads = [];
   /** @param {ts.Node} node @param {string} what */
-  const say = (node, what) => reads.push(`${file}:${tree.getLineAndCharacterOfPosition(node.getStart()).line + 1} reads ${what}: take the runtime from core/runtime.js`);
+  const say = (node, what) => reads.push(`${file}:${tree.getLineAndCharacterOfPosition(node.getStart()).line + 1} reads ${what}: ${fix}`);
+  /** The member `node` names of `of` — `of.name` or `of["name"]` —, or null. @param {ts.Node} node @param {(n: ts.Expression) => boolean} of */
+  const member = (node, of) =>
+    ts.isPropertyAccessExpression(node) && of(node.expression) ? node.name.text
+    : ts.isElementAccessExpression(node) && of(node.expression) && ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text
+    : null;
+  /** @param {ts.Expression} n */
+  const isProcess = (n) => ts.isIdentifier(n) && n.text === "process";
+  /** A name destructured from `process`, and those destructured from what it names. @param {ts.ObjectBindingPattern} pattern */
+  const destructured = (pattern) => {
+    for (const e of pattern.elements) {
+      const key = e.propertyName ? (ts.isIdentifier(e.propertyName) || ts.isStringLiteralLike(e.propertyName) ? e.propertyName.text : null) : ts.isIdentifier(e.name) ? e.name.text : null;
+      if (key === "execPath" && only.includes("execPath")) say(e, "process.execPath");
+      if (key === "versions" && only.includes("versions")) say(e, "process.versions whole");
+    }
+  };
   /** @param {ts.Node} node */
   const visit = (node) => {
-    if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "process") {
-      if (node.name.text === "execPath") say(node, "process.execPath");
-      if (node.name.text === "versions") {
-        const up = node.parent;
-        const named = ts.isPropertyAccessExpression(up) && up.expression === node ? up.name.text : null;
-        if (named === null || named === "electron") say(node, named ? "process.versions.electron" : "process.versions whole");
-      }
+    const name = member(node, isProcess);
+    if (name === "execPath" && only.includes("execPath")) say(node, "process.execPath");
+    if (name === "versions" && only.includes("versions")) {
+      const named = member(node.parent, (n) => n === node);
+      if (named === null || named === "electron") say(node, named ? "process.versions.electron" : "process.versions whole");
     }
+    if ((ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isBindingElement(node)) && node.initializer && isProcess(node.initializer) && ts.isObjectBindingPattern(node.name)) destructured(node.name);
     ts.forEachChild(node, visit);
   };
   visit(tree);
@@ -626,7 +662,7 @@ describe("ratchets: the admin API surface", () => {
 describe("ratchets: the dashboard", () => {
   test("every dashboard script parses", () => {
     for (const f of srcFiles.filter((f) => f.startsWith("src/ui/")))
-      execFileSync(process.execPath, ["--check", join(ROOT, f)], { stdio: "pipe" });
+      execFileSync(NODE, ["--check", join(ROOT, f)], { stdio: "pipe" });
   });
   test("index.html references files that exist", () => {
     const html = read("src/ui/index.html");

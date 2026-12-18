@@ -19,6 +19,7 @@ import { FAKE_ACP_AGENT, anthropicReply, fakeUpstream, startApp } from "./helper
 import { removeDirs, until } from "./helpers/wait.js";
 import { PRESS_HEADER, setPressKey } from "../src/http/guards.js";
 import { routineFields } from "../src/core/routines.js";
+import { NODE } from "./helpers/runtime.js";
 
 const KEY = randomBytes(32).toString("base64url");
 const PRESS = { [PRESS_HEADER]: KEY };
@@ -150,7 +151,7 @@ describe("a Space's presses, on one Filament whose app holds its key", () => {
       configure: (cfg) => {
         cfg.upstreams = [
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
-          { id: "coder", name: "coder", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: {}, cwdDefault: root, permissions: "allow-all", hints: false } },
+          { id: "coder", name: "coder", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: {}, cwdDefault: root, permissions: "allow-all", hints: false } },
         ];
         cfg.routes = [
           { match: "brain-*", upstream: "m", upstreamModel: "{model}", enabled: true },
@@ -167,8 +168,8 @@ describe("a Space's presses, on one Filament whose app holds its key", () => {
     P = String((await call(`/sessions/${encodeURIComponent(chat)}/settings`)).json.projectId);
     landed(await call(`/space/${encodeURIComponent(P)}`, { method: "POST" }), "the Space made");
     const servers = [
-      { name: "ci", command: process.execPath, args: [RUNS_SERVER], env: { MCP_FIXTURE_LOG: log } },
-      { name: "linear", command: process.execPath, args: [ISSUES_SERVER], env: { MCP_FIXTURE_LOG: log } },
+      { name: "ci", command: NODE, args: [RUNS_SERVER], env: { MCP_FIXTURE_LOG: log } },
+      { name: "linear", command: NODE, args: [ISSUES_SERVER], env: { MCP_FIXTURE_LOG: log } },
     ];
     landed(await call(`/projects/${encodeURIComponent(P)}/settings`, { method: "POST", body: { patch: { plugins: { mcp: servers } } } }), "the project's servers");
     landed(await call(`/sessions/${encodeURIComponent(chat)}/turns`, { method: "POST", body: { content: "make ci", stream: false } }), "the turn that publishes");

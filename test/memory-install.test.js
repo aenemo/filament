@@ -18,6 +18,7 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import { removeDirs, until } from "./helpers/wait.js";
 import { mockTimers } from "./helpers/clock.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { NODE } from "./helpers/runtime.js";
 
 const WIN = process.platform === "win32";
 const tmp = () => mkdtempSync(join(tmpdir(), "filament-meminst-"));
@@ -509,7 +510,7 @@ test("a stop ends the running step's process with what it started", { skip: !WIN
     const pidFile = join(dataDir, "started.pid");
     const base = fakeSpawn(dataDir, []);
     // The package step's uv, as a real process that starts another.
-    const spawnImpl = (file, args, opts) => (args[0] === "pip" ? realSpawn(process.execPath, ["-e", STARTS_ANOTHER, pidFile], opts) : base(file, args, opts));
+    const spawnImpl = (file, args, opts) => (args[0] === "pip" ? realSpawn(NODE, ["-e", STARTS_ANOTHER, pidFile], opts) : base(file, args, opts));
     const stop = new AbortController();
     const run = installEngine({ dataDir, bundle: root, signal: stop.signal, spawnImpl });
     run.catch(() => {});

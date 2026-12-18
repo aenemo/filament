@@ -17,6 +17,7 @@ import { createSubagentRegistry, SUBAGENT_NOTES } from "../src/app/agent/subagen
 import { worktreeEnv } from "../src/app/agent-permits.js";
 import { copiesOf, copyMeta, copyState, copyTemps } from "./helpers/copies.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** @type {string[]} */
 const made = [];
@@ -49,7 +50,7 @@ const read = (p) => readFileSync(p, "utf8");
  * @param {string} cwd
  */
 const standIn = async (cwd) => {
-  const child = spawn(process.execPath, ["-e", "console.log('in'); setInterval(() => {}, 1000)"], { cwd, stdio: ["ignore", "pipe", "ignore"] });
+  const child = spawn(NODE, ["-e", "console.log('in'); setInterval(() => {}, 1000)"], { cwd, stdio: ["ignore", "pipe", "ignore"] });
   await once(child.stdout, "data");
   return async () => {
     const gone = once(child, "exit");
@@ -693,7 +694,7 @@ test("a copy another living Filament holds is never touched; once its process is
   const refused = await reviveTaskWorktree(dir, { id: "sa_00000041", base: o.wt.base, head: o.wt.base });
   assert.deepEqual([refused.ok, !refused.ok && refused.error], [false, "its copy is held by another Filament that works in this repository"]);
   // Restarted: it said it lived a moment ago, but its process is gone.
-  const ended = spawn(process.execPath, ["-e", ""]);
+  const ended = spawn(NODE, ["-e", ""]);
   await once(ended, "exit");
   heldBy(Number(ended.pid));
   assert.equal(await pruneTaskWorktrees(dir, new Set()), 0);

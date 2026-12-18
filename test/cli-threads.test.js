@@ -18,6 +18,7 @@ import { runThreads } from "../src/cli/thread-tools.js";
 import { PRESS_HEADER, PRESS_REFUSED, setPressKey } from "../src/http/guards.js";
 import { anthropicReply, startApp, fakeUpstream } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE_ACP = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
@@ -49,7 +50,7 @@ describe("filament threads, against a running Filament", () => {
         cfg.upstreams = [
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
           // A coding agent in Claude Code's shape (fixtures/fake-acp-agent.mjs), which logs each prompt it is sent.
-          { id: "claude", name: "claude", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_LOG: claudeLog }, permissions: "allow-all", hints: false } },
+          { id: "claude", name: "claude", type: "acp", acp: { command: NODE, args: [FAKE_ACP], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_LOG: claudeLog }, permissions: "allow-all", hints: false } },
         ];
         cfg.routes = [
           { match: "brain-model", upstream: "m", upstreamModel: "brain-model", enabled: true },

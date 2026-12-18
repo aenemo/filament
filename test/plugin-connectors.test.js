@@ -16,6 +16,7 @@ import { createPluginPlaces } from "../src/app/plugin-places.js";
 import { createMcpServers } from "../src/app/sessions/mcp-servers.js";
 import { connectMcp, createMcpPool } from "../src/adapters/tools/mcp-client.js";
 import { removeDirs } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url));
 /** @type {string[]} */
@@ -43,7 +44,7 @@ function pluginAt(dir, { skill = false } = {}) {
   copyFileSync(FIXTURE, join(dir, "server.mjs"));
   put(join(dir, ".mcp.json"), {
     mcpServers: {
-      notes: { command: process.execPath, args: ["${CLAUDE_PLUGIN_ROOT}/server.mjs", "--token", "${user_config.token}"] },
+      notes: { command: NODE, args: ["${CLAUDE_PLUGIN_ROOT}/server.mjs", "--token", "${user_config.token}"] },
       remote: { type: "http", url: "https://mcp.example.test/mcp" },
     },
   });
@@ -147,14 +148,14 @@ async function attempted(specs) {
 test("a disabled connector cannot inherit its sibling's launcher or switch", async () => {
   const declarations = {
     "helper.one": { command: "node", enabled: false },
-    "helper_one": { command: process.execPath, args: ["${PLUGIN_ROOT}/helper.mjs"] },
+    "helper_one": { command: NODE, args: ["${PLUGIN_ROOT}/helper.mjs"] },
   };
   const { plugins, places, servers, folder, v, reopen } = await setup({ write: (dir) => codexAt(dir, true, declarations) });
   places.turn("fixture@acme", { place: "all", on: true });
   const rows = servers.list("chat:c1").servers;
   assert.equal(rows.length, 2);
   const off = rows.find((/** @type {any} */ s) => s.spec.command === "node");
-  const healthy = rows.find((/** @type {any} */ s) => s.spec.command === process.execPath);
+  const healthy = rows.find((/** @type {any} */ s) => s.spec.command === NODE);
   assert.deepEqual(v.parts.servers.map((s) => [s.name, s.as]), [["helper.one", off.name], ["helper_one", healthy.name]]);
   assert.notEqual(off.name, healthy.name);
   assert.deepEqual([off.on, healthy.on], [false, true]);
@@ -271,7 +272,7 @@ for (const inline of [true, false]) test(`Codex plugin switches survive ${inline
     desktop: { command: ".\\bin\\host.cmd", disabled: true },
     private: { url: "https://off.example.test/mcp", enabled: false },
     stream: { url: "https://off.example.test/sse", type: "sse", disabled: true },
-    healthy: { command: process.execPath, args: ["${PLUGIN_ROOT}/helper.mjs"], enabled: true },
+    healthy: { command: NODE, args: ["${PLUGIN_ROOT}/helper.mjs"], enabled: true },
     public: { url: "https://on.example.test/mcp" },
   }) });
   places.turn("fixture@acme", { place: "all", on: true });
@@ -292,7 +293,7 @@ test("a relative plugin launcher and working folder use the same base in Test an
   const log = join(fresh("launcher"), "started.log");
   const { plugins, places, servers, v, connects } = await setup({ write: (dir) => {
     codexAt(dir, true, { local: { command: "./" + file, args: ["two words"], cwd: "./a folder",
-      env: { FIXTURE_NODE: process.execPath, MCP_FIXTURE_LOG: log, MCP_FIXTURE_ECHO: "PLUGIN_ROOT" } } });
+      env: { FIXTURE_NODE: NODE, MCP_FIXTURE_LOG: log, MCP_FIXTURE_ECHO: "PLUGIN_ROOT" } } });
     const script = join(dir, "a folder", file);
     put(join(dir, "a folder", "check.mjs"), 'if (process.argv.length !== 3 || process.argv[2] !== "two words") process.exit(1);\nawait import("../helper.mjs");\n');
     put(script, process.platform === "win32"
@@ -323,10 +324,10 @@ test("unavailable plugin launchers never start and recheck after a repair", asyn
   const file = process.platform === "win32" ? "missing.cmd" : "missing";
   const { plugins, places, servers, connects, v } = await setup({ write: (dir) => codexAt(dir, false, {
     absent: { command: "./bin/" + file, args: ["do-not-print-this"] },
-    folder: { command: process.execPath, cwd: "./absent-folder" },
-    desktop: { command: process.execPath, env_vars: ["CODEX_APP_TOOLS_PIPE_PATH"] },
-    unknown: { command: process.execPath },
-    healthy: { command: process.execPath, args: ["${PLUGIN_ROOT}/helper.mjs"] },
+    folder: { command: NODE, cwd: "./absent-folder" },
+    desktop: { command: NODE, env_vars: ["CODEX_APP_TOOLS_PIPE_PATH"] },
+    unknown: { command: NODE },
+    healthy: { command: NODE, args: ["${PLUGIN_ROOT}/helper.mjs"] },
     disabled: { command: "./bin/off", disabled: true },
   }) });
   places.turn("fixture@acme", { place: "all", on: true });
@@ -462,8 +463,8 @@ test("a required file is checked only for the server that references it, and can
       name: "fixture", version: "1.0.0", userConfig: { source: { title: "Source file", required: true, type: "file" } },
     });
     put(join(dir, ".mcp.json"), { mcpServers: {
-      reads: { command: process.execPath, args: ["run", "${user_config.source}"] },
-      ready: { command: process.execPath, args: ["other"] },
+      reads: { command: NODE, args: ["run", "${user_config.source}"] },
+      ready: { command: NODE, args: ["other"] },
     } });
   } });
   const source = join(fresh("private"), "private-filename.txt");

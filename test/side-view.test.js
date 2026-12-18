@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { fakeUpstream, anthropicReply, startApp } from "./helpers/app.js";
 import { until } from "./helpers/wait.js";
 import { parseSubagentCommand } from "../src/app/commands/parse.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE_ACP = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
 const CHILD = "You are a sub-agent run by Filament";
@@ -78,7 +79,7 @@ const startSide = (dataDir) => startApp({
     cfg.upstreams = [
       { id: "first", name: "first", type: "anthropic", baseUrl: up.url, apiKey: "f", enabled: true },
       { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
-      { id: "plainacp", name: "plainacp", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP], env: { FAKE_ACP_STEP_GATE: stepGate }, cwdDefault: folder, permissions: "allow-all", hints: false } },
+      { id: "plainacp", name: "plainacp", type: "acp", acp: { command: NODE, args: [FAKE_ACP], env: { FAKE_ACP_STEP_GATE: stepGate }, cwdDefault: folder, permissions: "allow-all", hints: false } },
     ];
     cfg.routes = [
       { match: "failover", upstream: "first", upstreamModel: "overloaded", fallbacks: [{ upstream: "m", upstreamModel: "m-1" }], enabled: true },

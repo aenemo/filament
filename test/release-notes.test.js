@@ -10,6 +10,7 @@ import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { CHANGELOG, notesOf, unwrapped } from "../scripts/release-notes.mjs";
+import { NODE } from "./helpers/runtime.js";
 
 const SCRIPT = fileURLToPath(new URL("../scripts/release-notes.mjs", import.meta.url));
 
@@ -40,13 +41,13 @@ test("CHANGELOG.md says what this version brings, so its release can go out", as
 });
 
 test("run as a program: the part, or why there is none and a failure", () => {
-  const ok = spawnSync(process.execPath, [SCRIPT, "0.9.91"], { encoding: "utf8" });
+  const ok = spawnSync(NODE, [SCRIPT, "0.9.91"], { encoding: "utf8" });
   assert.equal(ok.status, 0);
   assert.match(ok.stdout, /^### New\n/);
   assert.match(ok.stdout, /\n- \*\*Grok Build 2\.0\.\*\* [^\n]+ read at once\.\n/, "a bullet on one line");
-  const none = spawnSync(process.execPath, [SCRIPT, "0.0.0-none"], { encoding: "utf8" });
+  const none = spawnSync(NODE, [SCRIPT, "0.0.0-none"], { encoding: "utf8" });
   assert.equal(none.status, 1);
   assert.equal(none.stdout, "");
   assert.match(none.stderr, /CHANGELOG\.md says nothing of 0\.0\.0-none: write its part, under "## 0\.0\.0-none"/);
-  assert.equal(spawnSync(process.execPath, [SCRIPT], { encoding: "utf8" }).status, 1, "no version named");
+  assert.equal(spawnSync(NODE, [SCRIPT], { encoding: "utf8" }).status, 1, "no version named");
 });

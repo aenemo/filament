@@ -14,6 +14,7 @@ import { runCli } from "../src/cli/main.js";
 import { runConnectors, runFlows } from "../src/cli/library-tools.js";
 import { startApp, fakeUpstream } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const MCP_FIXTURE = fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url));
 
@@ -205,13 +206,13 @@ describe("filament library connectors, skills, plugins and flows, against a runn
   // (fails before: yes — no command added, changed or switched a connector: an agent asked for one could only say the steps)
   test("connectors: added for every chat, its env on stdin alone and never shown, tested, switched off for one chat, and removed", async () => {
     assert.match((await run(["library", "connectors"])).out.join("\n"), /^No connector reaches every chat\./);
-    const flagged = await run(["library", "connectors", "add", "demo", "--command", process.execPath, "--args", MCP_FIXTURE, "--env", "TOKEN=s3cret"]);
+    const flagged = await run(["library", "connectors", "add", "demo", "--command", NODE, "--args", MCP_FIXTURE, "--env", "TOKEN=s3cret"]);
     assert.equal(flagged.code, EXIT.usage);
     assert.match(flagged.text, /env may hold keys, which a command line shows to every program here: hand them in on stdin with --json-stdin/);
-    const bare = await run(["library", "connectors", "add", "demo", "--command", process.execPath, "--args", "--stdio"]);
+    const bare = await run(["library", "connectors", "add", "demo", "--command", NODE, "--args", "--stdio"]);
     assert.equal(bare.code, EXIT.usage, "a flag left with no value is refused, never dropped unsaid");
     assert.match(bare.text, /--args takes a value: one that starts with -- goes as --args=--stdio/);
-    const add = await run(["library", "connectors", "add", "demo", "--command", process.execPath, "--args", MCP_FIXTURE, "--note", "for the tests", "--json-stdin"], JSON.stringify({ env: { TOKEN: "s3cret", DATABASE_URL: "postgres://u:hunter2@db/app" } }));
+    const add = await run(["library", "connectors", "add", "demo", "--command", NODE, "--args", MCP_FIXTURE, "--note", "for the tests", "--json-stdin"], JSON.stringify({ env: { TOKEN: "s3cret", DATABASE_URL: "postgres://u:hunter2@db/app" } }));
     assert.equal(add.code, EXIT.ok, add.text);
     assert.match(add.out[0], /^Added demo for every chat, on: its chats get its tools from their next turn\./);
     const again = await run(["library", "connectors", "add", "demo", "--url", "https://example.invalid/mcp"]);
@@ -236,7 +237,7 @@ describe("filament library connectors, skills, plugins and flows, against a runn
     // puts TOKEN's hidden value back from what is stored, which the route refuses when none stands behind it.
     const env = await run(["library", "connectors", "edit", "demo", "--json-stdin"], JSON.stringify({ env: { EXTRA: "1", DATABASE_URL: null } }));
     assert.equal(env.code, EXIT.ok, env.text);
-    const program = await run(["library", "connectors", "edit", "demo", "--command", process.execPath]);
+    const program = await run(["library", "connectors", "edit", "demo", "--command", NODE]);
     assert.equal(program.code, EXIT.ok, program.text);
     /** @type {any} */
     const merged = (await read("/mcp-servers?scope=all")).servers.find((/** @type {any} */ s) => s.name === "demo");

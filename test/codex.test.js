@@ -22,10 +22,9 @@ import { PROBED_TOOL_LIMITS } from "../src/core/tool-limits-probed.js";
 import { createAgentPermits } from "../src/app/agent-permits.js";
 import { classifyFailure } from "../src/adapters/agents/acp/failures.js";
 import { commandLine } from "../src/core/catalogues.js";
-import { scriptNode } from "../src/adapters/agents/agent-process.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = join(FIXTURES, "fake-codex-app-server.mjs");
-const NODE = scriptNode() || "node";
 const quiet = () => {};
 
 /** A token count as Codex reports one. @param {number} input @param {number} cached @param {number} output */

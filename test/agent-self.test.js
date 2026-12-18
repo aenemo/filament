@@ -28,6 +28,7 @@ import { createAgentTurns } from "../src/app/agent-inbox.js";
 import { FORK_SUMMARY_INSTRUCTION } from "../src/app/sessions/compactor.js";
 import { applyTasks } from "../src/core/task-graph.js";
 import { createAgentHookDoor } from "../src/http/agent-hooks.js";
+import { NODE } from "./helpers/runtime.js";
 
 const quiet = () => {};
 /** The bridges the tests made, each asked by the hook door for the session a token names. @type {Set<AcpBridge>} */
@@ -118,7 +119,7 @@ describe("an ACP agent", () => {
     id,
     name: id,
     type: "acp",
-    acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(dir, `${id}-calls.jsonl`), FAKE_ACP_LOG: join(dir, `${id}-prompts.jsonl`), ...env }, cwdDefault: dir, permissions: "allow-all" },
+    acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(dir, `${id}-calls.jsonl`), FAKE_ACP_LOG: join(dir, `${id}-prompts.jsonl`), ...env }, cwdDefault: dir, permissions: "allow-all" },
   });
   /** @param {any} up @param {string} text */
   const turn = (up, text) => {
@@ -412,7 +413,7 @@ describe("Codex", () => {
     bridge.agentTools = tools;
   });
   after(() => bridge.shutdown());
-  const up = { id: "cx", name: "cx", type: "codex", acp: { command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: join(dir, "codex.jsonl"), FAKE_CODEX_SUMMARY_TRIES: "1" }, cwdDefault: dir, permissions: "allow-all" } };
+  const up = { id: "cx", name: "cx", type: "codex", acp: { command: NODE, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: join(dir, "codex.jsonl"), FAKE_CODEX_SUMMARY_TRIES: "1" }, cwdDefault: dir, permissions: "allow-all" } };
   /** @param {string} method */
   const heard = (method) => lines(file()).filter((m) => m.method === method);
   /** @param {string} text */
@@ -578,7 +579,7 @@ describe("through the app", () => {
       id,
       name: id,
       type: "acp",
-      acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, `${id}-calls.jsonl`), FAKE_ACP_LOG: join(root, `${id}-prompts.jsonl`), FAKE_ACP_SESSION_CAPS: "resume,close,fork,delete", ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false },
+      acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, `${id}-calls.jsonl`), FAKE_ACP_LOG: join(root, `${id}-prompts.jsonl`), FAKE_ACP_SESSION_CAPS: "resume,close,fork,delete", ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false },
     });
     shim = await startApp({
       configure: (cfg) => {

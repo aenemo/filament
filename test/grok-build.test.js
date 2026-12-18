@@ -39,6 +39,7 @@ import { workerStatus } from "../src/app/agent-worker.js";
 import { FIXTURES, copyFakeAcp, parseSse, startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { NODE } from "./helpers/runtime.js";
 
 const GROK = /** @type {import("../src/core/catalogues.js").KnownAgent} */ (KNOWN_AGENTS.find((a) => a.id === "grok-build"));
 
@@ -516,10 +517,8 @@ test("an agent that says no version over ACP has its program's, read beside its 
 // (fails before: yes — no version was read from a program; then, one kept by the file that started it said the version
 // a program behind a launcher had before it updated itself)
 test("a program's version is the first its output names, read at each start: one that updated itself behind what starts it says its new one", async () => {
-  // Agent processes drop ELECTRON_RUN_AS_NODE. Use the Node binary for the test program on either runtime.
-  const [node, version] = process.versions.electron
-    ? JSON.parse(execFileSync("node", ["-p", "JSON.stringify([process.execPath,process.versions.node])"], { encoding: "utf8", windowsHide: true }))
-    : [process.execPath, process.versions.node];
+  const node = NODE;
+  const version = execFileSync(node, ["-p", "process.versions.node"], { encoding: "utf8", windowsHide: true }).trim();
   const v = await programVersion(node, ["--version"]);
   assert.equal(v, version, "node prints v<its version>");
   assert.equal(await programVersion(node, ["-e", ""]), null, "none printed");
@@ -946,7 +945,7 @@ const programNamed = (root, name) => {
     writeFileSync(join(dir, `${name}.cmd`), `@"%~dp0\\node.exe" "%dp0%\\fake-acp-agent.mjs" %*\r\n`);
     return join(dir, `${name}.cmd`);
   }
-  writeFileSync(join(dir, name), `#!/bin/sh\nexec "${process.execPath}" "${join(FIXTURES, "fake-acp-agent.mjs")}" "$@"\n`);
+  writeFileSync(join(dir, name), `#!/bin/sh\nexec "${NODE}" "${join(FIXTURES, "fake-acp-agent.mjs")}" "$@"\n`);
   chmodSync(join(dir, name), 0o755);
   return join(dir, name);
 };

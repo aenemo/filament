@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/server.js";
 import { defaultConfig } from "../src/config.js";
+import { NODE } from "./helpers/runtime.js";
 
 let fake, app, port, dataDir, hits;
 const LAST_CHUNK_DELAY = 250; // the reply starts immediately and finishes late: TTFT << total, by construction
@@ -86,7 +87,7 @@ before(async () => {
     // A coding agent on its own route, for the refusal test: `x-*` reaches the API upstream, bare `x` reaches the
     // agent, so a model named "x-max" only lands on the agent once the effort suffix is stripped — exactly the case
     // the replay guard used to miss.
-    { id: "agent1", name: "agent", type: "acp", acp: { command: process.execPath, args: ["-e", "process.exit(9)"] } }];
+    { id: "agent1", name: "agent", type: "acp", acp: { command: NODE, args: ["-e", "process.exit(9)"] } }];
   cfg.routes = [{ match: "claude-*", upstream: "m", upstreamModel: "{model}" }, { match: "glm-*", upstream: "m", upstreamModel: "{model}" }, { match: "chat-*", upstream: "m", upstreamModel: "claude-opus-5" },
     { match: "json-*", upstream: "m", upstreamModel: "{model}" }, { match: "broken-*", upstream: "m", upstreamModel: "{model}" },
     { match: "x-*", upstream: "m", upstreamModel: "claude-opus-5" }, { match: "x", upstream: "agent1", upstreamModel: "{model}" }];

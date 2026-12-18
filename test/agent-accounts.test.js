@@ -47,6 +47,7 @@ import { gate, removeDirs, until } from "./helpers/wait.js";
 import { fakeH, fakeDrawIn, textOf, buttonsOf } from "./helpers/fake-dom.js";
 import { stubDocument } from "./helpers/dom-stub.js";
 import { mockTimers } from "./helpers/clock.js";
+import { NODE, SELF, selfEnv } from "./helpers/runtime.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (/** @type {string} */ p) => readFileSync(join(ROOT, p), "utf8");
@@ -998,7 +999,7 @@ describe("the accounts through the app: Check now, a plan's windows and its end,
     git("add", ".");
     git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "init");
     /** Claude's adapter, as the fake plays it. @param {Record<string, string>} env */
-    const claude = (env) => ({ command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false });
+    const claude = (env) => ({ command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false });
     const cursor = { cwdDefault: projDir, permissions: "allow-all", hints: false };
     const OPS = JSON.stringify({ kind: "account", label: "Claude Pro", account: { plan: "pro", email: "ops@example.com" } });
     shim = await startApp({
@@ -1018,7 +1019,7 @@ describe("the accounts through the app: Check now, a plan's windows and its end,
           { id: "plain", name: "Plain", type: "acp", acp: { ...claude({}), env: {} } },
           // Its turns on Filament's client bridge: an agent process of their own.
           { id: "full", name: "Full", type: "acp", acp: { ...claude({ FAKE_ACP_AUTH: "max" }), clientBridge: "full" } },
-          { id: "cx", name: "Codex", type: "codex", acp: { command: process.execPath, args: [FAKE_CODEX], env: { FAKE_CODEX_SPENT: "1" }, cwdDefault: projDir, permissions: "allow-all" } },
+          { id: "cx", name: "Codex", type: "codex", acp: { command: NODE, args: [FAKE_CODEX], env: { FAKE_CODEX_SPENT: "1" }, cwdDefault: projDir, permissions: "allow-all" } },
           { id: "cursor", name: "Cursor", type: "cursor-sdk", apiKey: "ck-test", acp: cursor },
           { id: "cursorslow", name: "Cursor (ops)", type: "cursor-sdk", apiKey: "ck-slow-me", acp: cursor },
           { id: "off", name: "Off", type: "acp", enabled: false, acp: claude({ FAKE_ACP_AUTH: "max" }) },
@@ -1271,7 +1272,7 @@ describe("Claude's plan usage through /usage: Check now and a turn's end ask a t
     extra_usage: { is_enabled: false, monthly_limit: null, used_credits: null, utilization: null, currency: null },
   };
   /** Claude's adapter as the fake plays it, its calls kept in a file of its own. @param {string} id @param {Record<string, string>} env */
-  const claude = (id, env) => ({ command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_CALLS: join(root, `${id}-calls.jsonl`), FAKE_ACP_ARGV: join(root, `${id}-argv.jsonl`), ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false });
+  const claude = (id, env) => ({ command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_CALLS: join(root, `${id}-calls.jsonl`), FAKE_ACP_ARGV: join(root, `${id}-argv.jsonl`), ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false });
   /** A JSONL file's lines, none before it is written. @param {string} file @returns {any[]} */
   const lines = (file) => {
     try {
@@ -1800,7 +1801,7 @@ describe("Filament doctor: who an ACP agent runs as", () => {
       cfg.memory.enabled = false;
       cfg.observability.logFile = "";
       /** @param {string} id @param {Record<string, string>} env */
-      const up = (id, env) => ({ id, name: id, type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env, permissions: "allow-all" } });
+      const up = (id, env) => ({ id, name: id, type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env, permissions: "allow-all" } });
       // `claude-code` runs the fake under node: no sign-in line Filament knows, so its fix is Settings alone.
       cfg.upstreams = [up("max", { FAKE_ACP_AUTH: "max" }), up("claude-code", { FAKE_ACP_AUTH: "none" }), up("plain", {})];
       cfg.routes = cfg.upstreams.map((u) => ({ match: `${u.id}/*`, upstream: u.id, upstreamModel: "{1}", enabled: true }));
@@ -1892,7 +1893,7 @@ describe("Filament doctor: the Filament it asks", () => {
       cfg.routes = [];
       writeFileSync(join(dataDir, "config.json"), JSON.stringify(cfg));
       /** @type {{ code: number | string | null | undefined, stdout: string }} */
-      const ran = await new Promise((resolve) => execFile(process.execPath, [cli, "doctor", "--data-dir", dataDir], { timeout: 60_000 }, (e, stdout) => resolve({ code: e ? e.code : 0, stdout: String(stdout) })));
+      const ran = await new Promise((resolve) => execFile(SELF, [cli, "doctor", "--data-dir", dataDir], { env: selfEnv(), timeout: 60_000 }, (e, stdout) => resolve({ code: e ? e.code : 0, stdout: String(stdout) })));
       assert.match(ran.stdout, new RegExp(`✓ Filament stand-in answers at http://127\\.0\\.0\\.1:${filament.port}`), ran.stdout);
       assert.equal(ran.code, 0, ran.stdout);
     } finally {

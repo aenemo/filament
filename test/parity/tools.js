@@ -29,6 +29,7 @@ import { partText } from "../../src/core/result-fit.js";
 import { FIXTURES } from "../helpers/app.js";
 import { BIG_ANSWER, BIG_ANSWER_TEXT, DOTTED, LONG_WORDS, LONG_WORDS_TEXT, PLANTED_TOOLS } from "../fixtures/mcp-bulk-server.mjs";
 import { CALL_SCALE, brainSays, script } from "./stage.js";
+import { NODE } from "../helpers/runtime.js";
 
 /** @typedef {import("../../src/core/parity/harness.js").Probe} Probe */
 /** @typedef {import("../../src/core/parity/harness.js").Observation} Observation */
@@ -577,7 +578,7 @@ export const STEPS = {
   // A chat with the planted server past every agent's limits: Filament's door asked to find its tools, load the two
   // its own programs cut or leave out, and call the one whose answer is past their caps; then the agent's own call of it.
   async bulk(stage, agent) {
-    const settings = { plugins: { mcp: [{ name: PLANTED_SERVER, command: process.execPath, args: [join(FIXTURES, "mcp-bulk-server.mjs")] }] } };
+    const settings = { plugins: { mcp: [{ name: PLANTED_SERVER, command: NODE, args: [join(FIXTURES, "mcp-bulk-server.mjs")] }] } };
     const from = stage.mark(agent);
     if (agent === "native") {
       // The answer's pointer, where the loop handed a head and one, read back a part at a time as its model would, each
@@ -636,7 +637,7 @@ export const STEPS = {
   // its own: it is not asked.
   async long(stage, agent) {
     if (agent === "native") return [];
-    const settings = { plugins: { mcp: [{ name: STAND, command: process.execPath, args: [join(FIXTURES, "mcp-server.mjs")] }] } };
+    const settings = { plugins: { mcp: [{ name: STAND, command: NODE, args: [join(FIXTURES, "mcp-server.mjs")] }] } };
     const from = stage.mark(agent);
     const id = await stage.open(agent, { settings });
     /** @type {(string | null)[]} */

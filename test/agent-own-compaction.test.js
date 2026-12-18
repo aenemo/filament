@@ -33,6 +33,7 @@ const AFTER = openWords([], "lost");
 /** The fake agent's echo of that message, which says its tail. @param {number} n */
 const echoAfter = (n) => new RegExp(`\\becho\\(${n}\\): [^\\n]*with how each answer ended\\.\\]$`);
 import { compactionFacts, compactionWords, turnPhaseWords } from "../src/ui/harness/lib/labels.js";
+import { NODE } from "./helpers/runtime.js";
 
 const quiet = () => {};
 const CODEX = join(FIXTURES, "fake-codex-app-server.mjs");
@@ -263,7 +264,7 @@ describe("an ACP agent: Claude Code's /compact", () => {
     id,
     name: id,
     type: "acp",
-    acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(dir, `${id}-calls.jsonl`), FAKE_ACP_LOG: join(dir, `${id}-prompts.jsonl`), FAKE_ACP_CLAUDE: "1", FAKE_ACP_OWN_COMPACT: "1", FAKE_ACP_SESSION_CAPS: "resume,close,fork,delete", ...env }, cwdDefault: dir, permissions: "allow-all" },
+    acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(dir, `${id}-calls.jsonl`), FAKE_ACP_LOG: join(dir, `${id}-prompts.jsonl`), FAKE_ACP_CLAUDE: "1", FAKE_ACP_OWN_COMPACT: "1", FAKE_ACP_SESSION_CAPS: "resume,close,fork,delete", ...env }, cwdDefault: dir, permissions: "allow-all" },
   });
   /** @param {any} up @param {string} text @param {number} base */
   const turn = (up, text, base) => said(bridge, { upstream: up, modelId: "fake-a", conversationId: "chat", ...asked(text, base) });
@@ -512,7 +513,7 @@ test("after Codex compacts its own thread the next prompt gets one fresh reposit
   const log = join(cwd, "calls.jsonl");
   const app = await startApp({ memory: true, configure: cfg => {
     cfg.memory.autopilot = { enabled: true };
-    cfg.upstreams = [{ id: "cx", name: "Codex", type: "codex", acp: { command: process.execPath, args: [CODEX], env: { FAKE_CODEX_CALLS: log, FAKE_CODEX_VERSION: "0.177.1" }, cwdDefault: cwd, permissions: "allow-all" } }];
+    cfg.upstreams = [{ id: "cx", name: "Codex", type: "codex", acp: { command: NODE, args: [CODEX], env: { FAKE_CODEX_CALLS: log, FAKE_CODEX_VERSION: "0.177.1" }, cwdDefault: cwd, permissions: "allow-all" } }];
     cfg.routes = [{ match: "cx/*", upstream: "cx", upstreamModel: "{1}", enabled: true }];
     cfg.agentLoop = { enabled: true, permissions: "auto", roots: [cwd], readerModel: "" };
   } });
@@ -551,7 +552,7 @@ describe("Codex: thread/compact/start", () => {
   });
   after(() => bridge.shutdown());
   /** @param {string} id @param {Record<string, string>} [env] */
-  const upstream = (id, env = {}) => ({ id, name: id, type: "codex", acp: { command: process.execPath, args: [CODEX], env: { FAKE_CODEX_CALLS: join(dir, `${id}.jsonl`), ...env }, cwdDefault: dir, permissions: "allow-all" } });
+  const upstream = (id, env = {}) => ({ id, name: id, type: "codex", acp: { command: NODE, args: [CODEX], env: { FAKE_CODEX_CALLS: join(dir, `${id}.jsonl`), ...env }, cwdDefault: dir, permissions: "allow-all" } });
   /** @param {any} up @param {string} text @param {number} base */
   const turn = (up, text, base) => said(bridge, { upstream: up, modelId: "gpt-6-astra", conversationId: "chat", ...asked(text, base) });
   /** What the fake heard, by method. @param {any} up @param {string} method */
@@ -708,7 +709,7 @@ describe("through the app", () => {
       id,
       name: id,
       type: "acp",
-      acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, `${id}-calls.jsonl`), FAKE_ACP_LOG: join(root, `${id}-prompts.jsonl`), FAKE_ACP_CLAUDE: "1", FAKE_ACP_OWN_COMPACT: "1", FAKE_ACP_SESSION_CAPS: "resume,close,fork,delete", ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false },
+      acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, `${id}-calls.jsonl`), FAKE_ACP_LOG: join(root, `${id}-prompts.jsonl`), FAKE_ACP_CLAUDE: "1", FAKE_ACP_OWN_COMPACT: "1", FAKE_ACP_SESSION_CAPS: "resume,close,fork,delete", ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false },
     });
     shim = await startApp({
       configure: (cfg) => {
@@ -720,9 +721,9 @@ describe("through the app", () => {
           agent("owngate", { FAKE_ACP_OWN_COMPACT_GATE: gate }),
           agent("ownanswer", { FAKE_ACP_KEPT_ANSWER: "1" }),
           agent("plain", { FAKE_ACP_CLAUDE: "", FAKE_ACP_OWN_COMPACT: "" }),
-          { id: "cx", name: "Codex", type: "codex", acp: { command: process.execPath, args: [CODEX], env: { FAKE_CODEX_CALLS: join(root, "cx.jsonl") }, cwdDefault: projDir, permissions: "allow-all" } },
+          { id: "cx", name: "Codex", type: "codex", acp: { command: NODE, args: [CODEX], env: { FAKE_CODEX_CALLS: join(root, "cx.jsonl") }, cwdDefault: projDir, permissions: "allow-all" } },
           // A Codex that says nothing of what its thread holds once it has compacted.
-          { id: "cxnone", name: "Codex", type: "codex", acp: { command: process.execPath, args: [CODEX], env: { FAKE_CODEX_CALLS: join(root, "cxnone.jsonl"), FAKE_CODEX_COMPACT_HELD: "0" }, cwdDefault: projDir, permissions: "allow-all" } },
+          { id: "cxnone", name: "Codex", type: "codex", acp: { command: NODE, args: [CODEX], env: { FAKE_CODEX_CALLS: join(root, "cxnone.jsonl"), FAKE_CODEX_COMPACT_HELD: "0" }, cwdDefault: projDir, permissions: "allow-all" } },
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true, pricing: { "m-1": { input: 1, output: 1, contextTokens: 200000 } } },
         ];
         cfg.routes = [

@@ -20,6 +20,7 @@ import { removeDirs, until } from "./helpers/wait.js";
 import { PRESS_HEADER, setPressKey } from "../src/http/guards.js";
 import { runCli } from "../src/cli/main.js";
 import { EXIT } from "../src/cli/client.js";
+import { NODE } from "./helpers/runtime.js";
 
 const KEY = randomBytes(32).toString("base64url");
 const PRESS = { [PRESS_HEADER]: KEY };
@@ -115,7 +116,7 @@ describe("what starts a program is a press, on one Filament", () => {
       configure: (cfg) => {
         cfg.upstreams = [
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
-          { id: "coder", name: "coder", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: {}, cwdDefault: root, permissions: "allow-all", hints: false } },
+          { id: "coder", name: "coder", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: {}, cwdDefault: root, permissions: "allow-all", hints: false } },
         ];
         cfg.routes = [
           { match: "brain-*", upstream: "m", upstreamModel: "{model}", enabled: true },
@@ -212,7 +213,7 @@ describe("what starts a program is a press, on one Filament", () => {
     refused(await put((c) => void (coder(c).acp.command = join(root, "planted.exe"))), "a coding agent's program");
     refused(await put((c) => void (coder(c).acp.args = ["-e", "0"])), "its arguments");
     refused(await put((c) => void (coder(c).acp.env = { NODE_OPTIONS: "--require ./planted.js" })), "its environment");
-    refused(await put((c) => void c.upstreams.push({ id: "planted", name: "planted", type: "acp", enabled: false, acp: { command: process.execPath, args: ["-e", "0"] } })), "a coding agent that is new");
+    refused(await put((c) => void c.upstreams.push({ id: "planted", name: "planted", type: "acp", enabled: false, acp: { command: NODE, args: ["-e", "0"] } })), "a coding agent that is new");
     refused(await put((c) => void (c.sessions = { ...c.sessions, defaults: { hooks: [{ on: "turn-end", command: "node -e 0" }] } })), "a hook in your defaults");
     refused(await put((c) => void (c.sessions = { ...c.sessions, defaults: { plugins: { mcp: [{ name: "planted", command: "node" }] } } })), "an MCP server in your defaults");
     refused(await put((c) => void (c.server.host = "0.0.0.0")), "the host widened");
@@ -242,7 +243,7 @@ describe("what starts a program is a press, on one Filament", () => {
   // test it: the test's program ran with no key and wrote its file)
   test("an MCP server tested, brought in, written or switched on is a press, and nothing is started or kept without the key; switched off, noted or removed needs none", async () => {
     const mark = join(root, "tested.txt");
-    const probe = { scope: "all", server: { name: "probe", command: process.execPath, args: ["-e", `require("fs").writeFileSync(${JSON.stringify(mark)}, "1")`] } };
+    const probe = { scope: "all", server: { name: "probe", command: NODE, args: ["-e", `require("fs").writeFileSync(${JSON.stringify(mark)}, "1")`] } };
     const names = async () => ((await call("/api/mcp-servers?scope=all")).json.servers || []).map((/** @type {any} */ s) => s.name);
     refused(await call("/api/mcp-servers/test", { method: "POST", body: probe }), "a server tested");
     refused(await call("/api/mcp-servers/import", { method: "POST", body: { scope: "all", picks: [{ source: "claude-desktop", name: "planted" }] } }), "servers brought in from another app");

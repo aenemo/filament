@@ -18,6 +18,7 @@ import { createLaunchTurn } from "../src/app/agent-launch.js";
 import { PROMPT } from "../src/app/agent/prompt.js";
 import { FAKE_ACP_AGENT, anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** A raw `assistant` message of the main thread, as Claude's adapter relays one: blocks of model message `msg`. @param {string} msg @param {any[]} content @param {string | null} [parent] */
 const said = (msg, content, parent = null) => ({ type: "raw", message: { type: "assistant", parent_tool_use_id: parent, message: { id: msg, role: "assistant", content } } });
@@ -217,7 +218,7 @@ describe("through the app", () => {
     shim = await startApp({
       configure: (cfg, { dataDir }) => {
         // `cli` as Claude's adapter is: its raw messages beside its updates, Filament's server over HTTP.
-        const cli = { id: "cli", name: "cli", type: "acp", enabled: true, acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_MCP_CAPS: "http", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" } };
+        const cli = { id: "cli", name: "cli", type: "acp", enabled: true, acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_MCP_CAPS: "http", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" } };
         cfg.upstreams = [{ id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true, pricing: { "m-1": { input: 1, output: 1, contextTokens: 200000 } } }, cli];
         cfg.routes = [
           { match: "m-*", upstream: "m", upstreamModel: "{model}", enabled: true },

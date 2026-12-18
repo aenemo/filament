@@ -19,6 +19,7 @@ import { FAKE_ACP_AGENT, startApp } from "./helpers/app.js";
 import { hookedIn } from "./helpers/fake-calls.js";
 import { removeDirs, scaledMs, until } from "./helpers/wait.js";
 import { WAKE_SETTLE_MS } from "../src/app/sessions/wake.js";
+import { NODE } from "./helpers/runtime.js";
 
 // (fails before: yes — a coding agent had no come_back: its only way back was its own timer)
 test("a harness chat's own coding agent is offered come_back; its call sets the chat's come-back while the chat's switch is on", async () => {
@@ -96,7 +97,7 @@ describe("a coding agent's turn that runs as its time comes", () => {
     writeFileSync(join(held, ".claude", "settings.json"), JSON.stringify({ disableAllHooks: true }));
     shim = await startApp({
       configure: (cfg) => {
-        cfg.upstreams = [{ id: "own", name: "own", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_QUEUE_GATE: gates, FAKE_ACP_CALLS: calls }, cwdDefault: projDir, permissions: "allow-all", hints: false } }];
+        cfg.upstreams = [{ id: "own", name: "own", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_QUEUE_GATE: gates, FAKE_ACP_CALLS: calls }, cwdDefault: projDir, permissions: "allow-all", hints: false } }];
         cfg.routes = [{ match: "own/*", upstream: "own", upstreamModel: "{1}", enabled: true }];
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
       },

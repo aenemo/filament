@@ -14,6 +14,7 @@ import { startApp, parseSse } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { createQueued } from "../src/adapters/agents/acp/queued.js";
 import { agentTakesWords } from "../src/ui/harness/lib/labels.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE_ACP = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
 
@@ -44,7 +45,7 @@ describe("Claude takes what is typed while it works as Claude Code does (Harness
     mkdirSync(join(held, ".claude"), { recursive: true });
     writeFileSync(join(held, ".claude", "settings.json"), JSON.stringify({ disableAllHooks: true }));
     /** @param {Record<string, string>} env */
-    const acp = (env) => ({ command: process.execPath, args: [FAKE_ACP], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_CALLS: calls, FAKE_ACP_QUEUE_GATE: gates, ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false });
+    const acp = (env) => ({ command: NODE, args: [FAKE_ACP], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_CALLS: calls, FAKE_ACP_QUEUE_GATE: gates, ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false });
     shim = await startApp({
       memory: true,
       configure: (cfg) => {

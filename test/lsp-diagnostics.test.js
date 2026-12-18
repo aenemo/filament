@@ -24,6 +24,7 @@ import { stubDocument } from "./helpers/dom-stub.js";
 import { alignEvents } from "../src/ui/harness/lib/labels.js";
 import { roundRows } from "../src/ui/harness/conversation/tools/render.js";
 import { RUN_EVENT_TYPE_LIST } from "../src/services/runs.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-lsp.mjs", import.meta.url));
 /** How long a write's or an edit's result waits for the file's errors: the owner's 3 s. */
@@ -40,7 +41,7 @@ const folder = () => {
   return d;
 };
 /** The fake server as yours, with knobs in its environment. @param {Record<string, string>} [env] @returns {import("../src/adapters/lsp/servers.js").LspEntry} */
-const fakeEntry = (env = {}) => ({ name: "fake", from: "yours", on: true, spec: { name: "fake", command: process.execPath, args: [FAKE], env, languages: { ".js": "javascript" } } });
+const fakeEntry = (env = {}) => ({ name: "fake", from: "yours", on: true, spec: { name: "fake", command: NODE, args: [FAKE], env, languages: { ".js": "javascript" } } });
 /** The column the fake server says a line's error at, 1-based. @param {string} line */
 const colOf = (line) => line.indexOf("ERROR:") + 1;
 const toolUse = (/** @type {string} */ id, /** @type {string} */ name, /** @type {any} */ input) => ({ type: "tool_use", id, name, input });
@@ -394,7 +395,7 @@ describe("in a whole turn", () => {
 
   // (fails before: yes — the write's result said only what the hand did)
   test("the chat's own language server: the write's result lists its file's error", async () => {
-    const settings = { lsp: { servers: [{ name: "fake", command: process.execPath, args: [FAKE], extensionToLanguage: { ".js": "javascript" } }] } };
+    const settings = { lsp: { servers: [{ name: "fake", command: NODE, args: [FAKE], extensionToLanguage: { ".js": "javascript" } }] } };
     const created = await shim.api("/api/sessions", { method: "POST", body: { cwd: root, model: "agent/brain-model", preset: "plain", settings } });
     if (created.status !== 200) assert.fail(`HTTP ${created.status}: ${await created.text()}`);
     const id = String((await created.json()).id);

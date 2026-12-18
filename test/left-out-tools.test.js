@@ -23,6 +23,7 @@ import { defaultConfig } from "../src/config.js";
 import { fakeH, textOf } from "./helpers/fake-dom.js";
 import { FAKE_ACP_AGENT, anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const SVG = '<svg viewBox="0 0 400 80" width="100%"><rect x="10" y="10" width="120" height="40" rx="6" fill="var(--blue-fill)"/></svg>';
 const OUT = 'model "brain-out" is excluded in Memory settings';
@@ -288,7 +289,7 @@ describe("through the app: a coding agent in a harness chat Memory settings leav
     shim = await startApp({
       memory: true,
       configure: (cfg, { dataDir }) => {
-        const acp = { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_CLAUDE: "1", FAKE_ACP_MCP_CAPS: "http", FAKE_ACP_SESSION_CAPS: "additionalDirectories,resume" }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" };
+        const acp = { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_CLAUDE: "1", FAKE_ACP_MCP_CAPS: "http", FAKE_ACP_SESSION_CAPS: "additionalDirectories,resume" }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" };
         cfg.upstreams = [{ id: "cli", name: "cli", type: "acp", enabled: true, acp }];
         cfg.routes = [{ match: "coder-*", upstream: "cli", upstreamModel: "{model}", enabled: true }];
         cfg.memory.autopilot = { enabled: false };

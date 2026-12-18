@@ -49,6 +49,7 @@ import { shaIn } from "../desktop/lib/updates.js";
 import { DEFAULT_VERSION, EMBEDDING_MODEL, engineSource } from "../src/adapters/sidecar/install.js";
 import { removeDirs } from "./helpers/wait.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { NODE } from "./helpers/runtime.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const VERSION = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version;
@@ -617,14 +618,14 @@ test("the smoke test's Filament: this checkout's, started on a throwaway data fo
     assert.equal(env.FILAMENT_MEMORY_BUNDLE, join(at, "no-bundle"));
     assert.ok(!existsSync(env.FILAMENT_MEMORY_BUNDLE));
     assert.equal(env.FILAMENT_DATA_DIR, undefined, "smokeEnv's, besides");
-    assert.equal(await serverAnswers({ command: process.execPath, args: [join(ROOT, "bin", "filament.js")], version: VERSION, dataDir: data, env }), "");
+    assert.equal(await serverAnswers({ command: NODE, args: [join(ROOT, "bin", "filament.js")], version: VERSION, dataDir: data, env }), "");
     assert.ok(existsSync(data), "its data in the throwaway folder");
-    const wrong = await serverAnswers({ command: process.execPath, args: [join(ROOT, "bin", "filament.js")], version: "0.0.0-not", dataDir: data, env });
+    const wrong = await serverAnswers({ command: NODE, args: [join(ROOT, "bin", "filament.js")], version: "0.0.0-not", dataDir: data, env });
     assert.match(wrong, /^Filament's \/health answered HTTP 200 with .*"version":"[^"]+".*, not version 0\.0\.0-not$/);
-    const none = await serverAnswers({ command: process.execPath, args: [join(at, "nothing.js")], version: VERSION, dataDir: data, env });
+    const none = await serverAnswers({ command: NODE, args: [join(at, "nothing.js")], version: VERSION, dataDir: data, env });
     assert.match(none, /^Filament ended \(exit code 1\): .*Cannot find module/);
-    assert.equal(terminalStarts({ node: process.execPath, pty: join(ROOT, "node_modules", "node-pty") }), "");
-    assert.match(terminalStarts({ node: process.execPath, pty: join(at, "no-pty") }), /^node-pty started no terminal \(exit code 1\): .*Cannot find module/);
+    assert.equal(terminalStarts({ node: NODE, pty: join(ROOT, "node_modules", "node-pty") }), "");
+    assert.match(terminalStarts({ node: NODE, pty: join(at, "no-pty") }), /^node-pty started no terminal \(exit code 1\): .*Cannot find module/);
   } finally {
     await removeDirs(at);
   }

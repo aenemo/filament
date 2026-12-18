@@ -11,6 +11,7 @@ import { stubDocument } from "./helpers/dom-stub.js";
 import { startApp } from "./helpers/app.js";
 import { STAR_AFTER_HOURS, STAR_URL, hoursUsed, starAsks } from "../src/http/admin/star.js";
 import { STAR_LOOK_MS, starNotice, starShows } from "../src/ui/harness/lib/star-notice.js";
+import { SELF, selfEnv } from "./helpers/runtime.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -132,12 +133,12 @@ test("the card: hidden until GET /star asks, looked at again each hour; Star on 
 
   // (fails before: yes — the hourly look's timer kept every node process that built the sidebar alive: the suite's
   // sidebar files never ended)
-  const kid = spawnSync(process.execPath, ["--input-type=module", "-e", `
+  const kid = spawnSync(SELF, ["--input-type=module", "-e", `
     import { stubDocument } from ${JSON.stringify(pathToFileURL(join(HERE, "helpers", "dom-stub.js")).href)};
     import { starNotice } from ${JSON.stringify(pathToFileURL(join(HERE, "..", "src", "ui", "harness", "lib", "star-notice.js")).href)};
     stubDocument();
     starNotice({ api: async () => ({ asks: false, asked: false }) });
-  `], { timeout: 20_000, encoding: "utf8" });
+  `], { env: selfEnv(), timeout: 20_000, encoding: "utf8" });
   assert.equal(kid.error, undefined, "a page built in node ends with the card's timer still set");
   assert.equal(kid.status, 0, kid.stderr);
 

@@ -18,8 +18,9 @@ import { startApp, fakeUpstream, anthropicReply, FAKE_ACP_AGENT, TEST_ENVIRONMEN
 import { authoredParts } from "../src/core/wire/flatten.js";
 import { readEvents, removeDirs, until } from "./helpers/wait.js";
 import { estimateBodyTokens } from "../src/core/tokens.js";
+import { NODE } from "./helpers/runtime.js";
 
-const fixtureNode = process.versions.electron ? "node" : process.execPath;
+const fixtureNode = NODE;
 const toolUse = (/** @type {string} */ id, /** @type {string} */ name, /** @type {any} */ input) => ({ type: "tool_use", id, name, input });
 /** A prompt log's lines. @param {string} file @returns {any[]} */
 const lines = (file) => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);

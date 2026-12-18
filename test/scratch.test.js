@@ -10,6 +10,7 @@ import { dirname, join, parse } from "node:path";
 import { createInterface } from "node:readline";
 import { SCRATCH, WORK_SCRATCH, alive, insideOf, scratchDir, sweepScratch, workScratchOf } from "./helpers/scratch.js";
 import { until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const HELPER = new URL("./helpers/scratch.js", import.meta.url).href;
 
@@ -19,7 +20,7 @@ const HELPER = new URL("./helpers/scratch.js", import.meta.url).href;
  */
 async function run({ exits = false } = {}) {
   const code = `import { scratchDir } from ${JSON.stringify(HELPER)}; console.log(scratchDir("filament-parity-")); ${exits ? "" : "setInterval(() => {}, 1000);"}`;
-  const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "inherit"], windowsHide: true });
+  const child = spawn(NODE, ["--input-type=module", "-e", code], { stdio: ["ignore", "pipe", "inherit"], windowsHide: true });
   const dir = await new Promise((done, fail) => {
     createInterface({ input: /** @type {any} */ (child.stdout) }).once("line", done);
     child.once("exit", (c) => fail(new Error(`it ended (${c}) before it said its folder`)));

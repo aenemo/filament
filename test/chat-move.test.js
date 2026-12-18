@@ -15,6 +15,7 @@ import { fakeUpstream, anthropicReply, startApp } from "./helpers/app.js";
 import { moveNote, toldPatch } from "../src/core/move-note.js";
 import { MOVED_BLOCK, agentContext } from "../src/app/agent-context.js";
 import { movedSince } from "../src/app/sessions/move.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** @type {string[]} */
 const made = [];
@@ -276,7 +277,7 @@ describe("through the app", () => {
       ].join("\n"),
     );
     const slash = (/** @type {string} */ p) => p.replace(/\\/g, "/");
-    git(r, "config", "filter.probe.clean", [process.execPath, probe, wt, join(r, "a.txt"), armed].map((p) => `"${slash(p)}"`).join(" "));
+    git(r, "config", "filter.probe.clean", [NODE, probe, wt, join(r, "a.txt"), armed].map((p) => `"${slash(p)}"`).join(" "));
     writeFileSync(join(r, ".git", "info", "attributes"), "a.txt filter=probe\n");
     writeFileSync(armed, "");
     const [row] = await movedRows(id);

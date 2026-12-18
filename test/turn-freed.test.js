@@ -27,6 +27,7 @@ import { UsageStore } from "../src/services/records.js";
 import { createRunLog } from "../src/services/runs.js";
 import { startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 // Garbage collection on demand, in this process: what is let go of can be seen gone.
 v8.setFlagsFromString("--expose-gc");
@@ -133,7 +134,7 @@ test("a call of Filament's tools still running as its turn ends says what it mad
 
 // (fails before: yes — the process kept its last 512 calls with their turns, each turn its chat)
 test("the agent process names a call's turn by its id", () => {
-  const proc = new RpcProcess({ command: process.execPath, cwd: tmpdir() });
+  const proc = new RpcProcess({ command: NODE, cwd: tmpdir() });
   const turn = new LiveTurn({});
   proc.callBegan(turn, "call-1");
   assert.deepEqual(proc.calls.map((c) => [c.turn, c.id]), [[turn.id, "call-1"]]);
@@ -254,7 +255,7 @@ describe("a coding agent's turns, end to end", () => {
       configure: (cfg) => {
         // Claude's raw messages are kept off (`rawMessages: 0`): the newest of them stay on a chat on purpose, for the
         // agents page, and are no turn's.
-        cfg.upstreams = [{ id: "claude", name: "claude", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_LOG: promptLog }, cwdDefault: projDir, permissions: "allow-all", hints: false, rawMessages: 0 } }];
+        cfg.upstreams = [{ id: "claude", name: "claude", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_LOG: promptLog }, cwdDefault: projDir, permissions: "allow-all", hints: false, rawMessages: 0 } }];
         cfg.routes = [{ match: "claude/*", upstream: "claude", upstreamModel: "{1}", enabled: true }];
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
       },

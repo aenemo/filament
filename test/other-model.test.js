@@ -22,6 +22,7 @@ import { factsLine, shimLineOf } from "../src/ui/harness/lib/labels.js";
 import { askedState, cardFacts, cardState } from "../src/ui/harness/conversation/agent-card.js";
 import { startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 const FAKE = join(FIXTURES, "fake-acp-agent.mjs");
@@ -79,7 +80,7 @@ describe("the bridge names the model that answered (ACP)", () => {
     await removeDirs(dir);
   });
   /** An agent that picks its model per session, as Claude's adapter does. @param {Record<string, string>} [env] */
-  const card = (env = {}) => ({ id: `om${n++}`, name: "Fake Claude", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_CONFIG: "1", ...env }, cwdDefault: dir, permissions: "allow-all", modelSelection: "session" } });
+  const card = (env = {}) => ({ id: `om${n++}`, name: "Fake Claude", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_CONFIG: "1", ...env }, cwdDefault: dir, permissions: "allow-all", modelSelection: "session" } });
   /**
    * A turn on the model: its result, and the model its facts named as its session came up, before any reply.
    * @param {any} b @param {any} up @param {string} model
@@ -144,22 +145,22 @@ describe("through the app", () => {
   const answerOn = (model) => writeFileSync(answers, model);
   const configure = (/** @type {any} */ cfg) => {
     /** @param {Record<string, string>} env @param {Record<string, unknown>} [more] */
-    const acp = (env, more = {}) => ({ command: process.execPath, args: [FAKE], env: { FAKE_ACP_CLAUDE: "1", ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false, ...more });
+    const acp = (env, more = {}) => ({ command: NODE, args: [FAKE], env: { FAKE_ACP_CLAUDE: "1", ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false, ...more });
     cfg.upstreams = [
       // Claude as it should be: it answers on what it was set to.
       { id: "claude", name: "claude", type: "acp", acp: acp({}) },
       // Claude as the owner met it on 11-10: it takes the name and answers on another model, saying nothing.
       { id: "other", name: "Other Claude", type: "acp", acp: acp({ FAKE_ACP_ANSWERS_ON: `@${answers}` }) },
       // An agent that picks its model per session and does not take the set: its answer names the model it stays on.
-      { id: "kept", name: "Kept", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_CONFIG: "1", FAKE_ACP_KEEPS_MODEL: "opus[1m]" }, cwdDefault: projDir, permissions: "allow-all", hints: false, modelSelection: "session" } },
+      { id: "kept", name: "Kept", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_CONFIG: "1", FAKE_ACP_KEEPS_MODEL: "opus[1m]" }, cwdDefault: projDir, permissions: "allow-all", hints: false, modelSelection: "session" } },
       // The same, on a model whose name says nothing of whose it is.
-      { id: "tier", name: "Tier", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_CONFIG: "1", FAKE_ACP_KEEPS_MODEL: "lite-tier" }, cwdDefault: projDir, permissions: "allow-all", hints: false, modelSelection: "session" } },
+      { id: "tier", name: "Tier", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_CONFIG: "1", FAKE_ACP_KEEPS_MODEL: "lite-tier" }, cwdDefault: projDir, permissions: "allow-all", hints: false, modelSelection: "session" } },
       // An agent whose session comes back on another model than the one it was set to, and takes the set again.
-      { id: "reopens", name: "Reopens", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_CONFIG: "1", FAKE_ACP_SESSION_CAPS: "resume", FAKE_ACP_REOPENS_ON: "opus[1m]" }, cwdDefault: projDir, permissions: "allow-all", hints: false, modelSelection: "session" } },
+      { id: "reopens", name: "Reopens", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_CONFIG: "1", FAKE_ACP_SESSION_CAPS: "resume", FAKE_ACP_REOPENS_ON: "opus[1m]" }, cwdDefault: projDir, permissions: "allow-all", hints: false, modelSelection: "session" } },
       // Claude Code as the owner met it on 11-17: a resumed session names the model it was set to and runs on its default.
-      { id: "drifts", name: "Drifts", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_CONFIG: "1", FAKE_ACP_SESSION_CAPS: "resume", FAKE_ACP_REOPENS_SAYS: "opus[1m]" }, cwdDefault: projDir, permissions: "allow-all", hints: false, modelSelection: "session" } },
+      { id: "drifts", name: "Drifts", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_CONFIG: "1", FAKE_ACP_SESSION_CAPS: "resume", FAKE_ACP_REOPENS_SAYS: "opus[1m]" }, cwdDefault: projDir, permissions: "allow-all", hints: false, modelSelection: "session" } },
       // Codex whose thread says it is on another model than the one asked for.
-      { id: "codex", name: "Codex", type: "codex", acp: { command: process.execPath, args: [FAKE_CODEX], env: { FAKE_CODEX_THREAD_MODEL: "gpt-6-mini" }, cwdDefault: projDir, permissions: "allow-all" } },
+      { id: "codex", name: "Codex", type: "codex", acp: { command: NODE, args: [FAKE_CODEX], env: { FAKE_CODEX_THREAD_MODEL: "gpt-6-mini" }, cwdDefault: projDir, permissions: "allow-all" } },
       { id: "cursor", name: "Cursor", type: "cursor-sdk", apiKey: "ck-test", acp: { cwdDefault: projDir, permissions: "allow-all", hints: false } },
     ];
     cfg.routes = ["claude", "other", "kept", "tier", "reopens", "drifts", "codex", "cursor"].map((id) => ({ match: `${id}/*`, upstream: id, upstreamModel: "{1}", enabled: true }));

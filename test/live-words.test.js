@@ -19,6 +19,7 @@ import { until, removeDirs, upstreamControls, readEvents } from "./helpers/wait.
 import { sse, messageStart, messageEnd, thinkingDelta, textOpen, textDelta, textClose, textsOf } from "./helpers/sse.js";
 import { pageEvents } from "./helpers/page-events.js";
 import { pointPageAt } from "./helpers/run-socket.js";
+import { NODE } from "./helpers/runtime.js";
 
 // The followers hold their streams while the page is shown (ui/lib/put-away.js): the page's events, stood in.
 pageEvents();
@@ -206,7 +207,7 @@ describe("a coding agent's words end as it goes on to a call, on its turn's own 
     gate = join(root, "tool.gate");
     shim = await startApp({
       configure: (/** @type {any} */ cfg) => {
-        cfg.upstreams = [{ id: "claude", name: "claude", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_TOOL_GATE: gate }, cwdDefault: root, permissions: "allow-all", hints: false } }];
+        cfg.upstreams = [{ id: "claude", name: "claude", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_TOOL_GATE: gate }, cwdDefault: root, permissions: "allow-all", hints: false } }];
         cfg.routes = [{ match: "claude/*", upstream: "claude", upstreamModel: "{1}", enabled: true }];
       },
     });

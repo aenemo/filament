@@ -27,6 +27,7 @@ import { QUIET_MARK, quietWords } from "../src/core/quiet.js";
 import { HOOK_ASK_S, HOOK_WORK_S, loopCalls } from "../src/adapters/agents/turn-bridge.js";
 import { addressFileOf, agyFileOf, agyHookCall, agyHookFiles, agyHooksFolder, agyOwnArtifact, insideOf, pruneAgyHooks, writeAgyHooks } from "../src/adapters/agents/acp/agy-hooks.js";
 import { AGY_ALLOW, answerFor, relayHook } from "../src/adapters/agents/acp/agy-hook-relay.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE_ACP = join(FIXTURES, "fake-acp-agent.mjs");
 const HOOK = `node "${fileURLToPath(new URL("./fixtures/hook.mjs", import.meta.url))}"`;
@@ -40,7 +41,7 @@ const programNamed = (root, name) => {
     writeFileSync(join(dir, `${name}.cmd`), `@"%~dp0\\node.exe" "%dp0%\\fake-acp-agent.mjs" %*\r\n`);
     return join(dir, `${name}.cmd`);
   }
-  writeFileSync(join(dir, name), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_ACP}" "$@"\n`);
+  writeFileSync(join(dir, name), `#!/bin/sh\nexec "${NODE}" "${FAKE_ACP}" "$@"\n`);
   chmodSync(join(dir, name), 0o755);
   return join(dir, name);
 };

@@ -14,6 +14,7 @@ import { agentLaunchEnv } from "../src/core/catalogues.js";
 import { ownDefaults } from "../src/services/session-settings.js";
 import { FAKE_ACP_AGENT, startApp } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 test("seal/open round-trip, idempotent sealing, wrong key detected", () => {
   const dir = mkdtempSync(join(tmpdir(), "filament-sec-")); const k = loadKey(dir); assert.equal(k.length, 32); assert.ok(existsSync(join(dir, "secret.key")));
@@ -104,7 +105,7 @@ test("a config.json written by hand with an agent's MCP server's env as ACP's li
   const shim = await startApp({
     keep: true,
     configure: (cfg) => {
-      cfg.upstreams.push({ id: "cur", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], mcpServers: listEnvServers() } });
+      cfg.upstreams.push({ id: "cur", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], mcpServers: listEnvServers() } });
     },
   });
   const secrets = ["ghp-list-secret-1", "ak-list-first", "ak-list-second"];

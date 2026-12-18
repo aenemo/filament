@@ -32,6 +32,7 @@ import { createCodingAgents } from "../src/app/coding-agents.js";
 import { npmOnPath } from "./helpers/npm-on-path.js";
 import { until } from "./helpers/wait.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { NODE } from "./helpers/runtime.js";
 
 const win = process.platform === "win32";
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
@@ -906,18 +907,18 @@ describe("a start of an agent's program, as its bridge hears it", () => {
     codex.onStart = onStart;
     const missing = join(dir, "nowhere", win ? "agent.exe" : "agent");
     try {
-      await acp.getProcess({ id: "fake", name: "fake", type: "acp", acp: { command: process.execPath, args: [join(FIXTURES, "fake-acp-agent.mjs")], cwdDefault: dir } }, null);
+      await acp.getProcess({ id: "fake", name: "fake", type: "acp", acp: { command: NODE, args: [join(FIXTURES, "fake-acp-agent.mjs")], cwdDefault: dir } }, null);
       await assert.rejects(acp.getProcess({ id: "gone", name: "gone", type: "acp", acp: { command: missing, args: [], cwdDefault: dir } }, null));
       const env = { FAKE_CODEX_START_FAIL: "1", CODEX_HOME: dir };
-      await assert.rejects(codex.getProcess({ id: "cx", name: "cx", type: "codex", acp: { command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env, cwdDefault: dir } }));
+      await assert.rejects(codex.getProcess({ id: "cx", name: "cx", type: "codex", acp: { command: NODE, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env, cwdDefault: dir } }));
       assert.deepEqual(
         heard.map((h) => [h.upstreamId, h.ok, h.command, !!h.why]),
-        [["fake", true, process.execPath, false], ["gone", false, missing, true], ["cx", false, process.execPath, true]],
+        [["fake", true, NODE, false], ["gone", false, missing, true], ["cx", false, NODE, true]],
       );
       // A handshake still under way when its wait ended (a probe's time, a turn's stop), or a process Filament ended, is
       // none of the program's: a process let go of as it starts says nothing.
       heard.length = 0;
-      const gated = acp.getProcess({ id: "gated", name: "gated", type: "acp", acp: { command: process.execPath, args: [join(FIXTURES, "fake-acp-agent.mjs")], env: { FAKE_ACP_INIT_GATE: join(dir, "never") }, cwdDefault: dir } }, null);
+      const gated = acp.getProcess({ id: "gated", name: "gated", type: "acp", acp: { command: NODE, args: [join(FIXTURES, "fake-acp-agent.mjs")], env: { FAKE_ACP_INIT_GATE: join(dir, "never") }, cwdDefault: dir } }, null);
       await new Promise((r) => setTimeout(r, 300));
       acp.letGo("gated");
       await assert.rejects(gated);

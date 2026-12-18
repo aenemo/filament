@@ -18,6 +18,7 @@ import { toolLimitsAt } from "../src/core/tool-limits.js";
 import { DOTTED, LONG_WORDS, LONG_WORDS_TEXT } from "./fixtures/mcp-bulk-server.mjs";
 import { REF_TOKEN, asked, serve, theirs } from "./helpers/mcp-ref.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 /**
  * The door behind an HTTP server of its own, as Filament's front door routes it, and closed with the test.
@@ -304,7 +305,7 @@ describe("Filament's MCP door", () => {
   // them past its own limits: Antigravity left the dotted tool out, Codex's model read no format or pattern; s6 g-shape)
   test("an address that names an agent's probed limits lists the tools shaped for its program, and a call by Filament's name reaches the tool's own", { timeout: 60_000 }, async (t) => {
     const { door, base, folder } = await hosted(t);
-    const bulk = { name: "planted", command: process.execPath, args: [fileURLToPath(new URL("./fixtures/mcp-bulk-server.mjs", import.meta.url))] };
+    const bulk = { name: "planted", command: NODE, args: [fileURLToPath(new URL("./fixtures/mcp-bulk-server.mjs", import.meta.url))] };
     const [given] = await door.set(base, "chat-shape", [bulk], { cwd: folder });
     const agy = toolLimitsAt("antigravity-acp", "1.5.15");
     const { conn } = await agentAt(t, { name: given.name, url: withShape(given.url, agy) });
@@ -326,7 +327,7 @@ describe("Filament's MCP door", () => {
   // them, and nothing of Filament's could reach a chat's server but the agent; s6 g-door)
   test("a session that has Filament's door is served words past its program's cap as their head and the door's place; Filament reaches the chat's servers through the door", { timeout: 60_000 }, async (t) => {
     const { door, base, folder } = await hosted(t);
-    const bulk = { name: "planted", command: process.execPath, args: [fileURLToPath(new URL("./fixtures/mcp-bulk-server.mjs", import.meta.url))] };
+    const bulk = { name: "planted", command: NODE, args: [fileURLToPath(new URL("./fixtures/mcp-bulk-server.mjs", import.meta.url))] };
     const [given] = await door.set(base, "chat-door", [bulk], { cwd: folder });
     const claude = toolLimitsAt("claude-code", "0.93.0");
     const { conn } = await agentAt(t, { name: given.name, url: withShape(given.url, claude, true) });
@@ -357,7 +358,7 @@ describe("Filament's MCP door", () => {
     const { door, base, folder } = await hosted(t);
     /** @type {import("../src/core/ports.js").McpReach[]} */
     const reached = [];
-    const [given] = await door.set(base, "chat-8", [{ name: "gone", command: process.execPath, args: ["-e", "process.exit(3)"] }], { cwd: folder, reach: (r) => void reached.push(r) });
+    const [given] = await door.set(base, "chat-8", [{ name: "gone", command: NODE, args: ["-e", "process.exit(3)"] }], { cwd: folder, reach: (r) => void reached.push(r) });
     await assert.rejects(connectMcp({ name: "gone", url: given.url, type: "http" }, { timeoutMs: 20_000 }), /MCP server gone did not answer/);
     await assert.rejects(connectMcp({ name: "gone", url: given.url, type: "http" }, { timeoutMs: 20_000 }), /MCP server gone did not answer/);
     // (fails before: yes — s6 g-ui: the chat's turn heard nothing of it, for its page and its panel)
@@ -366,8 +367,8 @@ describe("Filament's MCP door", () => {
     assert.match(String(reached[0].problem), /exited \(code 3\)/);
     assert.doesNotMatch(String(reached[0].problem), /asked again/, "the same words while it stays down");
     // (fails before: yes — the reviewer's of 11-30: a turn that ended before it could say it left the next none to say)
-    await door.set(base, "chat-8", [{ name: "gone", command: process.execPath, args: ["-e", "process.exit(3)"] }], { cwd: folder, reach: (r) => void reached.push(r) });
-    assert.deepEqual(reached.slice(1), [{ server: "gone", problem: reached[0].problem, stale: false, identity: specKey({ name: "gone", command: process.execPath, args: ["-e", "process.exit(3)"] }) }], "told again as the next turn begins");
+    await door.set(base, "chat-8", [{ name: "gone", command: NODE, args: ["-e", "process.exit(3)"] }], { cwd: folder, reach: (r) => void reached.push(r) });
+    assert.deepEqual(reached.slice(1), [{ server: "gone", problem: reached[0].problem, stale: false, identity: specKey({ name: "gone", command: NODE, args: ["-e", "process.exit(3)"] }) }], "told again as the next turn begins");
     // (fails before: yes — the door said when it would be asked again, a count of seconds, which a session's context held)
     const as = { limits: null, door: true, split: null };
     const [first] = await door.tools("chat-8", as, ["gone"]);
@@ -377,7 +378,7 @@ describe("Filament's MCP door", () => {
     assert.equal(then.problem, first.problem, "the same words while it stays down");
     assert.doesNotMatch(String(first.problem), /asked again/);
     // (fails before: #31 — a successful Test replayed the old outage next turn)
-    const spec = { name: "gone", command: process.execPath, args: ["-e", "process.exit(3)"] };
+    const spec = { name: "gone", command: NODE, args: ["-e", "process.exit(3)"] };
     door.tested("chat-8", { ...spec, args: ["another"] });
     const again = () => door.set(base, "chat-8", [spec], { cwd: folder, reach: (r) => void reached.push(r) });
     await again();
@@ -569,7 +570,7 @@ describe("Filament's MCP door", () => {
     const { door, base, folder } = await hosted(t);
     const pidFile = join(folder, "pid");
     const script = `require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1e9);`;
-    const [given] = await door.set(base, "subagent:y", [{ name: "slow", command: process.execPath, args: ["-e", script] }], { cwd: folder });
+    const [given] = await door.set(base, "subagent:y", [{ name: "slow", command: NODE, args: ["-e", script] }], { cwd: folder });
     const init = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "agent", version: "1" } } };
     const answered = post(given.url, init);
     const { readFileSync, existsSync } = await import("node:fs");
@@ -741,7 +742,7 @@ describe("Filament's MCP door", () => {
     await until(() => asked(ref.tap(), "tools/call").some((m) => m.params.name === "wait") || null, "the call at the server");
     await door.set(base, "chat-24", [], { cwd: folder });
     assert.match(await call, /MCP server ref: stopped, as the chat no longer lists its MCP servers/);
-    const [gone] = await door.set(base, "chat-25", [{ name: "gone", command: process.execPath, args: ["-e", "console.error('key sk-live1234567890abcdefghij'); process.exit(3)"] }], { cwd: folder });
+    const [gone] = await door.set(base, "chat-25", [{ name: "gone", command: NODE, args: ["-e", "console.error('key sk-live1234567890abcdefghij'); process.exit(3)"] }], { cwd: folder });
     const init = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "agent", version: "1" } } };
     const r = await post(gone.url, init);
     assert.equal(r.sid, null, "no session for a server that did not answer");

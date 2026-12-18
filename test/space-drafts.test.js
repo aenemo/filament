@@ -24,6 +24,7 @@ import { spaceRoutes } from "../src/http/admin/spaces.js";
 import { createRouter } from "../src/http/router.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/mcp-runs-server.mjs", import.meta.url));
 /** @type {string[]} */
@@ -385,7 +386,7 @@ describe("a draft's tool over a real server", () => {
   const cwd = fresh("tools");
   const log = join(cwd, "calls.log");
   writeFileSync(log, "");
-  const spec = { name: "chat", command: process.execPath, args: [FIXTURE], env: { MCP_FIXTURE_LOG: log } };
+  const spec = { name: "chat", command: NODE, args: [FIXTURE], env: { MCP_FIXTURE_LOG: log } };
   const tools = createSpaceTools({ serverFor: (p, n) => (p === "p1" && n === "chat" ? { ok: true, spec, cwd } : { ok: false, error: `${n} is no MCP server of this project's chats (Library › Plugins & Connectors, for all chats or this project)` }) });
   after(() => tools.close());
   const called = () => readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
@@ -474,7 +475,7 @@ describe("end to end: a chat's agent writes a draft, the person sends it", () =>
     const id = String((await s.json()).id);
     const { projectId } = await (await shim.api(`/api/sessions/${encodeURIComponent(id)}/settings`)).json();
     assert.equal((await shim.api(`/api/space/${encodeURIComponent(projectId)}`, { method: "POST" })).status, 200, "its Space made from its menu (10-29)");
-    const chat = { name: "chat", command: process.execPath, args: [FIXTURE], env: { MCP_FIXTURE_LOG: log } };
+    const chat = { name: "chat", command: NODE, args: [FIXTURE], env: { MCP_FIXTURE_LOG: log } };
     const set = await shim.api(`/api/projects/${encodeURIComponent(projectId)}/settings`, { method: "POST", body: { patch: { plugins: { mcp: [chat] } } } });
     assert.equal(set.status, 200, await set.clone().text());
     const t = await shim.api(`/api/sessions/${encodeURIComponent(id)}/turns`, { method: "POST", body: { content: "draft a reply to Sara", stream: false } });

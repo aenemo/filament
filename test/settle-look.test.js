@@ -17,6 +17,7 @@ import { SPAWN_CHANNEL } from "../src/adapters/git/spawn-pool.js";
 import { linkInTheWay, previewApply } from "../src/adapters/git/worktree.js";
 import { wordsOf } from "./helpers/git-runs.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { SELF, selfEnv } from "./helpers/runtime.js";
 
 /** The stats asked of the folder while `counting`, one each, as the code calls them. */
 let counting = false;
@@ -130,7 +131,7 @@ test("a file on a drive that is gone is answered, not hung on: nothing there up 
   const at = new URL("../src/adapters/git/worktree.js", import.meta.url).href;
   // In a process of its own: a way up that never ends holds its loop, which no test's clock could stop.
   const code = `import { linkInTheWay } from ${JSON.stringify(at)}; console.log(String(linkInTheWay(${JSON.stringify(`${letter}:\\repo`)}, ${JSON.stringify(`${letter}:\\repo\\a\\b.txt`)})));`;
-  const out = execFileSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", timeout: 10_000 });
+  const out = execFileSync(SELF, ["--input-type=module", "-e", code], { env: selfEnv(), encoding: "utf8", timeout: 10_000 });
   assert.equal(out.trim(), "null");
 });
 

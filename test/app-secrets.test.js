@@ -25,6 +25,7 @@ import { runActionCommand, runCommand } from "../src/adapters/tools/source-comma
 import { spaceRoutes } from "../src/http/admin/spaces.js";
 import { createArtifactsHandler } from "../src/http/artifacts.js";
 import { createRouter } from "../src/http/router.js";
+import { NODE } from "./helpers/runtime.js";
 
 const dirs = /** @type {string[]} */ ([]);
 after(() => {
@@ -666,13 +667,13 @@ describe("a Keep pins the bytes of the scripts its commands run (the bug hunt of
 
 describe("the commands, run", () => {
   test("a source's command and a button's get what they are handed beside Filament's environment", async () => {
-    const show = [process.execPath, "-e", "process.stdout.write(JSON.stringify({ t: process.env.GITHUB_TOKEN || null, path: !!(process.env.PATH || process.env.Path) }))"];
+    const show = [NODE, "-e", "process.stdout.write(JSON.stringify({ t: process.env.GITHUB_TOKEN || null, path: !!(process.env.PATH || process.env.Path) }))"];
     const read = await runCommand(show, tmpdir(), undefined, { GITHUB_TOKEN: TOKEN });
     assert.deepEqual(read.ok && JSON.parse(read.out), { t: TOKEN, path: true });
     const plain = await runCommand(show, tmpdir());
     assert.deepEqual(plain.ok && JSON.parse(plain.out), { t: null, path: true });
     // A button's words are hidden as they are kept (10-29): it says the value backwards, which shows it came whole.
-    const backwards = [process.execPath, "-e", "process.stdout.write(JSON.stringify({ t: [...(process.env.GITHUB_TOKEN || '')].reverse().join(''), path: !!(process.env.PATH || process.env.Path) }))"];
+    const backwards = [NODE, "-e", "process.stdout.write(JSON.stringify({ t: [...(process.env.GITHUB_TOKEN || '')].reverse().join(''), path: !!(process.env.PATH || process.env.Path) }))"];
     const pressed = await runActionCommand(backwards, tmpdir(), undefined, undefined, { GITHUB_TOKEN: TOKEN });
     assert.deepEqual(pressed.ok && JSON.parse(pressed.said), { t: [...TOKEN].reverse().join(""), path: true });
     const said = await runActionCommand(show, tmpdir(), undefined, undefined, { GITHUB_TOKEN: TOKEN });

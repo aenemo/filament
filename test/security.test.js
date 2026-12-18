@@ -12,6 +12,7 @@ import { TurnBridge } from "../src/adapters/agents/turn-bridge.js";
 import { AcpBridge } from "../src/adapters/agents/acp/bridge.js";
 import { FAKE_ACP_AGENT } from "./helpers/app.js";
 import { redactHeaders } from "../src/core/redact.js";
+import { NODE } from "./helpers/runtime.js";
 
 let app, port, dataDir;
 before(async () => {
@@ -213,7 +214,7 @@ test("a permission policy that is none of the known words: an ACP agent's own re
   const dir = mkdtempSync(join(tmpdir(), "filament-sec-typo-"));
   const bridge = new AcpBridge(/** @type {any} */ ({ log: () => {} }));
   try {
-    const upstream = { id: "typo", name: "typo", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], cwdDefault: dir, permissions: "readonly", hints: false } };
+    const upstream = { id: "typo", name: "typo", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], cwdDefault: dir, permissions: "readonly", hints: false } };
     /** @type {string[]} */
     const said = [];
     await bridge.run({ upstream, modelId: "fake-a", format: "anthropic", body: { model: "m", max_tokens: 50, messages: [{ role: "user", content: "~perm please" }] }, conversationId: "typo", onEvent: (/** @type {any} */ ev) => void (ev?.type === "text" && said.push(String(ev.text))) });
@@ -347,9 +348,9 @@ test("an upstream's own extra headers are secrets where their name says so: seal
 });
 
 test("agent login status is asked asynchronously and parsed per agent", async () => {
-  assert.equal(await loginStatus({ status: { cmd: process.execPath, args: ["-e", "console.log(JSON.stringify({loggedIn:true}))"], parse: "claude" } }), true);
-  assert.equal(await loginStatus({ status: { cmd: process.execPath, args: ["-e", "console.error('Not logged in')"], parse: "codex" } }), false);
-  assert.equal(await loginStatus({ status: { cmd: process.execPath, args: ["-e", "setTimeout(()=>{}, 5000)"], parse: "codex" } }, { timeoutMs: 300 }), null, "a hanging CLI times out to unknown");
+  assert.equal(await loginStatus({ status: { cmd: NODE, args: ["-e", "console.log(JSON.stringify({loggedIn:true}))"], parse: "claude" } }), true);
+  assert.equal(await loginStatus({ status: { cmd: NODE, args: ["-e", "console.error('Not logged in')"], parse: "codex" } }), false);
+  assert.equal(await loginStatus({ status: { cmd: NODE, args: ["-e", "setTimeout(()=>{}, 5000)"], parse: "codex" } }, { timeoutMs: 300 }), null, "a hanging CLI times out to unknown");
   assert.equal(await loginStatus({}), null);
 });
 

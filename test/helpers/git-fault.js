@@ -27,6 +27,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { BroadcastChannel, isMainThread, threadId } from "node:worker_threads";
 import { removeTreeSync } from "../../src/files/remove-tree.js";
+import { SELF, selfEnv } from "./runtime.js";
 
 /**
  * The git call whose words are `ask`, started with `instead`; `input`, where given, a pattern in what it reads on its
@@ -193,7 +194,7 @@ export function withGitFault(fault, name, args) {
   const preload = `--import=${pathToFileURL(HERE).href}`;
   const env = { ...process.env, NODE_OPTIONS: [process.env.NODE_OPTIONS, preload].filter(Boolean).join(" "), FILAMENT_GIT_FAULT: JSON.stringify(fault) };
   return new Promise((done, fail) =>
-    execFile(process.execPath, [HERE, name, JSON.stringify(args)], { env, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }, (e, out, err) =>
+    execFile(SELF, [HERE, name, JSON.stringify(args)], { env: selfEnv(env), windowsHide: true, maxBuffer: 64 * 1024 * 1024 }, (e, out, err) =>
       e ? fail(new Error(`${e.message}\n${err}`)) : done(JSON.parse(String(out))),
     ),
   );

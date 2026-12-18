@@ -14,6 +14,7 @@ import { startApp, fakeUpstream, anthropicReply, parseSse, FAKE_ACP_AGENT } from
 import { until, removeDirs, upstreamControls, readEvents } from "./helpers/wait.js";
 import { textOpen, textDelta } from "./helpers/sse.js";
 import { chainKeyForConversationId } from "../src/services/memory/brain.js";
+import { NODE } from "./helpers/runtime.js";
 
 const toolUse = (id, name, input) => ({ type: "tool_use", id, name, input });
 const reply = (blocks, stop = "end_turn") =>
@@ -387,7 +388,7 @@ describe("the session's stop and an outside client's coding-agent turn", () => {
     shim = await startApp({
       memory: true,
       configure: (cfg) => {
-        cfg.upstreams = [{ id: "acp", name: "acp", type: "acp", acp: { command: process.versions.electron ? "node" : process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_TOOL_GATE: gate }, cwdDefault: root, permissions: "allow-all", hints: false } }];
+        cfg.upstreams = [{ id: "acp", name: "acp", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_TOOL_GATE: gate }, cwdDefault: root, permissions: "allow-all", hints: false } }];
         cfg.routes = [{ match: "acp-*", upstream: "acp", upstreamModel: "{1}", enabled: true }];
         cfg.memory.autopilot = { enabled: false };
         cfg.memory.capture = { turns: true, learn: false };

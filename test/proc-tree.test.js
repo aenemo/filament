@@ -14,6 +14,7 @@ import { endWindowsTrees, killTree, TASKKILL_MS } from "../src/adapters/tools/ki
 import { POWERSHELL } from "../src/adapters/tools/shell.js";
 import { scratchDir } from "./helpers/scratch.js";
 import { scaledMs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const ONLY_WIN = { skip: process.platform !== "win32" && "Windows' own table" };
 // A process that starts another outside its own job, as a shell starts a program, writes that one's id to the file it
@@ -37,7 +38,7 @@ const alive = (pid) => {
  */
 const family = async (t) => {
   const file = join(scratchDir("filament-proctree-"), "child");
-  const parent = spawn(process.execPath, ["-e", PARENT, file], { stdio: "ignore", windowsHide: true });
+  const parent = spawn(NODE, ["-e", PARENT, file], { stdio: "ignore", windowsHide: true });
   let child = 0;
   t.after(() => {
     for (const pid of [parent.pid, child]) if (pid && alive(pid)) process.kill(pid);
@@ -262,7 +263,7 @@ test("a make tidies its folder: parts of makes whose process ended, and other ty
   useHelperDir(dir);
   try {
     // A process that has ended, its id in the name of a part it left.
-    const gone = spawn(process.execPath, ["-e", ""], { stdio: "ignore", windowsHide: true });
+    const gone = spawn(NODE, ["-e", ""], { stdio: "ignore", windowsHide: true });
     await new Promise((r) => gone.once("exit", r));
     const name = (/** @type {string} */ hash) => `filament-proctree-${hash}.exe`;
     for (const f of [`filament-proctree-aaaaaaaaaaaa-${gone.pid}-0badf00d.exe`, `filament-proctree-aaaaaaaaaaaa-${gone.pid}-0badf00d.cs`, `filament-proctree-aaaaaaaaaaaa-${process.pid}-0badf00d.cs`, name("bbbbbbbbbbbb"), name("cccccccccccc")]) writeFileSync(join(dir, f), "x");

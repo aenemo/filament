@@ -17,6 +17,7 @@ import { sessionRoutes } from "../src/http/admin/sessions.js";
 import { createRouter } from "../src/http/router.js";
 import { startApp, fakeUpstream, anthropicReply, FAKE_ACP_AGENT, TEST_ENVIRONMENT } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 // (fails before: yes — the status line lost an inherited downgrade and promised a worker's next choice)
 test("a paired worker reports the inherited speed it could not use and its own default", () => {
@@ -59,7 +60,7 @@ describe("filament set while a chat's turn runs", () => {
       configure: (cfg) => {
         cfg.upstreams = [
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
-          { id: "ag", name: "ag", type: "acp", acp: { command: process.versions.electron ? "node" : process.execPath, args: [FAKE_ACP_AGENT], cwdDefault: root, permissions: "allow-all", hints: false }, pricing: { "fake-big": { contextTokens: 1_000_000 } } },
+          { id: "ag", name: "ag", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], cwdDefault: root, permissions: "allow-all", hints: false }, pricing: { "fake-big": { contextTokens: 1_000_000 } } },
         ];
         cfg.routes = [
           { match: "brain-*", upstream: "m", upstreamModel: "{model}", enabled: true },

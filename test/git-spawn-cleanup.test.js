@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createSpawnPool, execFileOffThread, SPAWN_CHANNEL } from "../src/adapters/git/spawn-pool.js";
 import { holdFiles } from "./helpers/held-files.js";
+import { SELF, selfEnv } from "./helpers/runtime.js";
 
 const git = spawnSync("git", ["--version"], { windowsHide: true }).status === 0;
 const options = { windowsHide: true, timeout: 10_000 };
@@ -112,7 +113,7 @@ test("a command can exit between batches of a sweep already under way", (t) => {
   const url = new URL("../src/adapters/git/spawn-cleanup.js", import.meta.url).href;
   const source = `import { outputCleanup } from ${JSON.stringify(url)};
     void outputCleanup().sweep(process.argv[1]).then(() => { process.exitCode = 2; });`;
-  const p = spawnSync(process.execPath, ["--input-type=module", "-e", source, dir], {
+  const p = spawnSync(SELF, ["--input-type=module", "-e", source, dir], { env: selfEnv(),
     windowsHide: true, timeout: 10_000, encoding: "utf8",
   });
   assert.equal(p.status, 0, p.stderr || "the process waited for the entire sweep");

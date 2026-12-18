@@ -20,6 +20,7 @@ import { runCli } from "../src/cli/main.js";
 import { turnModelName } from "../src/core/model-caps.js";
 import { startApp, FAKE_ACP_AGENT } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 describe("Antigravity's account, through the app: signed in, as it doesn't say whom (the owner's of 11-11)", () => {
   /** @type {Awaited<ReturnType<typeof startApp>>} */
@@ -43,7 +44,7 @@ describe("Antigravity's account, through the app: signed in, as it doesn't say w
       id,
       name: `Antigravity ${id}`,
       type: "acp",
-      acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_AGY: "1", FAKE_ACP_SIGNED_IN: join(root, `${id}.signed-in`), FAKE_ACP_CALLS: join(root, `${id}.calls.jsonl`), ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false, authenticate: false },
+      acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_AGY: "1", FAKE_ACP_SIGNED_IN: join(root, `${id}.signed-in`), FAKE_ACP_CALLS: join(root, `${id}.calls.jsonl`), ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false, authenticate: false },
     });
     shim = await startApp({
       configure: (cfg) => {

@@ -15,6 +15,7 @@ import { MediaResult } from "../src/core/media.js";
 import { argSummary, cardRefusals, isLoopTool } from "../src/app/agent/tools.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url));
 const redact = (/** @type {string} */ t) => t.replace(/sk-live-\w+/g, "[redacted]");
@@ -25,8 +26,8 @@ describe("the resources tool against a server", () => {
   /** @type {import("../src/adapters/tools/mcp-client.js").McpConnection} */
   let plain;
   before(async () => {
-    conn = await connectMcp({ name: "docs", command: process.execPath, args: [FIXTURE, "--resources"] }, { cwd: tmpdir() });
-    plain = await connectMcp({ name: "tools-only", command: process.execPath, args: [FIXTURE] }, { cwd: tmpdir() });
+    conn = await connectMcp({ name: "docs", command: NODE, args: [FIXTURE, "--resources"] }, { cwd: tmpdir() });
+    plain = await connectMcp({ name: "tools-only", command: NODE, args: [FIXTURE] }, { cwd: tmpdir() });
   });
   after(async () => {
     await conn?.close();
@@ -122,11 +123,11 @@ describe("through the loop", () => {
       results = call.body.messages.at(-1).content.filter((/** @type {any} */ c) => c?.type === "tool_result");
       return reply([{ type: "text", text: "Read it." }]);
     };
-    const plainId = await create([{ name: "tools", command: process.execPath, args: [FIXTURE], load: "core" }]);
+    const plainId = await create([{ name: "tools", command: NODE, args: [FIXTURE], load: "core" }]);
     await turn(plainId, "hello");
     assert.ok(!offered.at(-1)?.includes(MCP_RESOURCES), "no server has resources: the set is the one it always was");
 
-    const id = await create([{ name: "docs", command: process.execPath, args: [FIXTURE, "--resources"] }]);
+    const id = await create([{ name: "docs", command: NODE, args: [FIXTURE, "--resources"] }]);
     const out = await turn(id, "read the readme");
     assert.match(JSON.stringify(out.content), /Read it\./, "nothing asked: it only reads");
     assert.ok(offered.at(-1)?.includes(MCP_RESOURCES));
@@ -173,7 +174,7 @@ describe("the resources tool's edges", () => {
   test("a read stopped before it answers tells the server, as a call's stop does", async () => {
     const dir = mkdtempSync(join(tmpdir(), "filament-mcp-res-stop-"));
     const log = join(dir, "log.jsonl");
-    const conn = await connectMcp({ name: "docs", command: process.execPath, args: [FIXTURE, "--resources"], env: { MCP_FIXTURE_LOG: log } }, { cwd: dir });
+    const conn = await connectMcp({ name: "docs", command: NODE, args: [FIXTURE, "--resources"], env: { MCP_FIXTURE_LOG: log } }, { cwd: dir });
     try {
       const stop = new AbortController();
       const reading = resourcesAnswer({ action: "read", uri: "slow://wait" }, [{ name: "docs", conn }], { maxBytes: 50_000, signal: stop.signal });

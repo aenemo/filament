@@ -14,6 +14,7 @@ import { AGENT_GIVEN, AGENT_HOMES, AGENT_OWN, AGENT_SET, TEST_HOMES } from "./he
 import { claudeHooksRefused } from "../src/adapters/agents/acp/toolset.js";
 import { removeDirs } from "./helpers/wait.js";
 import { copyFakeAcp } from "./helpers/app.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
 
@@ -161,7 +162,7 @@ test("an AcpProcess is started without the withheld variables, and records what 
   // The child is node itself, reporting its own environment as one JSON-RPC notification — the same wire the bridge
   // reads, so this exercises the real spawn path rather than a re-implementation of it.
   const script = `process.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "env/report", params: { claudecode: "CLAUDECODE" in process.env, probe: process.env.FILAMENT_ENV_PROBE || null, site: process.env.QODERCLI_SITE || null } }) + "\\n")`;
-  const p = new AcpProcess({ command: process.execPath, args: ["-e", script], env: { QODERCLI_SITE: "cn" }, envRemove: ["FILAMENT_ENV_PROBE"] });
+  const p = new AcpProcess({ command: NODE, args: ["-e", script], env: { QODERCLI_SITE: "cn" }, envRemove: ["FILAMENT_ENV_PROBE"] });
   const report = new Promise((resolve, reject) => { p.on("notification", (method, params) => { if (method === "env/report") resolve(params); }); p.on("exit", () => setTimeout(() => reject(new Error("the child exited without reporting")), 200)); });
   p.start();
   try {
@@ -185,7 +186,7 @@ test("every way Filament starts an agent hands it the arguments a turn does: its
     copyFakeAcp(dir);
     writeFileSync(join(dir, "argv-agent.cmd"), `@"%~dp0\\node.exe" "%dp0%\\fake-acp-agent.mjs" %*\r\n`);
   } else {
-    writeFileSync(join(dir, "argv-agent"), `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "$@"\n`);
+    writeFileSync(join(dir, "argv-agent"), `#!/bin/sh\nexec "${NODE}" "${FAKE}" "$@"\n`);
     chmodSync(join(dir, "argv-agent"), 0o755);
   }
   const up = { id: "argv", name: "argv", type: "acp", acp: { command: win ? "argv-agent" : join(dir, "argv-agent"), args: [], env: { FAKE_ACP_ARGV: argv }, modelSelection: "none", cwdDefault: dir, permissions: "allow-all" } };
@@ -216,7 +217,7 @@ test("an agent's list in its own words: printed (Cursor's `--list-models`) and k
     copyFakeAcp(dir);
     writeFileSync(join(dir, "list-agent.cmd"), `@"%~dp0\\node.exe" "%dp0%\\fake-acp-agent.mjs" %*\r\n`);
   } else {
-    writeFileSync(join(dir, "list-agent"), `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "$@"\n`);
+    writeFileSync(join(dir, "list-agent"), `#!/bin/sh\nexec "${NODE}" "${FAKE}" "$@"\n`);
     chmodSync(join(dir, "list-agent"), 0o755);
   }
   const up = { id: "listed", name: "listed", type: "acp", acp: { command: win ? "list-agent" : join(dir, "list-agent"), args: [], listModelsArgs: ["--list-models"], cwdDefault: dir, permissions: "allow-all" } };
@@ -229,7 +230,7 @@ test("an agent's list in its own words: printed (Cursor's `--list-models`) and k
     assert.deepEqual(await bridge.listModels(up), { names: ["fake-a", "fake-b"], labels: words, source: "cache" });
     // One that names them in a session's offer instead, as Claude Code's adapter does: the ones it lists, not its
     // "default".
-    const offered = { id: "offered", name: "offered", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_CONFIG: "1" }, cwdDefault: dir, permissions: "allow-all" } };
+    const offered = { id: "offered", name: "offered", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_CONFIG: "1" }, cwdDefault: dir, permissions: "allow-all" } };
     assert.deepEqual(await bridge.listModels(offered, { force: true }), {
       names: ["opus[1m]", "sonnet"],
       labels: {

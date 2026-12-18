@@ -26,6 +26,7 @@ import { HOOKS_FROM, readProfile } from "../src/adapters/agents/acp/profile.js";
 import { CLAUDE_HEADERS_VAR, CLAUDE_IDLE_OFF, CLAUDE_LIFT, CLAUDE_OFF, claudeHookCall, claudeSessionDefaults, claudeHooks, claudeHooksRefused, claudeManagedSettings, planToolset, withSettingsHeaders, withSettingsHooks, withSettingsIdle } from "../src/adapters/agents/acp/toolset.js";
 import { confirmedOf } from "../src/core/catalogues.js";
 import { createAgentPermits } from "../src/app/agent-permits.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** @type {(() => Promise<void>)[]} */
 const closing = [];
@@ -462,7 +463,7 @@ describe("end to end, with Claude's fake adapter", () => {
       configure: (cfg, { dataDir }) => {
         calls = join(dataDir, "calls.jsonl");
         // Steering offers Filament's server to an outside client's turn: the session holds a token of Filament's.
-        cfg.upstreams = [{ id: "cc", name: "cc", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_CALLS: calls, FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: dataDir, permissions: "allow-all", steering: true } }];
+        cfg.upstreams = [{ id: "cc", name: "cc", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_CALLS: calls, FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: dataDir, permissions: "allow-all", steering: true } }];
         cfg.routes = [{ match: "cc/*", upstream: "cc", upstreamModel: "{1}", enabled: true }];
       },
     });
@@ -494,7 +495,7 @@ describe("end to end, with Claude's fake adapter", () => {
     const dir = mkdtempSync(join(tmpdir(), "filament-hooks-restart-"));
     const stateFile = join(dir, "acp-sessions.json");
     const calls = join(dir, "calls.jsonl");
-    const up = { id: "cc", name: "cc", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_CALLS: calls, FAKE_ACP_OWN_COMPACT: "1", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: dir, permissions: "allow-all", steering: true } };
+    const up = { id: "cc", name: "cc", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_CALLS: calls, FAKE_ACP_OWN_COMPACT: "1", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: dir, permissions: "allow-all", steering: true } };
     const MCP = "http://127.0.0.1:9";
     /** @param {AcpBridge} b @param {string} text */
     const say = (b, text) => b.run({ upstream: up, modelId: "fake-a", format: "anthropic", body: { model: "m", max_tokens: 100, messages: [{ role: "user", content: text }] }, conversationId: "chat", onEvent: () => {}, mcpBase: MCP, toolsAt: { chain: null, turn: null, graph: false } });
@@ -564,9 +565,9 @@ describe("the hook before a call, answered as Filament's loop answers its own ca
         const env = { FAKE_ACP_CLAUDE: "1", FAKE_ACP_PRE_HOOK: "1", FAKE_ACP_CALLS: calls, FAKE_ACP_MCP_CAPS: "http", FAKE_ACP_SESSION_CAPS: "resume,close", FAKE_ACP_QUEUE_GATE: gates, FAKE_ACP_WAKE_GATE: wakeGates };
         cfg.upstreams = [
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true, pricing: { "m-1": { input: 1, output: 1, contextTokens: 200000 } } },
-          { id: "cc", name: "cc", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env, cwdDefault: folder, permissions: "allow-all", hints: false } },
+          { id: "cc", name: "cc", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env, cwdDefault: folder, permissions: "allow-all", hints: false } },
           // An ACP agent with no hooks, which asks before a command it runs (`~askbash`).
-          { id: "plain", name: "plain", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_LOG: plainPrompts }, cwdDefault: folder, permissions: "allow-all", hints: false } },
+          { id: "plain", name: "plain", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_LOG: plainPrompts }, cwdDefault: folder, permissions: "allow-all", hints: false } },
         ];
         cfg.routes = [
           { match: "m-*", upstream: "m", upstreamModel: "{model}", enabled: true },

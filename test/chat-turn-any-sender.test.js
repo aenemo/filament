@@ -16,6 +16,7 @@ import { startApp, parseSse } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { NOBODY_AT_PAGE } from "../src/app/acp-turn.js";
 import { createTurnCollector } from "../src/app/acp-collect.js";
+import { NODE } from "./helpers/runtime.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FAKE = join(HERE, "fixtures", "fake-acp-agent.mjs");
@@ -35,14 +36,14 @@ describe("a harness chat's turn sent without its page, on a coding agent (C24)",
     git("add", ".");
     git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "init");
     /** @param {Record<string, string>} [env] */
-    const acp = (env = {}) => ({ command: process.execPath, args: [FAKE], env, cwdDefault: projDir, permissions: "allow-all", hints: false });
+    const acp = (env = {}) => ({ command: NODE, args: [FAKE], env, cwdDefault: projDir, permissions: "allow-all", hints: false });
     shim = await startApp({
       memory: true,
       configure: (cfg) => {
         cfg.upstreams = [
           { id: "coder", name: "coder", type: "acp", acp: acp() },
           { id: "claude", name: "claude", type: "acp", acp: acp({ FAKE_ACP_CLAUDE: "1" }) },
-          { id: "cx", name: "cx", type: "codex", acp: { command: process.execPath, args: [FAKE_CODEX], env: { FAKE_CODEX_CALLS: codexCalls }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
+          { id: "cx", name: "cx", type: "codex", acp: { command: NODE, args: [FAKE_CODEX], env: { FAKE_CODEX_CALLS: codexCalls }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
         ];
         cfg.routes = ["coder", "claude", "cx"].map((id) => ({ match: `${id}/*`, upstream: id, upstreamModel: "{1}", enabled: true }));
         cfg.agentLoop = { enabled: true, permissions: "edit", roots: [root], readerModel: "" };

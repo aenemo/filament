@@ -12,6 +12,7 @@ import { removeDirs, until } from "./helpers/wait.js";
 import { houseAuth } from "../src/services/house.js";
 import { asOneMessage, OWN_CALL_WORDS } from "../src/app/acp-turn.js";
 import { costWords } from "../src/ui/harness/widgets/compaction.js";
+import { NODE } from "./helpers/runtime.js";
 
 // (fails before: yes — an agent's session reads the newest message alone, and a call's brief went nowhere)
 test("a call of Filament's own reads as one message: its brief, the word to answer from the text alone, then its words", () => {
@@ -50,7 +51,7 @@ describe("a summary's call to a coding agent's model", () => {
           name: "claude",
           type: "acp",
           // The upstream's own policy would allow everything: the call's read-only switch is what refuses.
-          acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_SESSION_CAPS: "resume,close", FAKE_ACP_LOG: log, FAKE_ACP_CALLS: calls }, cwdDefault: projDir, permissions: "allow-all" },
+          acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_SESSION_CAPS: "resume,close", FAKE_ACP_LOG: log, FAKE_ACP_CALLS: calls }, cwdDefault: projDir, permissions: "allow-all" },
         }];
         cfg.routes = [{ match: "claude/*", upstream: "claude", upstreamModel: "{1}", enabled: true }];
       },

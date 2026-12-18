@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp, fakeUpstream, anthropicReply, FAKE_ACP_AGENT } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** @param {any[]} blocks @param {string} [stop] */
 const reply = (blocks, stop = "end_turn") => anthropicReply("", { model: "brain-model", stop, blocks, usage: { input_tokens: 30, output_tokens: 7 } });
@@ -38,7 +39,7 @@ describe("a loop's question left unanswered as the chat goes on with a coding ag
       memory: true,
       configure: (cfg) => {
         cfg.upstreams = [
-          { id: "claude", name: "Claude Code", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1" }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
+          { id: "claude", name: "Claude Code", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1" }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
         ];
         cfg.routes = [

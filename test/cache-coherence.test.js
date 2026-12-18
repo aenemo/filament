@@ -11,6 +11,7 @@ import { MemoryEngine } from "../src/memory-engine.js";
 import { MEMORY_TAG, messageHash } from "../src/memory-brain.js";
 import { openaiToAnthropicRequest, anthropicToOpenaiResponse } from "../src/translate.js";
 import { memoryCommand } from "../src/app/commands/mem.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-sidecar.mjs", import.meta.url));
 const CC_UA = { "user-agent": "claude-cli/2.1.258 (external, cli)" };
@@ -28,7 +29,7 @@ before(() => {
   cfg = { server: { port: 20398, inboundKeys: ["k"] }, memory: { enabled: true, folder: join(dir, "memory"), engine: { embeddings: true, bank: "default" }, autopilot: { enabled: true, mode: "conservative", briefingTokens: 1200, turnTokens: 300, minScore: 0.2, tools: true, cue: true }, capture: { turns: true, learn: true }, commands: { enabled: true, prefix: "@mem" }, privacy: { encryptArchive: true } } };
   svc = new MemoryService({ getConfig: () => cfg, dataDir: dir, log: () => {}, selfBase: () => "http://127.0.0.1:20398", getModelNames: () => ["claude-haiku-4-5"] });
   svc.start();
-  svc.store = new MemoryEngine({ command: process.execPath, args: [FAKE], env: { FAKE_SIDECAR_STATE: join(dir, "fake-state.json") }, writeConfig: false });
+  svc.store = new MemoryEngine({ command: NODE, args: [FAKE], env: { FAKE_SIDECAR_STATE: join(dir, "fake-state.json") }, writeConfig: false });
   svc.brain.store = svc.store;
 });
 after(async () => { await svc.store?.stop?.(); svc.stop(); for (let i = 0; i < 10; i++) { try { rmSync(dir, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 200)); } } });

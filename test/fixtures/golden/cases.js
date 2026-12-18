@@ -7,6 +7,7 @@
 import { anthropicReply, openaiReply, FAKE_ACP_AGENT } from "../../helpers/app.js";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { NODE } from "../../helpers/runtime.js";
 
 const SYS = "You are a coding assistant.\nWorking directory: C:\\demo\\goldenproj";
 const A_TOOLS = [
@@ -214,7 +215,7 @@ export const profiles = {
           name: "fake agent",
           type: "acp",
           acp: {
-            command: process.execPath,
+            command: NODE,
             args: [FAKE_ACP_AGENT],
             env: {},
             cwdDefault: dataDir,

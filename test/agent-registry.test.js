@@ -39,6 +39,7 @@ import { startApp, FAKE_ACP_AGENT, FIXTURES } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { webStandIn } from "./helpers/web-stand-in.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { NODE } from "./helpers/runtime.js";
 
 const win = process.platform === "win32";
 /** An icon at the registry's own address. @param {string} id */
@@ -815,7 +816,7 @@ const registryOf = (v) => ({
 const shimFor = (dir, name, js) => {
   if (win) writeFileSync(join(dir, `${name}.cmd`), `@ECHO off\r\nnode "%dp0%\\${basename(js)}" %*\r\n`);
   else {
-    writeFileSync(join(dir, name), `#!/bin/sh\nexec "${process.execPath}" "${js}" "$@"\n`);
+    writeFileSync(join(dir, name), `#!/bin/sh\nexec "${NODE}" "${js}" "$@"\n`);
     chmodSync(join(dir, name), 0o755);
   }
 };
@@ -883,10 +884,10 @@ describe("Settings → Coding agents through the app: listed, installed, updated
    */
   const terminalSpawn = (o) => {
     if (noTerminal) throw new Error("no terminal here");
-    const script = o.file === process.execPath ? o.args[0] : !win && (o.file === "npm" || o.file === "uv") ? (o.file === "npm" ? NPM_JS : UV_JS) : "";
+    const script = o.file === NODE ? o.args[0] : !win && (o.file === "npm" || o.file === "uv") ? (o.file === "npm" ? NPM_JS : UV_JS) : "";
     if (![NPM_JS, UV_JS].includes(script)) throw new Error(`the stand-in runs only the installers' stand-ins, not ${o.file} ${o.args.join(" ")}`);
-    const args = o.file === process.execPath ? o.args : [script, ...o.args];
-    const child = spawn(process.execPath, args, { cwd: o.cwd, env: o.env, windowsHide: true });
+    const args = o.file === NODE ? o.args : [script, ...o.args];
+    const child = spawn(NODE, args, { cwd: o.cwd, env: o.env, windowsHide: true });
     ran.push({ args, cwd: o.cwd, env: o.env, child });
     /** @type {((d: string) => void)[]} */
     const data = [];
@@ -948,7 +949,7 @@ describe("Settings → Coding agents through the app: listed, installed, updated
     process.env.FAKE_NPM_PREFIX = globalDir;
     for (const c of ["claude", "codex", "agent", "grok", "agy_acp_server", "qodercli", "bin-agent", "path-agent"]) assert.equal(commandExists(c), false, `${c} is out of reach`);
     // The program's two versions: its command (npm's shim on Windows, a script elsewhere) starting the fake agent.
-    const launcher = win ? `@ECHO off\r\nnode "%dp0%\\agent.mjs" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "$(dirname "$0")/agent.mjs" "$@"\n`;
+    const launcher = win ? `@ECHO off\r\nnode "%dp0%\\agent.mjs" %*\r\n` : `#!/bin/sh\nexec "${NODE}" "$(dirname "$0")/agent.mjs" "$@"\n`;
     for (const v of ["0.3.0", "0.4.0"])
       archives.set(`https://example.test/bin-agent-${v}.zip`, zipOf({ [BIN_CMD.slice(2).replace(/\\/g, "/")]: launcher, "bin/agent.mjs": `import ${JSON.stringify(pathToFileURL(FAKE_ACP_AGENT).href)};\n` }));
     // The programs this Filament was tested with: Codex's, which its first install takes.
@@ -960,7 +961,7 @@ describe("Settings → Coding agents through the app: listed, installed, updated
           // Claude Code, as the fake agent plays it: connected.
           {
             id: "claude-code", name: "Claude Code (agent via ACP)", type: "acp", enabled: true,
-            acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: {}, cwdDefault: join(root, "work"), permissions: "allow-all" },
+            acp: { command: NODE, args: [FAKE_ACP_AGENT], env: {}, cwdDefault: join(root, "work"), permissions: "allow-all" },
           },
           { id: "api", name: "API", type: "anthropic", baseUrl: "http://127.0.0.1:9", apiKey: "k", enabled: true },
           // An agent neither the catalogue nor the registry offers, made by hand on the console.
@@ -1002,7 +1003,7 @@ describe("Settings → Coding agents through the app: listed, installed, updated
   const upstream = (id) => shim.app.config.upstreams.find((/** @type {any} */ u) => u.id === id);
   /** An installer's stand-in run in a terminal of one's own. @param {string} js @param {string[]} args @param {Record<string, string>} env */
   const byHand = (js, args, env) => {
-    const r = spawnSync(process.execPath, [js, ...args], { env: { ...process.env, ...env }, encoding: "utf8", windowsHide: true });
+    const r = spawnSync(NODE, [js, ...args], { env: { ...process.env, ...env }, encoding: "utf8", windowsHide: true });
     assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
   };
   /** The command npm makes for a package's one command, in a prefix. @param {string} prefix @param {string} name */
@@ -1341,9 +1342,9 @@ describe("Settings → Coding agents one step at a time, over stand-ins (app/cod
   /** A registry agent npm installs. @param {string} version */
   const npx = (version) => agentOf("npx-agent", version, { name: "Npx Agent", npx: { name: "@fake/npx-agent", version, args: ["--acp"], env: {} } });
   /** Its receipt, its command a file that is there. @param {string} version @returns {any} */
-  const receipt = (version) => ({ id: "npx-agent", version, way: "npx", package: "@fake/npx-agent", command: process.execPath, args: ["--acp"], env: {}, at: 1 });
+  const receipt = (version) => ({ id: "npx-agent", version, way: "npx", package: "@fake/npx-agent", command: NODE, args: ["--acp"], env: {}, at: 1 });
   /** Its upstream, connected. @returns {any} */
-  const npxUpstream = () => ({ id: "npx-agent", name: "Npx Agent", type: "acp", enabled: true, acp: { command: process.execPath, args: ["--acp"] } });
+  const npxUpstream = () => ({ id: "npx-agent", name: "Npx Agent", type: "acp", enabled: true, acp: { command: NODE, args: ["--acp"] } });
 
   /**
    * The section over stand-ins: the configuration holds `upstreams` and `routes`, and ACP's registry lists `agents`.
@@ -1428,7 +1429,7 @@ describe("Settings → Coding agents one step at a time, over stand-ins (app/cod
         all: () => [...s.receipts.values()],
         plan,
         stage: () => {},
-        found: (/** @type {any} */ p) => (s.found.has(p.id) ? process.execPath : null),
+        found: (/** @type {any} */ p) => (s.found.has(p.id) ? NODE : null),
         receipt: (/** @type {string} */ id) => s.receipts.get(id) || null,
         changed: (/** @type {string} */ id) => s.changed.get(id) || null,
         settle: (/** @type {any} */ p) => {
@@ -1613,11 +1614,11 @@ describe("Settings → Coding agents one step at a time, over stand-ins (app/cod
     assert.deepEqual(await run("t1"), [`Downloading ${program.archive}\r\n`]);
     assert.deepEqual(s.entry("bin-agent").lastInstall, { outcome: "failed", error: "its checksum isn't the one ACP's registry gives", at: s.entry("bin-agent").lastInstall.at });
     s.refuse = null;
-    s.next.set("bin-agent", { id: "bin-agent", version: "0.3.0", way: "binary", package: program.archive, command: process.execPath, args: ["acp"], env: {}, at: 1 });
+    s.next.set("bin-agent", { id: "bin-agent", version: "0.3.0", way: "binary", package: program.archive, command: NODE, args: ["acp"], env: {}, at: 1 });
     await section.install("bin-agent");
     await run("t2");
     const e = s.entry("bin-agent");
-    assert.deepEqual([e.lastInstall?.outcome, e.state, s.settled, s.cfg().upstreams[0]?.acp.command, s.cfg().upstreams[0]?.acp.args], ["installed", "connected", ["bin-agent 0.3.0"], process.execPath, ["acp"]]);
+    assert.deepEqual([e.lastInstall?.outcome, e.state, s.settled, s.cfg().upstreams[0]?.acp.command, s.cfg().upstreams[0]?.acp.args], ["installed", "connected", ["bin-agent 0.3.0"], NODE, ["acp"]]);
   });
 
   // (fails before: yes — the owner's of 11-10: Google retired Gemini CLI for Antigravity, which stood among the
@@ -1634,14 +1635,14 @@ describe("Settings → Coding agents one step at a time, over stand-ins (app/cod
     // Gemini CLI: not the registry's to offer; the one kept on is an agent made by hand, saying why.
     assert.deepEqual(section.list().entries.filter((/** @type {any} */ x) => x.id === "gemini").map((/** @type {any} */ x) => [x.from, x.about]), [["config", RETIRED_AGENTS.gemini]]);
     // Installed as the registry's are — its download, its receipt —, then connected as the catalogue makes it.
-    s.next.set("antigravity-acp", { id: "antigravity-acp", version: "1.4.5", way: "binary", package: program.archive, command: process.execPath, args: [], env: {}, at: 1 });
+    s.next.set("antigravity-acp", { id: "antigravity-acp", version: "1.4.5", way: "binary", package: program.archive, command: NODE, args: [], env: {}, at: 1 });
     const r = /** @type {any} */ (await section.install("antigravity-acp"));
     const tid = r.installing.terminal;
     await /** @type {any} */ (s.tasks.get(tid))({ say: () => {}, signal: new AbortController().signal });
     /** @type {any} */ (s.terminals.get(tid))(0, false);
     for (let i = 0; i < 5; i++) await settle();
     const u = s.cfg().upstreams.find((/** @type {any} */ x) => x.id === "antigravity-acp");
-    assert.deepEqual([u?.name, u?.enabled, u?.acp.command, u?.acp.modelSelection, u?.acp.mode], ["Antigravity (agent via ACP)", true, process.execPath, "session", "agent"]);
+    assert.deepEqual([u?.name, u?.enabled, u?.acp.command, u?.acp.modelSelection, u?.acp.mode], ["Antigravity (agent via ACP)", true, NODE, "session", "agent"]);
     assert.deepEqual(s.cfg().routes.map((/** @type {any} */ x) => `${x.match} → ${x.upstream}`), ["antigravity/* → antigravity-acp"]);
     const now = s.entry("antigravity-acp");
     assert.deepEqual([now.state, now.installed?.version, now.from, s.settled], ["connected", "1.4.5", "filament", ["antigravity-acp 1.4.5"]]);
@@ -1658,7 +1659,7 @@ describe("Settings → Coding agents one step at a time, over stand-ins (app/cod
     const base = { id: "antigravity-acp", name: "Antigravity (agent via ACP)", type: "acp", enabled: true, acp: { command: old, args: [], env: {} } };
     const work = { ...base, id: "antigravity-acp-work", name: "Antigravity · Work", acp: { ...base.acp, home: join(tmpdir(), "accounts", "antigravity-acp-work") } };
     const { section, s } = stand({ upstreams: [base, work], agents: [agentOf("antigravity-acp", "1.5.14", { name: "Google Antigravity", binary: { [String(TARGET)]: program } })] });
-    s.receipts.set("antigravity-acp", { id: "antigravity-acp", version: "1.4.5", way: "binary", package: "https://example.test/agy.zip", command: process.execPath, args: [], env: {}, at: 1 });
+    s.receipts.set("antigravity-acp", { id: "antigravity-acp", version: "1.4.5", way: "binary", package: "https://example.test/agy.zip", command: NODE, args: [], env: {}, at: 1 });
     const e = s.entry("antigravity-acp");
     assert.deepEqual([e.upstreams, e.update, e.outdated], [["antigravity-acp", "antigravity-acp-work"], "1.5.14", "Antigravity 1.4.5 is older than 1.5.1: before 1.5.1 it shows Filament only some of your plan's models, and none Google released since"]);
     const agy = join(tmpdir(), "agy.exe");
@@ -1687,10 +1688,10 @@ describe("Settings → Coding agents one step at a time, over stand-ins (app/cod
     // The feed names an older version than the one installed: no Update.
     const program = { archive: "https://example.test/cli_windows_x64.exe", cmd: "agy.exe", args: ["acp", "--app-data-dir", "antigravity-acp"], env: {}, sha256: null, sha512: "a".repeat(128), from: "Google's release feed" };
     const back = stand({ agents: [agentOf("antigravity-acp", "1.5.13", { name: "Google Antigravity", binary: { [String(TARGET)]: program } })] });
-    back.s.receipts.set("antigravity-acp", { id: "antigravity-acp", version: "1.5.14", way: "binary", package: program.archive, command: process.execPath, args: program.args, env: {}, at: 1 });
+    back.s.receipts.set("antigravity-acp", { id: "antigravity-acp", version: "1.5.14", way: "binary", package: program.archive, command: NODE, args: program.args, env: {}, at: 1 });
     assert.deepEqual([back.s.entry("antigravity-acp").installed?.version, back.s.entry("antigravity-acp").update], ["1.5.14", null]);
     await assert.rejects(back.section.install("antigravity-acp"), { message: "Antigravity 1.5.14 is installed, newer than the 1.5.13 its source names now: nothing to install" });
-    back.s.receipts.set("antigravity-acp", { id: "antigravity-acp", version: "1.5.12", way: "binary", package: program.archive, command: process.execPath, args: program.args, env: {}, at: 1 });
+    back.s.receipts.set("antigravity-acp", { id: "antigravity-acp", version: "1.5.12", way: "binary", package: program.archive, command: NODE, args: program.args, env: {}, at: 1 });
     assert.equal(back.s.entry("antigravity-acp").update, "1.5.13", "a newer one still is");
   });
 
@@ -1698,9 +1699,9 @@ describe("Settings → Coding agents one step at a time, over stand-ins (app/cod
   // nothing, and that version could not go in again: "is installed already")
   test("a program that changed since Filament installed it says so on its entry; the same version goes in again beside it, the program there kept until it settles", async () => {
     const program = { archive: "https://example.test/cli_windows_x64.exe", cmd: "agy.exe", args: ["acp", "--app-data-dir", "antigravity-acp"], env: { AGY_CLI_DISABLE_AUTO_UPDATE: "1" }, sha256: null, sha512: "a".repeat(128), from: "Google's release feed" };
-    const up = { id: "antigravity-acp", name: "Antigravity (agent via ACP)", type: "acp", enabled: true, acp: { command: process.execPath, args: program.args, env: program.env } };
+    const up = { id: "antigravity-acp", name: "Antigravity (agent via ACP)", type: "acp", enabled: true, acp: { command: NODE, args: program.args, env: program.env } };
     const { section, s } = stand({ upstreams: [up], agents: [agentOf("antigravity-acp", "1.5.15", { name: "Google Antigravity", binary: { [String(TARGET)]: program } })] });
-    const receipt = { id: "antigravity-acp", version: "1.5.15", way: "binary", package: program.archive, command: process.execPath, args: program.args, env: program.env, at: 10, program: { size: 100, mtimeMs: 1 } };
+    const receipt = { id: "antigravity-acp", version: "1.5.15", way: "binary", package: program.archive, command: NODE, args: program.args, env: program.env, at: 10, program: { size: 100, mtimeMs: 1 } };
     s.receipts.set("antigravity-acp", receipt);
     assert.equal(s.entry("antigravity-acp").changed, null);
     await assert.rejects(section.install("antigravity-acp"), { message: "Antigravity 1.5.15 is installed already" });
@@ -1714,7 +1715,7 @@ describe("Settings → Coding agents one step at a time, over stand-ins (app/cod
     // Stopped half way: the program there is as it was, its accounts on it.
     /** @type {any} */ (s.terminals.get(r.installing.terminal))(null, true);
     for (let i = 0; i < 5; i++) await settle();
-    assert.deepEqual([s.entry("antigravity-acp").lastInstall?.outcome, s.cfg().upstreams[0].acp.command, s.receipts.get("antigravity-acp")], ["cancelled", process.execPath, receipt]);
+    assert.deepEqual([s.entry("antigravity-acp").lastInstall?.outcome, s.cfg().upstreams[0].acp.command, s.receipts.get("antigravity-acp")], ["cancelled", NODE, receipt]);
     // Put back: its accounts move to it, the one there let go of.
     const again = /** @type {any} */ (await section.install("antigravity-acp"));
     await /** @type {any} */ (s.tasks.get(again.installing.terminal))({ say: () => {}, signal: new AbortController().signal });
@@ -1729,9 +1730,9 @@ describe("Settings → Coding agents one step at a time, over stand-ins (app/cod
   // stood said nothing of an agy that had updated itself)
   test("Antigravity saying another version at a start since its install is a program that changed, whatever its receipt kept; said before the install, it is not", () => {
     const program = { archive: "https://example.test/cli_windows_x64.exe", cmd: "agy.exe", args: ["acp"], env: {}, sha256: null, sha512: "a".repeat(128), from: "Google's release feed" };
-    const up = { id: "antigravity-acp", name: "Antigravity (agent via ACP)", type: "acp", enabled: true, acp: { command: process.execPath, args: program.args, env: {} } };
+    const up = { id: "antigravity-acp", name: "Antigravity (agent via ACP)", type: "acp", enabled: true, acp: { command: NODE, args: program.args, env: {} } };
     const { s } = stand({ upstreams: [up], agents: [agentOf("antigravity-acp", "1.5.15", { name: "Google Antigravity", binary: { [String(TARGET)]: program } })] });
-    s.receipts.set("antigravity-acp", { id: "antigravity-acp", version: "1.5.15", way: "binary", package: program.archive, command: process.execPath, args: [], env: {}, at: 10 });
+    s.receipts.set("antigravity-acp", { id: "antigravity-acp", version: "1.5.15", way: "binary", package: program.archive, command: NODE, args: [], env: {}, at: 10 });
     /** @param {string} version @param {number} at */
     const said = (version, at) => s.profiles.set("antigravity-acp", { agent: { name: "agy", title: null, version }, at });
     said("1.5.18", 11);
@@ -1772,7 +1773,7 @@ describe("Settings → Coding agents one step at a time, over stand-ins (app/cod
     const dir = join(roots[0], "npm-global");
     /** @param {string} spec @param {string} bin */
     const lay = (spec, bin) => {
-      const laid = spawnSync(process.execPath, [join(FIXTURES, "fake-npm.mjs"), "install", "-g", spec], { env: { ...process.env, FAKE_NPM_PREFIX: dir, FAKE_NPM_BIN: bin } });
+      const laid = spawnSync(NODE, [join(FIXTURES, "fake-npm.mjs"), "install", "-g", spec], { env: { ...process.env, FAKE_NPM_PREFIX: dir, FAKE_NPM_BIN: bin } });
       assert.equal(laid.status, 0, String(laid.stdout));
     };
     lay("@agentclientprotocol/claude-agent-acp@0.76.0", "claude-agent-acp");

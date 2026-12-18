@@ -19,12 +19,13 @@ import { connectMcp } from "../src/adapters/tools/mcp-client.js";
 import { CONNECTOR_PATH, TurnBridge, withShape } from "../src/adapters/agents/turn-bridge.js";
 import { createAgentPermits } from "../src/app/agent-permits.js";
 import { removeDirs } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const CLAUDE = toolLimitsAt("claude-code", "0.93.0");
 const CODEX = toolLimitsAt("codex", "0.163.0");
 const AGY = toolLimitsAt("antigravity-acp", "1.5.15");
 /** The stand-in server, whose `slow` answers after `ms`. */
-const SERVER = { name: "stand", command: process.execPath, args: [fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url))] };
+const SERVER = { name: "stand", command: NODE, args: [fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url))] };
 
 describe("each agent's clock on a call (s6 g-time)", () => {
   test("progress holds Claude Code's off; Codex's is the entry's where Filament set one; Antigravity's comes whatever is said; an agent no probe measured keeps today's", () => {

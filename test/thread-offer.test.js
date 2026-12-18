@@ -17,6 +17,7 @@ import { removeDirs, until } from "./helpers/wait.js";
 import { BRIEF_HEAD } from "../src/core/threads.js";
 import { PROMPT } from "../src/app/agent/prompt.js";
 import { LETTER_WAKE_LINE } from "../src/app/sessions/wake.js";
+import { NODE } from "./helpers/runtime.js";
 
 const JSON_TYPE = { "content-type": "application/json" };
 
@@ -465,8 +466,8 @@ describe("the thread tool in a running Filament: a coding agent's session", () =
       configure: (cfg) => {
         cfg.upstreams = [
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
-          { id: "coder", name: "coder", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: sentTo, FAKE_ACP_SEEN: seenAt, FAKE_ACP_ALLOW_LOAD: "1", FAKE_ACP_SESSION_CAPS: "resume", FAKE_ACP_MCP_CAPS: "http" }, cwdDefault: project, permissions: "allow-all", hints: false } },
-          { id: "cx", name: "Codex", type: "codex", acp: { command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: join(root, "cx.jsonl") }, cwdDefault: project, permissions: "allow-all" } },
+          { id: "coder", name: "coder", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: sentTo, FAKE_ACP_SEEN: seenAt, FAKE_ACP_ALLOW_LOAD: "1", FAKE_ACP_SESSION_CAPS: "resume", FAKE_ACP_MCP_CAPS: "http" }, cwdDefault: project, permissions: "allow-all", hints: false } },
+          { id: "cx", name: "Codex", type: "codex", acp: { command: NODE, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: join(root, "cx.jsonl") }, cwdDefault: project, permissions: "allow-all" } },
         ];
         cfg.routes = [
           { match: "coder/*", upstream: "coder", upstreamModel: "{1}", enabled: true },
@@ -658,7 +659,7 @@ describe("the thread tool under Full control: another machine's agents' chat", (
         configure: (cfg) => {
           cfg.upstreams = [
             { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
-            { id: "coder", name: "coder", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: sentTo, FAKE_ACP_MCP_CAPS: "http" }, cwdDefault: project, permissions: "allow-all", hints: false } },
+            { id: "coder", name: "coder", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: sentTo, FAKE_ACP_MCP_CAPS: "http" }, cwdDefault: project, permissions: "allow-all", hints: false } },
           ];
           cfg.routes = [
             { match: "m-*", upstream: "m", upstreamModel: "{model}", enabled: true },

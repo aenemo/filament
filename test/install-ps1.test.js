@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { feedName, feedOf, MARKER, tarballName, topOf, writeTarGz } from "../scripts/dist-server.mjs";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { NODE } from "./helpers/runtime.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SCRIPT = join(ROOT, "scripts", "install.ps1");
@@ -79,7 +80,7 @@ function treeAt(dir, at = "") {
 
 /** A program that keeps `dir` open as its working folder, as a running Filament keeps its version's, until stopped. @param {string} dir */
 function holding(dir) {
-  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { cwd: dir, stdio: "ignore", windowsHide: true });
+  const child = spawn(NODE, ["-e", "setInterval(() => {}, 1000)"], { cwd: dir, stdio: "ignore", windowsHide: true });
   return {
     stop: () =>
       new Promise((done) => {

@@ -17,6 +17,7 @@ import { besideIn } from "./helpers/fake-calls.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { idleAtEndLine } from "../src/core/task-graph.js";
 import { keepComeBack, peekShellExits, runningShellsOf, stopShell } from "../src/adapters/tools/hands.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE_ACP = join(FIXTURES, "fake-acp-agent.mjs");
 const FAKE_CODEX = join(FIXTURES, "fake-codex-app-server.mjs");
@@ -40,7 +41,7 @@ describe("a turn that would end keeps going for an agent with no Stop hook (s4-t
       writeFileSync(join(dir, `${name}.cmd`), `@"%~dp0\\node.exe" "%dp0%\\fake-acp-agent.mjs" %*\r\n`);
       return join(dir, `${name}.cmd`);
     }
-    writeFileSync(join(dir, name), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_ACP}" "$@"\n`);
+    writeFileSync(join(dir, name), `#!/bin/sh\nexec "${NODE}" "${FAKE_ACP}" "$@"\n`);
     chmodSync(join(dir, name), 0o755);
     return join(dir, name);
   };
@@ -52,7 +53,7 @@ describe("a turn that would end keeps going for an agent with no Stop hook (s4-t
       configure: (cfg) => {
         cfg.upstreams = [
           { id: "agycli", name: "Antigravity", type: "acp", acp: { command: programNamed("agy"), args: [], env: { FAKE_ACP_AGY: "1", FAKE_ACP_AGY_STEER: "1", FAKE_ACP_TICK_DIR: ticks, FAKE_ACP_LOG: logs.agy }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
-          { id: "plain", name: "Codex", type: "codex", acp: { command: process.execPath, args: [FAKE_CODEX], env: { FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_CALLS: logs.codex, FAKE_CODEX_HOOKS: "0", FAKE_CODEX_TICK_DIR: ticks }, cwdDefault: projDir, permissions: "allow-all" } },
+          { id: "plain", name: "Codex", type: "codex", acp: { command: NODE, args: [FAKE_CODEX], env: { FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_CALLS: logs.codex, FAKE_CODEX_HOOKS: "0", FAKE_CODEX_TICK_DIR: ticks }, cwdDefault: projDir, permissions: "allow-all" } },
         ];
         cfg.routes = ["agycli", "plain"].map((u) => ({ match: `${u}/*`, upstream: u, upstreamModel: "{1}", enabled: true }));
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };

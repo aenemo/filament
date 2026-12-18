@@ -16,9 +16,10 @@ import { createAgentTools } from "../src/app/agent-tools.js";
 import { createAgentTurns } from "../src/app/agent-inbox.js";
 import { createLspPool } from "../src/adapters/lsp/pool.js";
 import { languageServers } from "../src/adapters/lsp/servers.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** The chat's language server: the test's own, which finds an error on each line that says ERROR:. */
-const LSP = { servers: [{ name: "fake", command: process.execPath, args: [join(FIXTURES, "fake-lsp.mjs")], extensionToLanguage: { ".js": "javascript" } }] };
+const LSP = { servers: [{ name: "fake", command: NODE, args: [join(FIXTURES, "fake-lsp.mjs")], extensionToLanguage: { ".js": "javascript" } }] };
 const BAD = "bad(); // ERROR: bad is not defined\n";
 
 describe("Filament's lsp tool for any coding agent", () => {
@@ -93,7 +94,7 @@ describe("a Claude Code chat's lsp tool", () => {
     shim = await startApp({
       configure: (cfg, { dataDir }) => {
         const env = { FAKE_ACP_CLAUDE: "1", FAKE_ACP_MCP_CAPS: "http", FAKE_ACP_SESSION_CAPS: "resume,close", FAKE_ACP_LOG: prompts, FAKE_ACP_CALLS: join(logs, "calls.jsonl") };
-        cfg.upstreams = [{ id: "cli", name: "cli", type: "acp", enabled: true, acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env, cwdDefault: dataDir, permissions: "allow-all", hints: false } }];
+        cfg.upstreams = [{ id: "cli", name: "cli", type: "acp", enabled: true, acp: { command: NODE, args: [FAKE_ACP_AGENT], env, cwdDefault: dataDir, permissions: "allow-all", hints: false } }];
         cfg.routes = [{ match: "coder-*", upstream: "cli", upstreamModel: "{model}", enabled: true }];
         cfg.agentLoop = { enabled: true, permissions: "edit", roots: [folder], readerModel: "" };
       },

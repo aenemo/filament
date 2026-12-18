@@ -18,6 +18,7 @@ import { inRepo } from "../src/app/own-spaces.js";
 import { MCP_DOOR } from "../src/core/mcp-door.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url));
 const ARCHIVE = "mcp__gmail__archive";
@@ -206,7 +207,7 @@ describe("a routine's run acts through its connections", () => {
     await up.close();
     await removeDirs(shim.dataDir, root);
   });
-  const NOTES = { name: "notes", command: process.execPath, args: [FIXTURE] };
+  const NOTES = { name: "notes", command: NODE, args: [FIXTURE] };
   const toolUse = (/** @type {string} */ id, /** @type {string} */ name, /** @type {any} */ input) => ({ type: "tool_use", id, name, input });
   const reply = (/** @type {any[]} */ blocks, stop = "end_turn") => anthropicReply("", { model: "brain-model", stop, blocks, usage: { input_tokens: 30, output_tokens: 7 } });
   const lastResults = (/** @type {any[]} */ msgs) => (Array.isArray(msgs.at(-1)?.content) ? msgs.at(-1).content.filter((/** @type {any} */ c) => c?.type === "tool_result") : []);

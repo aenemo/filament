@@ -19,6 +19,7 @@ import { removeDirs } from "./helpers/wait.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
 import { createTurnTree } from "../src/app/turn-tree.js";
 import { wireChat, signed, use, text } from "./helpers/loop-wire.js";
+import { NODE } from "./helpers/runtime.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 /** @param {string} cwd @param {string[]} args */
@@ -438,7 +439,7 @@ describe("a coding agent's chat", () => {
     mkdirSync(projDir);
     shim = await startApp({
       configure: (cfg) => {
-        cfg.upstreams = [{ id: "ag", name: "ag", type: "acp", acp: { command: process.versions.electron ? "node" : process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, "calls.jsonl"), FAKE_ACP_LOG: join(root, "prompts.jsonl"), FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all", hints: false } }];
+        cfg.upstreams = [{ id: "ag", name: "ag", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, "calls.jsonl"), FAKE_ACP_LOG: join(root, "prompts.jsonl"), FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all", hints: false } }];
         cfg.routes = [{ match: "ag/*", upstream: "ag", upstreamModel: "{1}", enabled: true }];
       },
     });

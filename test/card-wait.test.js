@@ -24,6 +24,7 @@ import { TURN_BY } from "../src/core/turn-by.js";
 import { blankFold, foldEvents, nowRows, unansweredWords } from "../src/ui/harness/lib/now.js";
 import { startApp, fakeUpstream, anthropicReply, parseSse } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
 const MINUTE = 60_000;
@@ -183,7 +184,7 @@ describe("cards nobody answers, through a running Filament", () => {
       configure: (cfg) => {
         cfg.upstreams = [
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
-          { id: "coder", name: "coder", type: "acp", acp: { command: process.execPath, args: [FAKE], cwdDefault: join(root, "project"), permissions: "allow-all", hints: false } },
+          { id: "coder", name: "coder", type: "acp", acp: { command: NODE, args: [FAKE], cwdDefault: join(root, "project"), permissions: "allow-all", hints: false } },
         ];
         cfg.routes = [
           { match: "brain-*", upstream: "m", upstreamModel: "{model}", enabled: true },

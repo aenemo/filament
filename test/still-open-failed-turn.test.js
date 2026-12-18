@@ -18,6 +18,7 @@ import { meteredWith } from "../src/core/agent-limits.js";
 import { createInternalCall } from "../src/app/internal-call.js";
 import { FAKE_ACP_AGENT, anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const NOW = 1_800_000_000_000;
 const OUT = "m says this account's allowance is used up";
@@ -294,7 +295,7 @@ describe("through the app", () => {
       return blocks([{ type: "text", text: "GOING ON" }]);
     });
     /** A coding agent, as the fake plays Claude's adapter. @param {string} id @param {Record<string, string>} [env] */
-    const agent = (id, env = {}) => ({ id, name: id, type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_AUTH: "max", FAKE_ACP_LOG: join(folder, `${id}-prompts.jsonl`), ...env }, cwdDefault: folder, permissions: "allow-all", hints: false } });
+    const agent = (id, env = {}) => ({ id, name: id, type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_AUTH: "max", FAKE_ACP_LOG: join(folder, `${id}-prompts.jsonl`), ...env }, cwdDefault: folder, permissions: "allow-all", hints: false } });
     const spent = { FAKE_ACP_SPENT: "1" };
     shim = await startApp({
       memory: true,

@@ -18,6 +18,7 @@ import { pathToFileURL } from "node:url";
 import { FAKE_ACP_AGENT, FIXTURES, startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { alignEvents, earlierCompactionWords, roundCompactingWords, roundCompactionWords } from "../src/ui/harness/lib/labels.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** JSON lines of a file, oldest first. @param {string} file */
 const lines = (file) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
@@ -50,7 +51,7 @@ before(async () => {
   git(repoDir, "add", "-A");
   git(repoDir, "commit", "-qm", "init");
   /** An ACP agent upstream on the fake: `who` names its logs. @param {string} who @param {Record<string, string>} [env] @param {any} [more] */
-  const agent = (who, env = {}, more = {}) => ({ id: who, name: who, type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, `${who}-calls.jsonl`), FAKE_ACP_LOG: join(root, `${who}-prompts.jsonl`), FAKE_ACP_SESSION_CAPS: "resume,close", ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false }, ...more });
+  const agent = (who, env = {}, more = {}) => ({ id: who, name: who, type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, `${who}-calls.jsonl`), FAKE_ACP_LOG: join(root, `${who}-prompts.jsonl`), FAKE_ACP_SESSION_CAPS: "resume,close", ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false }, ...more });
   // Cursor's SDK runs in Filament's own process: its fake logs there.
   process.env.FAKE_SDK_LOG = join(root, "sdk.jsonl");
   shim = await startApp({
@@ -65,7 +66,7 @@ before(async () => {
         agent("ags", { FAKE_ACP_SUMMARY_GATE: join(root, "summary-gate") }),
         agent("cl", { FAKE_ACP_CLAUDE: "1" }),
         { id: "cs", name: "cs", type: "cursor-sdk", apiKey: "ck-test", enabled: true, acp: { cwdDefault: projDir, hints: false }, pricing: { "composer-2.5": { input: 1, output: 1, contextTokens: 200000 } } },
-        { id: "cx", name: "cx", type: "codex", acp: { home: root, command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: join(root, "cx-calls.jsonl") }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
+        { id: "cx", name: "cx", type: "codex", acp: { home: root, command: NODE, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: join(root, "cx-calls.jsonl") }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
       ];
       cfg.routes = ["ag", "agd", "agf", "agx", "agu", "ags", "cl", "cs", "cx"].map((who) => ({ match: `${who}/*`, upstream: who, upstreamModel: "{1}", enabled: true }));
       cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };

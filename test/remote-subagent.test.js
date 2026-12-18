@@ -23,6 +23,7 @@ import { CliError, clientAt } from "../src/services/machines/client.js";
 import { houseAuth } from "../src/services/house.js";
 import { createRemoteAgents, SEND_COPY, STREAM_IDLE_MS, modelThere, repoKeyOf, sendsKept } from "../src/app/agent/remote-agents.js";
 import { createSubagentRegistry, mirrorEvents } from "../src/app/agent/subagents.js";
+import { NODE } from "./helpers/runtime.js";
 
 const JSON_TYPE = { "content-type": "application/json" };
 const ORIGIN = "https://github.com/acme/widgets.git";
@@ -1036,12 +1037,12 @@ describe("a sub-agent on another machine", () => {
       models(cfg);
       cfg.sessions = { ...cfg.sessions, defaults: { model: { codexSpeed: "fast" } } };
       cfg.upstreams.push({ id: "cxw", name: "cxw", type: "codex", enabled: true, acp: {
-        command: process.execPath, args: [join(process.cwd(), "test", "fixtures", "fake-codex-app-server.mjs")], home: join(base, "worker-profile"),
+        command: NODE, args: [join(process.cwd(), "test", "fixtures", "fake-codex-app-server.mjs")], home: join(base, "worker-profile"),
         env: { FAKE_CODEX_HOOKS: "0", FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_TIERS: "1", FAKE_CODEX_CALLS: join(base, "speed.jsonl") }, cwdDefault: thereMain, permissions: "allow-all",
       } });
       cfg.routes.push({ match: "cxw-*", upstream: "cxw", upstreamModel: "gpt-6-astra", enabled: true });
       cfg.upstreams.push({ id: "cxshared", name: "cxshared", type: "codex", enabled: true, acp: {
-        command: process.execPath, args: [join(process.cwd(), "test", "fixtures", "fake-codex-app-server.mjs")],
+        command: NODE, args: [join(process.cwd(), "test", "fixtures", "fake-codex-app-server.mjs")],
         env: { CODEX_HOME: join(base, "shared-profile"), FAKE_CODEX_HOOKS: "0", FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_TIERS: "1", FAKE_CODEX_CALLS: join(base, "shared.jsonl") }, cwdDefault: thereMain, permissions: "allow-all",
       } });
       cfg.routes.push({ match: "cxshared-*", upstream: "cxshared", upstreamModel: "gpt-6-astra", enabled: true });

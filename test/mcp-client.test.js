@@ -26,6 +26,7 @@ import { POWERSHELL } from "../src/adapters/tools/shell.js";
 import { useTaskkill } from "../src/adapters/tools/kill-tree.js";
 import { git } from "../src/adapters/git/snapshot.js";
 import { SPAWN_CHANNEL, SPAWN_MARGIN_MS } from "../src/adapters/git/spawn-pool.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** The powershell hand rides only where there is a PowerShell (Windows): the tool list below holds its place. */
 const PS = POWERSHELL ? ["powershell"] : [];
@@ -69,7 +70,7 @@ function httpFixture(extraEnv = {}) {
   return {
     port: 0,
     async start() {
-      proc = spawn(process.execPath, [FIXTURE, "--http", "0"], { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, ...extraEnv } });
+      proc = spawn(NODE, [FIXTURE, "--http", "0"], { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, ...extraEnv } });
       this.port = await new Promise((resolve, reject) => {
         let buf = "";
         proc?.stdout?.on("data", (d) => {
@@ -271,7 +272,7 @@ describe("MCP client — stdio and streamable HTTP against the scripted server",
 
   test("stdio: initialize, the tool list with read-only marks and provider-safe names, calls with text, rich, error and timeout outcomes, the spec's env, close kills the process", async (t) => {
     const log = join(dir, "stdio.log");
-    const c = await connectMcp({ name: "fx", command: process.execPath, args: [FIXTURE], env: { FIXTURE_FLAG: "on", MCP_FIXTURE_LOG: log } }, { cwd: dir, timeoutMs: 10_000 });
+    const c = await connectMcp({ name: "fx", command: NODE, args: [FIXTURE], env: { FIXTURE_FLAG: "on", MCP_FIXTURE_LOG: log } }, { cwd: dir, timeoutMs: 10_000 });
     try {
       assert.equal(c.transport, "stdio");
       assert.deepEqual(c.serverInfo, { name: "fixture", version: "1.0" });
@@ -310,7 +311,7 @@ describe("MCP client — stdio and streamable HTTP against the scripted server",
   // turn it was in)
   test("a turn's idle clock ends a call or request that has none of its own, in its words, the server told; the server's progress winds it back; a clock of the call's or the server's own holds in its place", async (t) => {
     const log = join(dir, "idle.log");
-    const c = await connectMcp({ name: "fx", command: process.execPath, args: [FIXTURE, "--resources"], env: { MCP_FIXTURE_LOG: log } }, { cwd: dir, timeoutMs: 10_000 });
+    const c = await connectMcp({ name: "fx", command: NODE, args: [FIXTURE, "--resources"], env: { MCP_FIXTURE_LOG: log } }, { cwd: dir, timeoutMs: 10_000 });
     const idle = { ms: 1_000, words: "was ended: nobody watches its turn." };
     try {
       let at = Date.now();
@@ -333,7 +334,7 @@ describe("MCP client — stdio and streamable HTTP against the scripted server",
       await closedAtItsEnd(t, () => c.close());
     }
     // The server's own clock holds in the idle one's place.
-    const timed = await connectMcp({ name: "fx", command: process.execPath, args: [FIXTURE], toolTimeoutSec: 1 }, { cwd: dir, timeoutMs: 10_000 });
+    const timed = await connectMcp({ name: "fx", command: NODE, args: [FIXTURE], toolTimeoutSec: 1 }, { cwd: dir, timeoutMs: 10_000 });
     try {
       const at = Date.now();
       await assert.rejects(timed.call("slow", { ms: 20_000 }, { idle: { ms: 100, words: "was ended." } }), /fx: slow did not answer within 1 s/);
@@ -347,7 +348,7 @@ describe("MCP client — stdio and streamable HTTP against the scripted server",
   // so no agent Filament serves the server on to could have the rest; the bug hunt of 10-30 had the native loop say so)
   test("a server with more tools than a request once took: the connection carries every one, each description whole, every page asked", async () => {
     for (const args of [["--many", "150"], ["--many", "150", "--page", "40"]]) {
-      const c = await connectMcp({ name: "big", command: process.execPath, args: [FIXTURE, ...args] }, { cwd: dir, timeoutMs: 10_000 });
+      const c = await connectMcp({ name: "big", command: NODE, args: [FIXTURE, ...args] }, { cwd: dir, timeoutMs: 10_000 });
       try {
         assert.equal(c.tools.length, 156, "the six of its own and tool_0…tool_149");
         assert.equal(c.more, false, "every page asked");
@@ -356,7 +357,7 @@ describe("MCP client — stdio and streamable HTTP against the scripted server",
         await c.close();
       }
     }
-    const small = await connectMcp({ name: "fx", command: process.execPath, args: [FIXTURE, "--page", "4"] }, { cwd: dir, timeoutMs: 10_000 });
+    const small = await connectMcp({ name: "fx", command: NODE, args: [FIXTURE, "--page", "4"] }, { cwd: dir, timeoutMs: 10_000 });
     try {
       assert.deepEqual([small.tools.length, small.more], [6, false], "a server of few tools, every page asked");
     } finally {
@@ -401,7 +402,7 @@ describe("MCP client — stdio and streamable HTTP against the scripted server",
     const unheard = [];
     const hear = (/** @type {unknown} */ e) => unheard.push(e);
     process.on("unhandledRejection", hear);
-    const c = await connectMcp({ name: "ask", command: process.execPath, args: [FIXTURE, "--ask-back", "--stderr"] }, { cwd: dir, timeoutMs: 10_000 });
+    const c = await connectMcp({ name: "ask", command: NODE, args: [FIXTURE, "--ask-back", "--stderr"] }, { cwd: dir, timeoutMs: 10_000 });
     try {
       await assert.rejects(c.call("ask_back", {}, { timeoutMs: 5_000 }), (/** @type {any} */ e) => {
         assert.match(e.message, /MCP server ask exited/);
@@ -433,7 +434,7 @@ describe("MCP client — stdio and streamable HTTP against the scripted server",
     let pids = null;
     const pool = createMcpPool();
     try {
-      const [s] = await pool.servers("s", [{ name: "tree", command: process.execPath, args: [FIXTURE, "--grandchild"], env: { MCP_FIXTURE_LOG: log } }], { cwd: work });
+      const [s] = await pool.servers("s", [{ name: "tree", command: NODE, args: [FIXTURE, "--grandchild"], env: { MCP_FIXTURE_LOG: log } }], { cwd: work });
       assert.equal(s.problem, null);
       pids = readLog(log).find((x) => x.grandchild) || null;
       assert.ok(pids && alive(pids.pid) && alive(pids.grandchild), `both run: ${JSON.stringify(pids)}`);
@@ -463,7 +464,7 @@ describe("MCP client — stdio and streamable HTTP against the scripted server",
         return false;
       }
     };
-    const spec = { name: "tree", command: process.execPath, args: [FIXTURE, "--grandchild"], env: { MCP_FIXTURE_LOG: log } };
+    const spec = { name: "tree", command: NODE, args: [FIXTURE, "--grandchild"], env: { MCP_FIXTURE_LOG: log } };
     /** @type {{ pid: number, grandchild: number }[]} */
     let pids = [];
     const pool = createMcpPool();
@@ -490,7 +491,7 @@ describe("MCP client — stdio and streamable HTTP against the scripted server",
   // takes the tree before that exit is heard; nothing held the close to taskkill's own end) — the tree's end here is
   // taskkill's alone (`useTaskkill`), whose end can be heard late; Windows' own table's is waited on the same way
   test("on Windows the close settles only once taskkill itself is done, not at the server's exit", { skip: process.platform !== "win32" }, async (t) => {
-    const c = await connectMcp({ name: "fx", command: process.execPath, args: [FIXTURE] }, { cwd: dir, timeoutMs: 10_000 });
+    const c = await connectMcp({ name: "fx", command: NODE, args: [FIXTURE] }, { cwd: dir, timeoutMs: 10_000 });
     useTaskkill("taskkill");
     t.after(() => useTaskkill(null));
     const cp = /** @type {any} */ (childProcess);
@@ -524,7 +525,7 @@ describe("MCP client — stdio and streamable HTTP against the scripted server",
   // with a guard the mutation pass asked for: a taskkill that works leaves nothing to fall back on, and says nothing
   test("on Windows a close that taskkill fails to carry out, or that cannot start taskkill, still ends the server and says so in the log", { skip: process.platform !== "win32" }, async (t) => {
     /** A server, and what it logs past the debug lines. @param {string[]} lines */
-    const server = (lines) => connectMcp({ name: "fx", command: process.execPath, args: [FIXTURE] }, { cwd: dir, timeoutMs: 10_000, log: (level, msg) => void (level !== "debug" && lines.push(`${level} ${msg}`)) });
+    const server = (lines) => connectMcp({ name: "fx", command: NODE, args: [FIXTURE] }, { cwd: dir, timeoutMs: 10_000, log: (level, msg) => void (level !== "debug" && lines.push(`${level} ${msg}`)) });
     /** @type {string[]} */
     const quiet = [];
     const worked = await server(quiet);
@@ -566,8 +567,8 @@ describe("MCP client — stdio and streamable HTTP against the scripted server",
   // (fails before: no — a guard the mutation pass asked for: a close settles on what it waits for, taskkill's end and
   // the server's or the direct kill, and MCP_CLOSE_WAIT_MS only caps a close that is stuck)
   test("on Windows a close settles once the server is gone, not at its cap, whether taskkill ends it or the direct kill does", { skip: process.platform !== "win32" }, async (t) => {
-    const works = await connectMcp({ name: "fx", command: process.execPath, args: [FIXTURE] }, { cwd: dir, timeoutMs: 10_000 });
-    const fails = await connectMcp({ name: "fx", command: process.execPath, args: [FIXTURE] }, { cwd: dir, timeoutMs: 10_000, log: () => {} });
+    const works = await connectMcp({ name: "fx", command: NODE, args: [FIXTURE] }, { cwd: dir, timeoutMs: 10_000 });
+    const fails = await connectMcp({ name: "fx", command: NODE, args: [FIXTURE] }, { cwd: dir, timeoutMs: 10_000, log: () => {} });
     const cp = /** @type {any} */ (childProcess);
     const real = cp.spawn;
     // The cap's timer never fires here: a close that waited on it would never settle.
@@ -595,7 +596,7 @@ describe("MCP client — stdio and streamable HTTP against the scripted server",
   test("on Windows a taskkill whose spawn throws at once still ends the server, and says so", { skip: process.platform !== "win32" }, async (t) => {
     /** @type {string[]} */
     const lines = [];
-    const c = await connectMcp({ name: "fx", command: process.execPath, args: [FIXTURE] }, { cwd: dir, timeoutMs: 10_000, log: (level, msg) => void (level !== "debug" && lines.push(`${level} ${msg}`)) });
+    const c = await connectMcp({ name: "fx", command: NODE, args: [FIXTURE] }, { cwd: dir, timeoutMs: 10_000, log: (level, msg) => void (level !== "debug" && lines.push(`${level} ${msg}`)) });
     const cp = /** @type {any} */ (childProcess);
     const real = cp.spawn;
     cp.spawn = function (/** @type {any[]} */ ...args) {
@@ -617,13 +618,13 @@ describe("MCP client — stdio and streamable HTTP against the scripted server",
 
   // (fails before: #31 — the program's last line reached the chat in the error message)
   test("stdio startup keeps stderr on the private diagnostic alone", async () => {
-    await assert.rejects(connectMcp({ name: "dead", command: process.execPath, args: [FIXTURE, "--stderr", "--crash"] }, { cwd: dir, timeoutMs: 5000 }), (/** @type {any} */ e) => {
+    await assert.rejects(connectMcp({ name: "dead", command: NODE, args: [FIXTURE, "--stderr", "--crash"] }, { cwd: dir, timeoutMs: 5000 }), (/** @type {any} */ e) => {
       assert.equal(e.message, "MCP server dead exited (code 3)");
       assert.equal(e.data.output, "fixture: hello from stderr");
       return true;
     });
     await assert.rejects(connectMcp({ name: "ghost", command: "no-such-binary-filament-xyz" }, { cwd: dir, timeoutMs: 5000 }), /MCP server ghost (could not start|exited)/);
-    await assert.rejects(connectMcp({ name: "mute", command: process.execPath, args: ["-e", "setTimeout(()=>{}, 5000)"] }, { cwd: dir, timeoutMs: 400 }), /mute: initialize did not answer within 0 s/);
+    await assert.rejects(connectMcp({ name: "mute", command: NODE, args: ["-e", "setTimeout(()=>{}, 5000)"] }, { cwd: dir, timeoutMs: 400 }), /mute: initialize did not answer within 0 s/);
   });
 
   test("streamable HTTP: the session id from initialize rides on every later request with the spec's headers; JSON and SSE answers; DELETE on close", async () => {
@@ -1026,10 +1027,10 @@ describe("MCP tools through the loop", () => {
     return { rid: String(r.headers.get("x-filament-request-id")), json: await r.json() };
   };
   // A server whose tools ride every request in full (E49: load core; on demand, the default, is mcp-on-demand.test.js's).
-  const NOTES = { name: "notes", command: process.execPath, args: [FIXTURE], load: "core" };
+  const NOTES = { name: "notes", command: NODE, args: [FIXTURE], load: "core" };
 
   test("a session's servers ride as mcp__ tools: the read-only one runs, the other asks and the answer runs it; the dead server is left out in words; the second turn keeps the connection", async () => {
-    const id = await create({ plugins: { mcp: [NOTES, { name: "broken", command: process.execPath, args: [FIXTURE, "--crash"] }] } });
+    const id = await create({ plugins: { mcp: [NOTES, { name: "broken", command: NODE, args: [FIXTURE, "--crash"] }] } });
     let round = 0;
     /** @type {any[]} */
     let results = [];
@@ -1104,7 +1105,7 @@ describe("MCP tools through the loop", () => {
   // (fails before: yes — s6 g-native: the loop offered the first 100 of a server's tools, the rest reached no way; the
   // bug hunt of 10-30 had the turn's record name them)
   test("a server with more tools than a request once took: the door finds every one, and the record says it offers them all", async () => {
-    const id = await create({ plugins: { mcp: [{ name: "big", command: process.execPath, args: [FIXTURE, "--many", "150"] }] } });
+    const id = await create({ plugins: { mcp: [{ name: "big", command: NODE, args: [FIXTURE, "--many", "150"] }] } });
     /** @type {any[]} */
     let results = [];
     brain = (call) => {
@@ -1181,7 +1182,7 @@ describe("MCP tools through the loop", () => {
     const first = await sent("hello");
     assert.equal(first.note, null, "a chat's first turn has nothing to compare with");
     assert.ok(first.tools.includes("mcp__notes__echo"));
-    const PAD = { name: "pad", command: process.execPath, args: [FIXTURE], load: "core" };
+    const PAD = { name: "pad", command: NODE, args: [FIXTURE], load: "core" };
     await setMcp([PAD]);
     const changed = await sent("which servers now?");
     assert.equal(changed.note, "[Filament: the MCP servers changed since your last turn. Go by the tools you have now, not by earlier turns:\n- notes was switched off or removed: its tools (mcp__notes__…) are gone.\n- pad was added: its tools (mcp__pad__…) are offered from this turn.]");
@@ -1254,7 +1255,7 @@ describe("Filament's stop takes the sessions' MCP servers with it", () => {
     let pids = null;
     let stopped = false;
     try {
-      const made = await shim.api("/api/sessions", { method: "POST", body: { cwd: root, model: "agent/brain-model", preset: "plain", settings: { plugins: { mcp: [{ name: "tree", command: process.execPath, args: [FIXTURE, "--grandchild"], env: { MCP_FIXTURE_LOG: log } }] } } } });
+      const made = await shim.api("/api/sessions", { method: "POST", body: { cwd: root, model: "agent/brain-model", preset: "plain", settings: { plugins: { mcp: [{ name: "tree", command: NODE, args: [FIXTURE, "--grandchild"], env: { MCP_FIXTURE_LOG: log } }] } } } });
       assert.equal(made.status, 200, await made.clone().text());
       const id = (await made.json()).id;
       const r = await shim.api(`/api/sessions/${encodeURIComponent(id)}/turns`, { method: "POST", body: { content: "hello", stream: false } });

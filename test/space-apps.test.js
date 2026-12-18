@@ -19,6 +19,7 @@ import { ARTIFACT_GUIDE, ARTIFACT_TOOL, artifactCall } from "../src/app/agent/ar
 import { dashboardWords, dashboardsWords } from "../src/app/agent/space-dashboard.js";
 import { changeWords, fixWords } from "../src/ui/harness/space/dashboards.js";
 import { barOf } from "../src/ui/harness/lib/space-dashboards.js";
+import { NODE } from "./helpers/runtime.js";
 
 const dirs = /** @type {string[]} */ ([]);
 after(() => {
@@ -197,7 +198,7 @@ describe("an app in its project's Space", () => {
   test("a button's command hands what it says to its run as it comes", async () => {
     /** @type {string[]} */
     const chunks = [];
-    const got = await runActionCommand([process.execPath, "-e", "process.stdout.write('a\\n');setTimeout(()=>process.stderr.write('b\\n'),50)"], process.cwd(), undefined, (c) => chunks.push(c));
+    const got = await runActionCommand([NODE, "-e", "process.stdout.write('a\\n');setTimeout(()=>process.stderr.write('b\\n'),50)"], process.cwd(), undefined, (c) => chunks.push(c));
     assert.equal(got.ok, true);
     assert.equal(chunks.join(""), "a\nb\n");
   });

@@ -25,7 +25,7 @@ import { TASK, argWord, readTaskXml, runnerOf, serviceFiles, taskOf, taskXml } f
 import { STOP_WAIT_MS } from "../src/core/stop-limits.js";
 import { restartWords } from "../src/ui/harness/settings/about.js";
 import { removeDirs } from "./helpers/wait.js";
-import { IN_THE_APP, ON_NODE } from "./helpers/runtime.js";
+import { IN_THE_APP, ON_NODE, NODE, SELF, selfEnv } from "./helpers/runtime.js";
 
 const WIN = process.platform === "win32";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -124,7 +124,7 @@ const serverMachine = async () => {
   writeFileSync(fake, `(${fakeSystemd})(require);\n`);
   for (const tool of ["systemctl", "loginctl", "journalctl"]) {
     const file = join(bin, tool);
-    writeFileSync(file, WIN ? "" : `#!/bin/sh\nexec "${process.execPath}" "${fake}" ${tool} "$@"\n`);
+    writeFileSync(file, WIN ? "" : `#!/bin/sh\nexec "${NODE}" "${fake}" ${tool} "$@"\n`);
     if (!WIN) chmodSync(file, 0o755);
   }
   const stateFile = join(dir, "systemd.json");
@@ -224,7 +224,7 @@ describe("filament service, on a Linux server with systemd's user manager", () =
   before(() => {
     Object.defineProperty(process, "platform", { ...platform, value: "linux" });
     // Windows runs no script by its name: each stand-in through Node, by the name it was found by.
-    if (WIN) tools.spawn = /** @type {any} */ ((/** @type {string} */ file, /** @type {string[]} */ args, /** @type {any} */ o) => spawn(process.execPath, [m.fake, basename(file), ...args], o));
+    if (WIN) tools.spawn = /** @type {any} */ ((/** @type {string} */ file, /** @type {string[]} */ args, /** @type {any} */ o) => spawn(NODE, [m.fake, basename(file), ...args], o));
   });
   after(() => {
     if (platform) Object.defineProperty(process, "platform", platform);
@@ -482,7 +482,7 @@ describe("filament service, on a Linux server with systemd's user manager", () =
       assert.equal((await m.run(["stop"])).code, EXIT.ok);
       m.calls();
       const { FILAMENT_SUPERVISOR: _by, ...env } = process.env;
-      const child = spawn(process.execPath, [join(ROOT, "bin", "filament.js"), "start", "--data-dir", m.data], { env, stdio: ["ignore", "pipe", "pipe"] });
+      const child = spawn(SELF, [join(ROOT, "bin", "filament.js"), "start", "--data-dir", m.data], { env: selfEnv(env), stdio: ["ignore", "pipe", "pipe"] });
       let out = "";
       let err = "";
       child.stdout.on("data", (d) => (out += d));
@@ -493,7 +493,7 @@ describe("filament service, on a Linux server with systemd's user manager", () =
       // The JetBrains plugin's start is no runner of its own: the unit runs Filament all the same.
       assert.equal((await m.run(["stop"])).code, EXIT.ok);
       m.calls();
-      const byPlugin = spawn(process.execPath, [join(ROOT, "bin", "filament.js"), "start", "--data-dir", m.data], { env: { ...env, FILAMENT_SUPERVISOR: "plugin" }, stdio: ["ignore", "pipe", "pipe"] });
+      const byPlugin = spawn(SELF, [join(ROOT, "bin", "filament.js"), "start", "--data-dir", m.data], { env: selfEnv({ ...env, FILAMENT_SUPERVISOR: "plugin" }), stdio: ["ignore", "pipe", "pipe"] });
       let pluginOut = "";
       byPlugin.stdout.on("data", (d) => (pluginOut += d));
       assert.equal(await new Promise((r) => byPlugin.on("close", r)), 0, pluginOut);
@@ -666,7 +666,7 @@ function fakeSchtasks(require) {
       runs = e?.code === "EPERM";
     }
     if (!runs) {
-      const runner = spawn(process.execPath, [String(process.env.FAKE_RUNNER)], { detached: true, stdio: "ignore", windowsHide: true });
+      const runner = spawn(NODE, [String(process.env.FAKE_RUNNER)], { detached: true, stdio: "ignore", windowsHide: true });
       runner.unref();
       s.ran = runner.pid;
       save();
@@ -840,7 +840,7 @@ describe("filament service, on a Windows host with Task Scheduler", () => {
   before(() => {
     Object.defineProperty(process, "platform", { ...platform, value: "win32" });
     // schtasks.exe's stand-in through Node, on any platform; Windows' own System32 never asked.
-    tools.spawn = /** @type {any} */ ((/** @type {string} */ file, /** @type {string[]} */ args, /** @type {any} */ o) => spawn(process.execPath, [m.fake, basename(file), ...args], o));
+    tools.spawn = /** @type {any} */ ((/** @type {string} */ file, /** @type {string[]} */ args, /** @type {any} */ o) => spawn(NODE, [m.fake, basename(file), ...args], o));
     Object.assign(tools, { windows: [], stopMs: 10_000, upMs: 15_000 });
   });
   after(() => {
@@ -882,6 +882,19 @@ describe("filament service, on a Windows host with Task Scheduler", () => {
     assert.deepEqual(m.calls(), [QUERY, SCHTASKS("/Create", "/TN", TASK, "/XML", xmlFile, "/F")], "its runner runs: nothing run again");
     assert.deepEqual(await runnerOf(m.data), first);
     assert.deepEqual(m.stops(), []);
+  });
+
+  // (fails before: yes — the runner's task line named the process's own program, not the runtime's, which the app's
+  // command line runs as Node: an install of another compared the wrong line)
+  test("service run: the runner keeps the task's command line as the runtime's program and these words", async () => {
+    const runtime = { electron: false, execPath: join(m.dir, "no-such-node.exe") };
+    const ac = new AbortController();
+    const done = runService({ words: ["run"], flags: {}, dataDir: m.data, runtime, spawn, term: /** @type {any} */ ({}), out: () => {}, err: () => {}, write: () => {}, signal: ac.signal });
+    let r = await runnerOf(m.data);
+    for (const end = Date.now() + 10_000; !r && Date.now() < end; r = await runnerOf(m.data)) await new Promise((res) => setTimeout(res, 25));
+    ac.abort();
+    await done;
+    assert.deepEqual(r?.task, [runtime.execPath, ...process.argv.slice(1)]);
   });
 
   test("install again with --port: the task registered with it, and the Filament it runs stopped once idle and started on it", async () => {
@@ -997,7 +1010,7 @@ describe("filament service, on a Windows host with Task Scheduler", () => {
   // (fails before: yes — the stop looked once at what the runner ran, between its starts: the Filament it started just
   // after was never asked to stop — on Windows cut with its runner past the stop's limit, on a Mac left running)
   test("a stop asked as its runner starts Filament: the Filament it starts then is asked to stop too, and nothing of the data folder's runs after", async () => {
-    m.set({ xml: taskXml({ argv: [process.execPath, "filament.js"], dataDir: m.data, user: "ada" }), enabled: true });
+    m.set({ xml: taskXml({ argv: [NODE, "filament.js"], dataDir: m.data, user: "ada" }), enabled: true });
     // A runner between its starts, which starts Filament as the stop comes — marked after its own look at the stop file.
     const runner = join(m.dir, "late-runner.cjs");
     const files = serviceFiles(m.data);
@@ -1019,7 +1032,7 @@ describe("filament service, on a Windows host with Task Scheduler", () => {
         "",
       ].join("\n"),
     );
-    const late = spawn(process.execPath, [runner], { stdio: "ignore" });
+    const late = spawn(NODE, [runner], { stdio: "ignore" });
     /** @type {number | undefined} */
     let server;
     try {
@@ -1052,9 +1065,9 @@ describe("filament service, on a Windows host with Task Scheduler", () => {
    * @param {(pid: number) => Record<string, unknown>} row
    */
   const leftBehind = async (row) => {
-    m.set({ xml: taskXml({ argv: [process.execPath, "filament.js"], dataDir: m.data, user: "ada" }), enabled: true });
-    const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
-    const filament = spawn(process.execPath, [join(m.dir, "fake-filament.cjs"), "start", "--data-dir", m.data], { stdio: "ignore", env: { ...process.env, FILAMENT_SUPERVISOR: "service" } });
+    m.set({ xml: taskXml({ argv: [NODE, "filament.js"], dataDir: m.data, user: "ada" }), enabled: true });
+    const other = spawn(NODE, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    const filament = spawn(NODE, [join(m.dir, "fake-filament.cjs"), "start", "--data-dir", m.data], { stdio: "ignore", env: { ...process.env, FILAMENT_SUPERVISOR: "service" } });
     for (const end = Date.now() + 10_000; Date.now() < end && !(existsSync(join(m.data, "listening.json")) && processRuns(Number(other.pid))); ) await new Promise((r) => setTimeout(r, 20));
     const pid = /** @type {number} */ (other.pid);
     mkdirSync(serviceFiles(m.data).dir, { recursive: true });
@@ -1142,7 +1155,7 @@ describe("filament service, on a Windows host with Task Scheduler", () => {
 
   test("refused in words: a task another data folder's, registering without an administrator, the Filament app's command line, another machine", async () => {
     const other = join(m.dir, "other data");
-    m.set({ xml: taskXml({ argv: [process.execPath, "filament.js"], dataDir: other, user: "ada" }), enabled: true });
+    m.set({ xml: taskXml({ argv: [NODE, "filament.js"], dataDir: other, user: "ada" }), enabled: true });
     const theirs = await m.run(["service", "install"]);
     assert.equal(theirs.code, EXIT.failed);
     assert.equal(theirs.err, `filament service: Filament's task runs the data folder ${other}: one task runs one data folder on a machine — filament service uninstall --data-dir "${other}" removes it first.`);
@@ -1188,7 +1201,7 @@ function fakeLaunchctl(require) {
   const LABEL = "com.filamentdev.server";
   /** A job's target, split: its domain and label. @param {string} t */
   const job = (t) => ({ dom: t.slice(0, t.lastIndexOf("/")), label: t.slice(t.lastIndexOf("/") + 1) });
-  const run = () => spawn(process.execPath, [String(process.env.FAKE_RUNNER)], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+  const run = () => spawn(NODE, [String(process.env.FAKE_RUNNER)], { detached: true, stdio: "ignore", windowsHide: true }).unref();
   const NONE = (/** @type {string} */ label) => `Could not find service "${label}" in domain for port`;
   const [verb, ...rest] = args;
   if (verb === "print") {
@@ -1339,7 +1352,7 @@ describe("filament service, on a Mac host with launchd", () => {
   before(() => {
     Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
     // launchctl's stand-in through Node, on any platform; a Mac's own /bin never asked.
-    tools.spawn = /** @type {any} */ ((/** @type {string} */ file, /** @type {string[]} */ args, /** @type {any} */ o) => spawn(process.execPath, [m.fake, basename(file), ...args], o));
+    tools.spawn = /** @type {any} */ ((/** @type {string} */ file, /** @type {string[]} */ args, /** @type {any} */ o) => spawn(NODE, [m.fake, basename(file), ...args], o));
     Object.assign(tools, { system: [], stopMs: 10_000, upMs: 15_000, uid: () => 501 });
   });
   after(() => {

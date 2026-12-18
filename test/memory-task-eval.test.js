@@ -13,6 +13,7 @@ import { fakeUpstream, anthropicReply, FAKE_SIDECAR, TEST_ENVIRONMENT } from "./
 import { removeDirs } from "./helpers/wait.js";
 import { LEARN_PROMPT } from "../src/services/memory/learn.js";
 import { bootFilament, checkContext, correctionFor, judge, loadFixture, normalizedGain, parseArgs, prepareRepo, providersFor, recallsOf, renderMarkdown, runEval, snapshot, summarize, taskScore, writeReport, NOTES_FILE, NOTES_TEXT, DEFAULT_FIXTURE } from "../scripts/memory-task-eval.mjs";
+import { NODE } from "./helpers/runtime.js";
 
 /** @type {string[]} */
 const made = [];
@@ -104,7 +105,7 @@ test("the driver: each task in a fresh chat per arm, corrected where its checks 
           roots,
           upstreams: [{ id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true }],
           routes: [{ match: "brain-*", upstream: "m", upstreamModel: "{model}", enabled: true }],
-          memory: memory ? { learner: "brain-learner", engine: { command: process.execPath, args: [FAKE_SIDECAR], env: { FAKE_SIDECAR_STATE: join(dataDir, "fake-engine.json") } } } : null,
+          memory: memory ? { learner: "brain-learner", engine: { command: NODE, args: [FAKE_SIDECAR], env: { FAKE_SIDECAR_STATE: join(dataDir, "fake-engine.json") } } } : null,
           environment: TEST_ENVIRONMENT,
         }),
     });

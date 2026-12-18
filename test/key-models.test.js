@@ -21,6 +21,7 @@ import { renderHints } from "../src/core/notes.js";
 const { keyAccess, keyModels } = keyModelsJs;
 import { startApp, fakeUpstream, copyFakeAcp } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
 /** A key of the test's own, in a real one's shape: what must reach the Models endpoint and nothing else. */
@@ -69,10 +70,10 @@ before(async () => {
   dir = mkdtempSync(join(tmpdir(), "filament-key-models-"));
   if (process.platform === "win32") {
     copyFakeAcp(dir);
-    writeFileSync(join(dir, "claude-agent-acp.cmd"), `@ECHO off\r\nSET dp0=%~dp0\r\n"${process.execPath}" "%dp0%\\fake-acp-agent.mjs" %*\r\n`);
+    writeFileSync(join(dir, "claude-agent-acp.cmd"), `@ECHO off\r\nSET dp0=%~dp0\r\n"${NODE}" "%dp0%\\fake-acp-agent.mjs" %*\r\n`);
     command = join(dir, "claude-agent-acp.cmd");
   } else {
-    writeFileSync(join(dir, "claude-agent-acp"), `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "$@"\n`);
+    writeFileSync(join(dir, "claude-agent-acp"), `#!/bin/sh\nexec "${NODE}" "${FAKE}" "$@"\n`);
     chmodSync(join(dir, "claude-agent-acp"), 0o755);
     command = join(dir, "claude-agent-acp");
   }
@@ -106,7 +107,7 @@ const account = ({ auth = ON_ENV_KEY, env = { ANTHROPIC_API_KEY: KEY }, files = 
   name: "Claude Code",
   type: "acp",
   models,
-  acp: { command: cmd, args: cmd === process.execPath ? [FAKE] : [], env: { FAKE_ACP_CONFIG: "1", FAKE_ACP_ALLOW_LOAD: "1", FAKE_ACP_SETTINGS: "1", FAKE_ACP_AUTH: JSON.stringify(auth), ANTHROPIC_BASE_URL: api.url, ...env }, home: home(files), cwdDefault: dir, permissions: "allow-all", modelSelection: "session" },
+  acp: { command: cmd, args: cmd === NODE ? [FAKE] : [], env: { FAKE_ACP_CONFIG: "1", FAKE_ACP_ALLOW_LOAD: "1", FAKE_ACP_SETTINGS: "1", FAKE_ACP_AUTH: JSON.stringify(auth), ANTHROPIC_BASE_URL: api.url, ...env }, home: home(files), cwdDefault: dir, permissions: "allow-all", modelSelection: "session" },
 });
 /** A bridge whose every log line is kept. @returns {{ b: any, lines: string[] }} */
 const bridge = () => {
@@ -239,7 +240,7 @@ describe("a Claude Code account on an Anthropic API key, asked for its models", 
         const r = await b.listModels(account({ auth }), { force: true });
         assert.deepEqual(r, { names: ["opus[1m]", "sonnet"], labels: OWN_LABELS, source: "discovered" }, auth.kind);
       }
-      const other = await b.listModels(account({ cmd: process.execPath }), { force: true });
+      const other = await b.listModels(account({ cmd: NODE }), { force: true });
       assert.deepEqual(other, { names: ["opus[1m]", "sonnet"], labels: OWN_LABELS, source: "discovered" }, "an agent that is not Claude Code, on a key of its own");
       assert.deepEqual(heard(), []);
     } finally {

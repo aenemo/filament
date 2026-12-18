@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startApp, parseSse } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
 
@@ -27,7 +28,7 @@ describe("an agent's questions to the person (HarnessV3-ACP AC2-4)", () => {
     mkdirSync(projDir);
     writeFileSync(join(projDir, "README.md"), "hello agent\n");
     /** @param {string} permissions */
-    const acp = (permissions) => ({ command: process.execPath, args: [FAKE], env: { FAKE_ACP_WITHDRAW_GATE: withdrawGate }, cwdDefault: projDir, permissions, hints: false });
+    const acp = (permissions) => ({ command: NODE, args: [FAKE], env: { FAKE_ACP_WITHDRAW_GATE: withdrawGate }, cwdDefault: projDir, permissions, hints: false });
     shim = await startApp({
       memory: true,
       configure: (cfg) => {

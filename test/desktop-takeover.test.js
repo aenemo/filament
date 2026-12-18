@@ -14,6 +14,7 @@ import { spawn } from "node:child_process";
 import { createTakeover, takesOver, TAKEOVER_ASK_MS } from "../desktop/lib/takeover.js";
 import { START_LOCK, startLockHeld } from "../src/cli/listening.js";
 import { removeDirs } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 test("taken over: the plugin's Filament on the app's folder, no newer than the app; never a service's, the app's or one by hand", () => {
   const found = (/** @type {string | null} */ supervisor, version = "0.9.92") => /** @type {const} */ ({ kind: "attach", version, dataDir: "/d", supervisor });
@@ -90,7 +91,7 @@ test("the start lock is held while its holder runs: a lock whose process is gone
     assert.equal(await startLockHeld(dir), false, "no lock");
     writeFileSync(join(dir, START_LOCK), `${JSON.stringify({ pid: process.pid })}\n`);
     assert.equal(await startLockHeld(dir), true, "this process holds it");
-    const child = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
+    const child = spawn(NODE, ["-e", ""], { stdio: "ignore" });
     const pid = /** @type {number} */ (child.pid);
     await new Promise((r) => child.on("exit", r));
     writeFileSync(join(dir, START_LOCK), `${JSON.stringify({ pid })}\n`);

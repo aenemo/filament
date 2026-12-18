@@ -22,6 +22,7 @@ import { sealedReminder } from "../src/app/agent/envelopes.js";
 import { transcriptTurns } from "../src/ui/harness/conversation/history.js";
 import { wokeRow } from "../src/ui/harness/conversation/turn.js";
 import { stubDocument } from "./helpers/dom-stub.js";
+import { NODE } from "./helpers/runtime.js";
 
 const { createWaker, isWakeMessage } = wakes;
 const sleep = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms));
@@ -1609,7 +1610,7 @@ describe("a chat on a coding agent: a wake's turn that fails", () => {
   before(async () => {
     mkdirSync(projDir);
     /** @param {Record<string, string>} env */
-    const acp = (env) => ({ command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false });
+    const acp = (env) => ({ command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false });
     shim = await startApp({
       memory: true,
       configure: (cfg) => {

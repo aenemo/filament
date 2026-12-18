@@ -10,13 +10,14 @@ import { EventEmitter } from "node:events";
 import { syncBuiltinESMExports } from "node:module";
 import { PassThrough } from "node:stream";
 import { RpcProcess } from "../src/adapters/agents/agent-process.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** An RpcProcess on a stand-in child, its log kept. */
 const started = () => {
   const child = Object.assign(new EventEmitter(), { pid: 0, stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: () => true });
   /** @type {string[]} */
   const logged = [];
-  const p = new RpcProcess({ command: process.execPath, name: "Answers", log: (/** @type {string} */ level, /** @type {string} */ text) => logged.push(`${level} ${text}`) });
+  const p = new RpcProcess({ command: NODE, name: "Answers", log: (/** @type {string} */ level, /** @type {string} */ text) => logged.push(`${level} ${text}`) });
   const cp = /** @type {any} */ (childProcess);
   const real = cp.spawn;
   cp.spawn = () => child;

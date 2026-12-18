@@ -11,6 +11,7 @@ import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { removeDirs } from "./helpers/wait.js";
+import { SELF, selfEnv } from "./helpers/runtime.js";
 
 const WIN = process.platform === "win32";
 const SWITCH = "NoDefaultCurrentDirectoryInExePath";
@@ -31,7 +32,7 @@ function inOwnProcess(body, env = {}) {
   const file = join(dir, "run.mjs");
   writeFileSync(file, body);
   const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toLowerCase() !== SWITCH.toLowerCase()));
-  const r = spawnSync(process.execPath, [file], { env: { ...base, ...env }, encoding: "utf8", windowsHide: true });
+  const r = spawnSync(SELF, [file], { env: selfEnv({ ...base, ...env }), encoding: "utf8", windowsHide: true });
   assert.equal(r.status, 0, `the script ran: ${r.stderr}`);
   return JSON.parse(r.stdout);
 }

@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { startLsp } from "../src/adapters/lsp/client.js";
 import { LSP_FAILED_WAIT_MAX_MS, LSP_FAILED_WAIT_MS, LSP_IDLE_MS, createLspPool, rootKey } from "../src/adapters/lsp/pool.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-lsp.mjs", import.meta.url));
 /** @type {string[]} */
@@ -28,7 +29,7 @@ const folder = (tag, at) => {
   return d;
 };
 /** The fake server's spec. @param {Record<string, string>} [env] */
-const fake = (env = {}) => ({ name: "fake", command: process.execPath, args: [FAKE], env, languages: { ".js": "javascript" } });
+const fake = (env = {}) => ({ name: "fake", command: NODE, args: [FAKE], env, languages: { ".js": "javascript" } });
 /** A pool on a clock of the test's, counting the folders each start was for. */
 const poolOf = (/** @type {{ most?: number }} */ o = {}) => {
   const clock = { t: 1_000_000 };

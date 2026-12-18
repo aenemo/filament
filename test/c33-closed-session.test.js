@@ -17,6 +17,7 @@ import { CodexBridge } from "../src/adapters/agents/codex/bridge.js";
 import { COMPACTION_HEADER } from "../src/adapters/agents/compactions.js";
 import { CODEX_SCHEMA_BYTES } from "../src/adapters/agents/chat-servers.js";
 import { askChoices, NOT_OFFERED } from "../src/ui/harness/widgets/compaction.js";
+import { NODE } from "./helpers/runtime.js";
 
 const quiet = () => {};
 const CODEX = join(FIXTURES, "fake-codex-app-server.mjs");
@@ -56,7 +57,7 @@ describe("an ACP agent (Claude Code's adapter)", () => {
     id: "own",
     name: "own",
     type: "acp",
-    acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(dir, "own-calls.jsonl"), FAKE_ACP_LOG: join(dir, "own-prompts.jsonl"), FAKE_ACP_CLAUDE: "1", FAKE_ACP_OWN_COMPACT: "1", FAKE_ACP_SESSION_CAPS: "resume,close,fork,delete" }, cwdDefault: dir, permissions: "allow-all" },
+    acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(dir, "own-calls.jsonl"), FAKE_ACP_LOG: join(dir, "own-prompts.jsonl"), FAKE_ACP_CLAUDE: "1", FAKE_ACP_OWN_COMPACT: "1", FAKE_ACP_SESSION_CAPS: "resume,close,fork,delete" }, cwdDefault: dir, permissions: "allow-all" },
   };
   const calls = () => lines(join(dir, "own-calls.jsonl"));
   const where = { upstream: up, conversationId: "chat", base: 0 };
@@ -192,7 +193,7 @@ describe("an ACP agent (Claude Code's adapter)", () => {
   // (fails before: yes — the bug hunt of 10-30, noticed: the session map wrote its upstream's own MCP servers whole, the
   // secret in a server's env in plain text, where config.json seals it)
   test("the session map on disk holds none of its upstream's own MCP servers, whose env may carry a secret; after a restart a way of the agent's own opens the session with them again, from the configuration", async () => {
-    const keys = { name: "keys", command: process.execPath, args: ["-e", "0"], env: { API_TOKEN: "s3cret-api-token-1234" } };
+    const keys = { name: "keys", command: NODE, args: ["-e", "0"], env: { API_TOKEN: "s3cret-api-token-1234" } };
     const own = { ...up, id: "keys", name: "keys", acp: { ...up.acp, mcpServers: [keys], env: { ...up.acp.env, FAKE_ACP_CALLS: join(dir, "keys-calls.jsonl"), FAKE_ACP_LOG: join(dir, "keys-prompts.jsonl") } } };
     const file = join(dir, "acp-keys.json");
     const opens = () => lines(join(dir, "keys-calls.jsonl")).filter((c) => /^session\/(new|load|resume)$/.test(c.method));
@@ -248,7 +249,7 @@ describe("an ACP agent (Claude Code's adapter)", () => {
 
 describe("Codex", () => {
   const state = () => join(dir, "codex-sessions.json");
-  const up = { id: "cx", name: "cx", type: "codex", acp: { command: process.execPath, args: [CODEX], env: { FAKE_CODEX_CALLS: join(dir, "cx.jsonl") }, cwdDefault: dir, permissions: "allow-all" } };
+  const up = { id: "cx", name: "cx", type: "codex", acp: { command: NODE, args: [CODEX], env: { FAKE_CODEX_CALLS: join(dir, "cx.jsonl") }, cwdDefault: dir, permissions: "allow-all" } };
   /** What the fake heard, by method. @param {string} method */
   const heard = (method) => lines(join(dir, "cx.jsonl")).filter((m) => m.method === method);
   const where = { upstream: up, conversationId: "chat", base: 0 };
@@ -323,7 +324,7 @@ describe("Codex", () => {
   // the config it was opened with, the secret in a server's env in plain text)
   test("the thread map on disk holds none of its upstream's own MCP servers; after a restart the thread is resumed with them again, from the configuration", async () => {
     const file = join(dir, "codex-keys.json");
-    const keys = { name: "keys", command: process.execPath, args: ["-e", "0"], env: { API_TOKEN: "s3cret-api-token-5678" } };
+    const keys = { name: "keys", command: NODE, args: ["-e", "0"], env: { API_TOKEN: "s3cret-api-token-5678" } };
     const own = { ...up, id: "cx-keys", name: "cx-keys", acp: { ...up.acp, mcpServers: [keys] } };
     const at = { upstream: own, conversationId: "keys", base: 0 };
     /** The newest open's config: the servers it was given. @param {string} method */
@@ -343,7 +344,7 @@ describe("Codex", () => {
     const second = new CodexBridge({ log: quiet, stateFile: file });
     try {
       await second.compactOwn({ ...at, keep: "", fork: true, record: () => 5 });
-      assert.deepEqual(config("thread/resume")["mcp_servers.keys"], { command: process.execPath, args: ["-e", "0"], env: { API_TOKEN: "s3cret-api-token-5678" }, startup_timeout_sec: 20, tool_timeout_sec: 86405, tool_input_schema_max_bytes: CODEX_SCHEMA_BYTES }, "resumed with it again, from the configuration, Filament's clock for its start with it");
+      assert.deepEqual(config("thread/resume")["mcp_servers.keys"], { command: NODE, args: ["-e", "0"], env: { API_TOKEN: "s3cret-api-token-5678" }, startup_timeout_sec: 20, tool_timeout_sec: 86405, tool_input_schema_max_bytes: CODEX_SCHEMA_BYTES }, "resumed with it again, from the configuration, Filament's clock for its start with it");
     } finally {
       await second.shutdown();
     }
@@ -353,7 +354,7 @@ describe("Codex", () => {
   // was resumed after a restart with their stdio entries, past the door, their tools never shaped for its program)
   test("a thread whose turns gave its upstream's own servers at Filament's door is resumed after a restart with none of them", async () => {
     const file = join(dir, "codex-own-door.json");
-    const keys = { name: "keys", command: process.execPath, args: ["-e", "0"], env: { API_TOKEN: "s3cret-api-token-9012" } };
+    const keys = { name: "keys", command: NODE, args: ["-e", "0"], env: { API_TOKEN: "s3cret-api-token-9012" } };
     const own = { ...up, id: "cx-door", name: "cx-door", acp: { ...up.acp, mcpServers: [keys] } };
     const at = { upstream: own, conversationId: "door", base: 0 };
     const atDoor = { name: "keys", url: "http://127.0.0.1:9/mcp/c/chat/keys/sig", own: true };

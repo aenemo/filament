@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { programSpawn, cmdArgument, withEnv } from "../src/adapters/tools/shell.js";
 import { connectMcp } from "../src/adapters/tools/mcp-client.js";
 import { removeDirs } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const WIN = process.platform === "win32";
 const FIXTURE = fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url));
@@ -79,7 +80,7 @@ const shimDir = (/** @type {string} */ name) => {
   const dir = join(top, "with space");
   mkdirSync(dir);
   writeFileSync(join(dir, "echo.js"), "process.stdout.write(JSON.stringify(process.argv.slice(2)));\n");
-  writeFileSync(join(dir, `${name}.cmd`), `@"${process.execPath}" "%~dp0echo.js" %*\r\n`);
+  writeFileSync(join(dir, `${name}.cmd`), `@"${NODE}" "%~dp0echo.js" %*\r\n`);
   return dir;
 };
 
@@ -96,7 +97,7 @@ test("a batch file found by name gets 16 hostile arguments exactly, through cmd.
 // (fails before: yes — "could not start (spawn fakemcp ENOENT)")
 test("an MCP server named by a bare name that is a .cmd connects and answers through cmd.exe", { skip: !WIN && "Windows only" }, async () => {
   const dir = shimDir("unused");
-  writeFileSync(join(dir, "fakemcp.cmd"), `@"${process.execPath}" "${FIXTURE}" %*\r\n`);
+  writeFileSync(join(dir, "fakemcp.cmd"), `@"${NODE}" "${FIXTURE}" %*\r\n`);
   // The server's PATH spelled unlike the inherited one (Path from Explorer, PATH under Git Bash): it replaces it.
   const inherited = Object.keys(process.env).find((k) => k.toUpperCase() === "PATH") || "PATH";
   const name = inherited === "PATH" ? "Path" : "PATH";

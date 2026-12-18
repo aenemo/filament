@@ -18,6 +18,7 @@ import { FAKE_ACP_AGENT, FIXTURES, startApp } from "./helpers/app.js";
 import { projectIdOf } from "../src/core/project-id.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { hookedIn, queuedIn } from "./helpers/fake-calls.js";
+import { NODE } from "./helpers/runtime.js";
 
 describe("a coding agent hears the loop's mid-turn lines", () => {
   /** @type {Awaited<ReturnType<typeof startApp>>} */
@@ -35,7 +36,7 @@ describe("a coding agent hears the loop's mid-turn lines", () => {
     writeFileSync(join(held, ".claude", "settings.json"), JSON.stringify({ disableAllHooks: true }));
     shim = await startApp({
       configure: (cfg) => {
-        cfg.upstreams = [{ id: "own", name: "own", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_CALLS: calls, FAKE_ACP_QUEUE_GATE: gates }, cwdDefault: projDir, permissions: "allow-all", hints: false } }];
+        cfg.upstreams = [{ id: "own", name: "own", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_CALLS: calls, FAKE_ACP_QUEUE_GATE: gates }, cwdDefault: projDir, permissions: "allow-all", hints: false } }];
         cfg.routes = [{ match: "own/*", upstream: "own", upstreamModel: "{1}", enabled: true }];
         // A stretch of steps with no words to the person is none of these lines (its own are nudge-parity-e2e's): the
         // fake's runs here are silent steps enough to owe one, which would ride the same hooks.
@@ -467,7 +468,7 @@ describe("a coding agent hears memory at its own call", () => {
       memory: true,
       configure: (cfg) => {
         cfg.memory.autopilot = { enabled: true }; // memory speaks into the turn (M6-7): off, the turn is silent
-        cfg.upstreams = [{ id: "own", name: "own", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_CALLS: calls, FAKE_ACP_QUEUE_GATE: gates }, cwdDefault: projDir, permissions: "allow-all", hints: false } }];
+        cfg.upstreams = [{ id: "own", name: "own", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_CALLS: calls, FAKE_ACP_QUEUE_GATE: gates }, cwdDefault: projDir, permissions: "allow-all", hints: false } }];
         cfg.routes = [{ match: "own/*", upstream: "own", upstreamModel: "{1}", enabled: true }];
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
       },
@@ -569,7 +570,7 @@ describe("a coding agent's own background work at its turn's end", () => {
     mkdirSync(wake);
     shim = await startApp({
       configure: (cfg) => {
-        cfg.upstreams = [{ id: "own", name: "own", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_WAKE_GATE: wake }, cwdDefault: projDir, permissions: "allow-all", hints: false } }];
+        cfg.upstreams = [{ id: "own", name: "own", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_WAKE_GATE: wake }, cwdDefault: projDir, permissions: "allow-all", hints: false } }];
         cfg.routes = [{ match: "own/*", upstream: "own", upstreamModel: "{1}", enabled: true }];
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
       },

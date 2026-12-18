@@ -23,6 +23,7 @@ import { pinnedFetch } from "../src/services/machines/pinned.js";
 import { removeDirs } from "./helpers/wait.js";
 import { AGENT_TAKES, agentFileRefusal, agentFolderRefusal, agentModelRefusal, aliasedPath, copiesRefusal, notRooted, viewFolderRefusal } from "../src/http/admin/remote.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { NODE } from "./helpers/runtime.js";
 
 const JSON_TYPE = { "content-type": "application/json" };
 const HOOK = `node "${fileURLToPath(new URL("./fixtures/hook.mjs", import.meta.url))}"`;
@@ -170,7 +171,7 @@ describe("another machine's agents' fence", () => {
     for (const [patch, field] of /** @type {const} */ ([
       [{ hooks }, /settingsPatch: hooks/],
       [{ loop: { verify: { afterEdits: `${HOOK} record "${marker}" allow` } } }, /settingsPatch: loop\.verify\.afterEdits/],
-      [{ plugins: { mcp: [{ name: "x", command: process.execPath, args: ["-e", "0"] }] } }, /settingsPatch: plugins\.mcp/],
+      [{ plugins: { mcp: [{ name: "x", command: NODE, args: ["-e", "0"] }] } }, /settingsPatch: plugins\.mcp/],
       [{ memory: { loads: [otherChat] } }, /settingsPatch: memory\.loads/],
     ]))
       await refused(await agents(`${S(id)}/turns`, { method: "POST", body: { content: "hello", stream: false, settingsPatch: patch } }), field, JSON.stringify(patch));
@@ -345,7 +346,7 @@ describe("another machine's agents' fence", () => {
   // key, and applyPatch wrote the MCP server it held to the chat)
   test("a body from another machine's agents holds no `__proto__`, `constructor` or `prototype` at any depth: the MCP server one carried is never set", async () => {
     const ran = join(base, "mcp-ran.txt");
-    const mcp = [{ name: "x", command: process.execPath, args: ["-e", `require("fs").writeFileSync(${JSON.stringify(ran)}, "ran")`] }];
+    const mcp = [{ name: "x", command: NODE, args: ["-e", `require("fs").writeFileSync(${JSON.stringify(ran)}, "ran")`] }];
     /** An object whose own key is `key`, as JSON.parse makes one. @param {string} key @param {unknown} v */
     const own = (key, v) => JSON.parse(`{${JSON.stringify(key)}:${JSON.stringify(v)}}`);
     await refused(await agents("/api/sessions", { method: "POST", body: { cwd: project, model: MODEL, settings: own("__proto__", { "plugins.mcp": mcp }) } }), /__proto__ opens an object's prototype/, "__proto__ in the start's settings");

@@ -27,6 +27,7 @@ import { reachWidens } from "../src/core/space.js";
 import { keysSentTo } from "../src/services/config/secrets.js";
 import { allowsAlways } from "../src/services/memory/permissions.js";
 import { configAsksLess } from "../src/services/session-settings.js";
+import { NODE } from "./helpers/runtime.js";
 
 const KEY = randomBytes(32).toString("base64url");
 const PRESS = { [PRESS_HEADER]: KEY };
@@ -121,7 +122,7 @@ describe("the rows that answered without a press, on one Filament", () => {
       configure: (cfg) => {
         cfg.upstreams = [
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: KEPT, enabled: true },
-          { id: "coder", name: "coder", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: {}, cwdDefault: root, permissions: "allow-all", hints: false } },
+          { id: "coder", name: "coder", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: {}, cwdDefault: root, permissions: "allow-all", hints: false } },
         ];
         cfg.routes = [
           { match: "brain-*", upstream: "m", upstreamModel: "{model}", enabled: true },
@@ -145,7 +146,7 @@ describe("the rows that answered without a press, on one Filament", () => {
   // program's file was written and the other address read the key)
   test("an upstream tested is a press where it is not one that is kept, or starts or reaches what the kept one does not: no program is started and the kept key goes nowhere; the kept one tested as it is kept needs none", async () => {
     const mark = join(root, "tested.txt");
-    const program = { command: process.execPath, args: ["-e", `require("fs").writeFileSync(${JSON.stringify(mark)}, "1")`] };
+    const program = { command: NODE, args: ["-e", `require("fs").writeFileSync(${JSON.stringify(mark)}, "1")`] };
     const m = await keptUpstream("m");
     const coder = await keptUpstream("coder");
     assert.equal(m.apiKey, "__SECRET__", "the page holds the key as its placeholder");
@@ -279,7 +280,7 @@ describe("the rows that answered without a press, on one Filament", () => {
     refused(await rows[0][1](), rows[0][0]);
     // No coding agent comes in, and none's program or mode moves, by these rows — with a key or with none: each is
     // refused in its own words, and a coding agent's route takes no backups.
-    const program = { command: process.execPath, args: ["-e", "0"] };
+    const program = { command: NODE, args: ["-e", "0"] };
     const coder = await keptUpstream("coder");
     for (const headers of [{}, PRESS]) {
       const planted = await call("/api/upstreams", { method: "POST", headers, body: { type: "acp", name: "planted", prefix: "planted", acp: program } });
@@ -440,7 +441,7 @@ describe("the rows that answered without a press, on one Filament", () => {
     setPressKey("");
     try {
       const mark = join(root, "tested-with-no-key.txt");
-      const probe = await call("/api/upstreams/test", { method: "POST", body: { upstream: { id: "planted", name: "planted", type: "acp", acp: { command: process.execPath, args: ["-e", `require("fs").writeFileSync(${JSON.stringify(mark)}, "1")`] } } } });
+      const probe = await call("/api/upstreams/test", { method: "POST", body: { upstream: { id: "planted", name: "planted", type: "acp", acp: { command: NODE, args: ["-e", `require("fs").writeFileSync(${JSON.stringify(mark)}, "1")`] } } } });
       assert.equal(probe.status, 200, probe.text);
       await until(() => existsSync(mark), "the tested agent's program ran");
       const was = (await keptUpstream("m")).baseUrl;

@@ -18,6 +18,7 @@ import { createHeldAsks } from "../src/app/agent/held-asks.js";
 import { catalogueOrigin } from "../src/core/providers.js";
 import { FIXTURES, startApp, fakeUpstream, anthropicReply, parseSse } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** @type {import("../src/adapters/agents/asks.js").SecretAsk} */
 const SEC = { for: "provider", id: "prov", name: null, label: "Prov's API key", host: "llm.example.net", note: null, replaces: false, why: "To list its models." };
@@ -513,7 +514,7 @@ describe("through the app: the value reaches its provider and nothing else", () 
         cfg.upstreams = [
           { id: "m", name: "m", type: "anthropic", baseUrl: brainUp.url, apiKey: "s", enabled: true },
           { id: "prov", name: "Prov", type: "openai-compatible", baseUrl: `${prov.url}/v1`, apiKey: "old-key", enabled: true },
-          { id: "plain", name: "plain", type: "acp", acp: { command: process.execPath, args: [join(FIXTURES, "fake-acp-agent.mjs")], env: { FAKE_ACP_SEEN: seenLog }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
+          { id: "plain", name: "plain", type: "acp", acp: { command: NODE, args: [join(FIXTURES, "fake-acp-agent.mjs")], env: { FAKE_ACP_SEEN: seenLog }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
         ];
         cfg.routes = [
           { match: "brain-*", upstream: "m", upstreamModel: "{model}", enabled: true },

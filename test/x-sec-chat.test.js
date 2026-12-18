@@ -31,6 +31,7 @@ import { peekShellExits, runningShellsOf, tellLater, wakeDue } from "../src/adap
 import { SHELL, STOP_MS } from "../src/adapters/tools/shell.js";
 import { TIME_WAKE_LINE } from "../src/app/sessions/wake.js";
 import { removeDirs, scaledMs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const JSON_TYPE = { "content-type": "application/json" };
 /** Filament's own loop on the model: a chat's tools and asks are its. */
@@ -493,7 +494,7 @@ describe("another machine's agents' chat", () => {
 });
 
 describe("a coding agent in another machine's agents' chat", () => {
-  const command = process.versions.electron ? "node" : process.execPath;
+  const command = NODE;
   /** The answer claude-agent-acp 0.93.0 gives `initialize`, as far as the profile reads it. */
   const claudeInit = {
     protocolVersion: 1,
@@ -501,7 +502,7 @@ describe("a coding agent in another machine's agents' chat", () => {
     agentInfo: { name: "@agentclientprotocol/claude-agent-acp", title: "Claude Agent", version: "0.93.0" },
   };
   /** A server of the person's on a coding agent's card here, its env carrying a secret. */
-  const KEYS = { name: "keys", command: process.execPath, args: ["-e", "0"], env: { API_TOKEN: "s3cret-keys" } };
+  const KEYS = { name: "keys", command: NODE, args: ["-e", "0"], env: { API_TOKEN: "s3cret-keys" } };
   /** JSON lines of a file, oldest first. @param {string} file */
   const lines = (file) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
   /** A harness turn's request. @param {string} text */
@@ -585,7 +586,7 @@ describe("a coding agent in another machine's agents' chat", () => {
       assert.ok(done.notes.includes("codex: the MCP servers of the person's own Codex config are off: the thread is another machine's agents' chat"), done.notes.join("\n"));
       const mine = await first.run({ upstream: up, modelId: "gpt-6-astra", conversationId: "mine", toolsAt: { chain: "c-mine", turn: "t1", mcp: [] }, ...asked("mine") });
       assert.ok(mine.sessionId);
-      assert.deepEqual(config("thread/start")["mcp_servers.keys"]?.command, process.execPath, "a chat of the person's is given its card's");
+      assert.deepEqual(config("thread/start")["mcp_servers.keys"]?.command, NODE, "a chat of the person's is given its card's");
       assert.equal(config("thread/start")["mcp_servers.github.enabled"], undefined);
     } finally {
       await first.shutdown();
@@ -643,7 +644,7 @@ describe("a coding agent in another machine's agents' chat", () => {
       const lifted = await codex.run({ upstream: cx, modelId: "gpt-6-astra", conversationId: "full", toolsAt: FULL, ...asked("two") });
       assert.ok(lifted.notes.some((n) => /opened again: another machine's agents' chat, its Full control switched on/.test(n)), lifted.notes.join("\n"));
       await codex.run({ upstream: cx, modelId: "gpt-6-astra", conversationId: "full", toolsAt: THEIRS, ...asked("three") });
-      assert.deepEqual(opened(), [["thread/start", null, false], ["thread/resume", process.execPath, null], ["thread/resume", null, false]]);
+      assert.deepEqual(opened(), [["thread/start", null, false], ["thread/resume", NODE, null], ["thread/resume", null, false]]);
     } finally {
       await codex.shutdown();
     }

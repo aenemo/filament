@@ -15,7 +15,7 @@ import { classifyFailure, overflowSaid } from "../src/adapters/agents/acp/failur
 import { CONTEXT_HEAD, UPDATE_HEAD } from "../src/adapters/agents/context.js";
 import { agentContext } from "../src/app/agent-context.js";
 import { removeDirs, until } from "./helpers/wait.js";
-import { IN_THE_APP } from "./helpers/runtime.js";
+import { IN_THE_APP, NODE, SELF } from "./helpers/runtime.js";
 
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
 
@@ -82,7 +82,7 @@ test("a session's models and effort, in groups or found by their category, are r
 test("an agent that opens a session with no model to choose lists one row that runs its own", async () => {
   const bridge = new AcpBridge(/** @type {any} */ ({ log: () => {} }));
   const dir = mkdtempSync(join(tmpdir(), "filament-no-models-"));
-  const up = { id: "plainer", name: "Plainer", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_NO_MODELS: "1" }, cwdDefault: dir, permissions: "allow-all" } };
+  const up = { id: "plainer", name: "Plainer", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_NO_MODELS: "1" }, cwdDefault: dir, permissions: "allow-all" } };
   try {
     assert.deepEqual(await bridge.listModels(up, { force: true }), {
       names: ["default"],
@@ -137,7 +137,7 @@ test("through its turns: an agent whose context falls to under half with no word
   const dir = mkdtempSync(join(tmpdir(), "filament-silent-fall-"));
   const bridge = new AcpBridge(/** @type {any} */ ({ log: () => {} }));
   const log = join(dir, "prompts.jsonl");
-  const up = { id: "quiet", name: "Quiet", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_LOG: log }, cwdDefault: dir, permissions: "allow-all" } };
+  const up = { id: "quiet", name: "Quiet", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_LOG: log }, cwdDefault: dir, permissions: "allow-all" } };
   const briefing = (/** @type {string} */ b) => `<filament-memory kind="briefing">\n${b}\n</filament-memory>`;
   const GOAL = `<filament-memory kind="goal">\nShip v2\n</filament-memory>`;
   /** The prompts as the agent got them. @returns {string[]} */
@@ -407,7 +407,7 @@ test("Filament's server given through the relay carries its address in a variabl
     assert.deepEqual(conv.opened.mcpServers.map(addressOf), ["http://127.0.0.1:5/mcp/"]);
     givenAgain(conv);
     const own = conv.opened.mcpServers[0];
-    assert.deepEqual([own.command, own.args], [process.execPath, [RELAY_SCRIPT]], "the relay as this Filament starts it");
+    assert.deepEqual([own.command, own.args], [SELF, [RELAY_SCRIPT]], "the relay as this Filament starts it");
     assert.match(addressOf(own), /^http:\/\/127\.0\.0\.1:5\/mcp\/[0-9a-f]+$/);
     assert.equal(addressOf(own), `http://127.0.0.1:5/mcp/${conv.mcpToken}`);
   } finally {

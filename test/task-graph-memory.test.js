@@ -29,6 +29,7 @@ import { TASK_ACTIONS, TASK_CALLS, WHERE_ROOM, applyTasks, asMeant, endHeard, gr
 import { cardOf } from "../src/core/tool-vocab.js";
 import { createTaskNotes } from "../src/services/task-notes.js";
 import { FAKE_ACP_AGENT, anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
+import { NODE } from "./helpers/runtime.js";
 
 const T0 = Date.UTC(2026, 9, 25, 9, 30);
 /** A time as Filament's words give it: the hour and minute, on this machine's clock. @param {number} at */
@@ -564,7 +565,7 @@ describe("through the app, on a coding agent over the bridge", () => {
       configure: (cfg, { dataDir }) => {
         cfg.upstreams = [
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
-          { id: "coder", name: "coder", type: "acp", enabled: true, acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(logs, "calls.jsonl"), FAKE_ACP_LOG: join(logs, "prompts.jsonl"), FAKE_ACP_CLAUDE: "1", FAKE_ACP_MCP_CAPS: "http" }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" } },
+          { id: "coder", name: "coder", type: "acp", enabled: true, acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(logs, "calls.jsonl"), FAKE_ACP_LOG: join(logs, "prompts.jsonl"), FAKE_ACP_CLAUDE: "1", FAKE_ACP_MCP_CAPS: "http" }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" } },
         ];
         cfg.routes = [{ match: "coder-*", upstream: "coder", upstreamModel: "{model}", enabled: true }, { match: "m-*", upstream: "m", upstreamModel: "{model}", enabled: true }];
         cfg.agentLoop = { enabled: true, permissions: "edit", roots: [folder], readerModel: "" };

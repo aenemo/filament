@@ -11,6 +11,7 @@ import { AcpBridge } from "../src/adapters/agents/acp/bridge.js";
 import { CodexBridge } from "../src/adapters/agents/codex/bridge.js";
 import { FAKE_ACP_AGENT, FIXTURES, fakeUpstream, startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 function profile(separate = false) {
   const root = mkdtempSync(join(tmpdir(), "filament-cx-history-"));
@@ -23,7 +24,7 @@ function profile(separate = false) {
   const upstream = {
     id: "cx", name: "cx", type: "codex",
     acp: {
-      command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")],
+      command: NODE, args: [join(FIXTURES, "fake-codex-app-server.mjs")],
       ...(separate ? { home: other, account: "Workers" } : {}),
       env: { FAKE_CODEX_CALLS: calls, FAKE_CODEX_HISTORY: history, FAKE_CODEX_TEST_HOME: other },
       cwdDefault: root, permissions: "allow-all", sessionIdleMinutes: 60,
@@ -181,7 +182,7 @@ test("a provider's backup receives a temporary job and refusing a saved job char
     configure(cfg) {
       cfg.upstreams = [upstream,
         { id: "plain", name: "plain", type: "anthropic", baseUrl: plain.url, apiKey: "test", enabled: true },
-        { id: "other", name: "other", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], cwdDefault: root } },
+        { id: "other", name: "other", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], cwdDefault: root } },
       ];
       const fallbacks = [{ upstream: "cx", upstreamModel: "gpt-6-astra" }];
       cfg.routes = ["plain", "other"].map((id) => ({ match: id + "/*", upstream: id, upstreamModel: "{1}", enabled: true, fallbacks }));

@@ -22,6 +22,7 @@ import { hooksFor } from "../src/app/agent/hooks.js";
 import { pressStandIn } from "../src/app/agent/space-dashboard.js";
 import { ruleProblem } from "../src/services/session-settings.js";
 import { DOTTED, LONG_WORDS, LONG_WORDS_TEXT } from "./fixtures/mcp-bulk-server.mjs";
+import { NODE } from "./helpers/runtime.js";
 
 const BULK = fileURLToPath(new URL("./fixtures/mcp-bulk-server.mjs", import.meta.url));
 const FIXTURE = fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url));
@@ -222,7 +223,7 @@ describe("the native loop on the gateway", () => {
   // TL-21 not met on the native loop)
   test("the door finds the dotted tool by its own name, loads a long one whole, and a call through it is judged as the tool's own", async () => {
     // A rule on the tool's own name: the server does not vouch for it as read-only.
-    const id = await create("brain-model", { plugins: { mcp: [{ name: "planted", command: process.execPath, args: [BULK] }] }, loop: { rules: [{ tool: `mcp__planted__${DOTTED}`, pattern: "*", verdict: "allow" }] } });
+    const id = await create("brain-model", { plugins: { mcp: [{ name: "planted", command: NODE, args: [BULK] }] }, loop: { rules: [{ tool: `mcp__planted__${DOTTED}`, pattern: "*", verdict: "allow" }] } });
     /** @type {string[]} */
     const answers = [];
     brain = (call) => {
@@ -253,7 +254,7 @@ describe("the native loop on the gateway", () => {
   test("a hook under the name a Space calls a tool by sees a call of it by its own name, and its block holds", async () => {
     const called = toolNameFor("planted", DOTTED);
     const id = await create("brain-model", {
-      plugins: { mcp: [{ name: "planted", command: process.execPath, args: [BULK] }] },
+      plugins: { mcp: [{ name: "planted", command: NODE, args: [BULK] }] },
       hooks: [{ on: "pre-tool", tool: called, command: `${HOOK} block reports are frozen` }],
       loop: { rules: [{ tool: `mcp__planted__${DOTTED}`, pattern: "*", verdict: "allow" }] },
     });
@@ -276,7 +277,7 @@ describe("the native loop on the gateway", () => {
   // (fails before: yes — the request carried the loop's own tools and the server's first 100, 131 in all, past OpenAI's
   // 128, and OpenAI refuses such a request whole)
   test("a core server on an OpenAI route: the request holds no more than 128 tools, the rest at the door; a call by a name of Filament's runs as the tool's own", async () => {
-    const id = await create("gpt-big", { plugins: { mcp: [{ name: "big", command: process.execPath, args: [FIXTURE, "--many", "150"], load: "core" }] } });
+    const id = await create("gpt-big", { plugins: { mcp: [{ name: "big", command: NODE, args: [FIXTURE, "--many", "150"], load: "core" }] } });
     /** @type {any[]} */
     const bodies = [];
     brain = (call) => {

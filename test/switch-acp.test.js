@@ -21,6 +21,7 @@ import { agentFollowsInTurn, agentHoldsLineInTurn } from "../src/core/catalogues
 import { SWITCH_GONE, carryOnParts } from "../src/core/relay-words.js";
 import { switchedInTurnLine } from "../src/app/sessions/switch-question.js";
 import { stepLooks } from "../src/app/acp-turn.js";
+import { NODE } from "./helpers/runtime.js";
 
 const quiet = () => {};
 /** JSON lines of a file, oldest first. @param {string} file */
@@ -40,7 +41,7 @@ const programNamed = (root, name) => {
     writeFileSync(join(dir, `${name}.cmd`), `@"%~dp0\\node.exe" "%dp0%\\fake-acp-agent.mjs" %*\r\n`);
     return join(dir, `${name}.cmd`);
   }
-  writeFileSync(join(dir, name), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_ACP_AGENT}" "$@"\n`);
+  writeFileSync(join(dir, name), `#!/bin/sh\nexec "${NODE}" "${FAKE_ACP_AGENT}" "$@"\n`);
   chmodSync(join(dir, name), 0o755);
   return join(dir, name);
 };

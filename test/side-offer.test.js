@@ -25,6 +25,7 @@ import { prettyModel } from "../src/ui/harness/lib/families.js";
 import { stubDocument } from "./helpers/dom-stub.js";
 import { startApp, fakeUpstream, anthropicReply, FIXTURES } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** The smudge filter that holds a copy's checkout at a gate (`bigRepo`). */
 const GATE = join(FIXTURES, "gate-smudge.mjs");
@@ -472,7 +473,7 @@ describe("copies of a repository, one checkout at a time", () => {
     git(dir, "commit", "-qm", "init");
     const kept = join(dirname(String(await taskWorktreePath(dir, "x"))), CHECKOUT_FILE);
     const slash = (/** @type {string} */ p) => p.replaceAll("\\", "/");
-    git(dir, "config", "filter.gate.smudge", `"${slash(process.execPath)}" "${slash(GATE)}" "${slash(marks)}" "${slash(kept)}"`);
+    git(dir, "config", "filter.gate.smudge", `"${slash(NODE)}" "${slash(GATE)}" "${slash(marks)}" "${slash(kept)}"`);
     return {
       dir,
       head: git(dir, "rev-parse", "HEAD"),

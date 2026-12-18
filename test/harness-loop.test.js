@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeUpstream, anthropicReply, startApp, FAKE_ACP_AGENT } from "./helpers/app.js";
 import { shownName } from "../src/ui/harness/composer/model.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** @type {string} */ let root;
 /** @type {any} */ let up;
@@ -28,7 +29,7 @@ before(async () => {
     configure: (cfg) => {
       cfg.upstreams = [
         { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
-        { id: "acp", name: "acp", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_LOG: acpLog }, cwdDefault: root, permissions: "allow-all" } },
+        { id: "acp", name: "acp", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_LOG: acpLog }, cwdDefault: root, permissions: "allow-all" } },
       ];
       cfg.routes = [
         { match: "m-*", upstream: "m", upstreamModel: "{model}", enabled: true },

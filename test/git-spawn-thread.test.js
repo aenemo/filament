@@ -16,6 +16,7 @@ import { pathToFileURL } from "node:url";
 import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { git } from "../src/adapters/git/snapshot.js";
 import { createSpawnPool, SPAWN_CHANNEL } from "../src/adapters/git/spawn-pool.js";
+import { NODE, SELF, selfEnv } from "./helpers/runtime.js";
 
 /** The code of the warning that names a process a stopped thread left running (`SPAWN_LEFT`). */
 const SPAWN_LEFT = "FILAMENT_SPAWN_LEFT";
@@ -170,7 +171,7 @@ test("a stop is answered once its process has exited, never at the stop: one rea
     let came = () => {};
     const started = new Promise((r) => (came = () => r(undefined)));
     const on = (/** @type {any} */ m) => {
-      if (m.event === "start" && m.file === process.execPath) {
+      if (m.event === "start" && m.file === NODE) {
         pid = m.pid;
         came();
       } else if (m.event === "exit") exited.set(m.pid, performance.now());
@@ -178,7 +179,7 @@ test("a stop is answered once its process has exited, never at the stop: one rea
     subscribe(SPAWN_CHANNEL, on);
     try {
       const stop = new AbortController();
-      const call = pool.execFile(process.execPath, ["-e", script], { timeout: 60_000, windowsHide: true, encoding: "buffer" }, { signal: stop.signal, input });
+      const call = pool.execFile(NODE, ["-e", script], { timeout: 60_000, windowsHide: true, encoding: "buffer" }, { signal: stop.signal, input });
       await started;
       await new Promise((r) => setTimeout(r, 300));
       stop.abort();
@@ -311,7 +312,7 @@ test("the threads keep no process alive with nothing under way, keep it alive wh
   // The process ends the moment it has its answer, its threads with it, as a command-line run does.
   const script = `const { git } = await import(${JSON.stringify(url)}); const r = await git(["hash-object", "--stdin"], { cwd: ${JSON.stringify(dir)}, input: "hello\\n" }); process.stdout.write(r.out + "\\n", () => process.exit(0));`;
   for (let i = 0; i < 6; i++) {
-    const p = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 30_000, windowsHide: true });
+    const p = spawnSync(SELF, ["--input-type=module", "-e", script], { env: selfEnv(), encoding: "utf8", timeout: 30_000, windowsHide: true });
     assert.deepEqual([p.signal, p.status, p.stdout.trim()], [null, 0, HELLO]);
     assert.deepEqual(readdirSync(tmpdir()).filter((n) => n.startsWith(`filament-spawn-${p.pid}-`)), [], "no file of its calls is left");
   }

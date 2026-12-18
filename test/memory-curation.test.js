@@ -13,6 +13,7 @@ import { confidenceOf, DOSSIER_SECTIONS, DOSSIER_UNUSED_SESSIONS } from "../src/
 import { memoryCommand } from "../src/app/commands/mem.js";
 import { world, memoryLines } from "./fixtures/memory-world.mjs";
 import { fileURLToPath } from "node:url";
+import { NODE } from "./helpers/runtime.js";
 
 const DAY = 86_400_000;
 
@@ -1117,7 +1118,7 @@ test("nothing is looked up while the engine makes its vectors again, nor with an
   });
   const fake = fileURLToPath(new URL("./fixtures/fake-sidecar.mjs", import.meta.url));
   await inFolder(async (dir) => {
-    const engine = { command: process.execPath, args: [fake], env: { FAKE_SIDECAR_EMBEDDINGS: "0", FAKE_SIDECAR_STATE: join(dir, "state.json") } };
+    const engine = { command: NODE, args: [fake], env: { FAKE_SIDECAR_EMBEDDINGS: "0", FAKE_SIDECAR_STATE: join(dir, "state.json") } };
     await world({ models: { summarizer: "judge" }, callModel: scripted({}), engine }, async (w) => {
       const { projectId, learned } = await project(w);
       const a = await learned("convention", MONEY);

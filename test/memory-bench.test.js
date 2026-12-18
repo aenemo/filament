@@ -9,6 +9,7 @@ import { Archive } from "../src/services/memory/archive.js";
 import { messageHash } from "../src/services/memory/brain.js";
 import { projectIdOf } from "../src/core/project-id.js";
 import { benchBrain, replay } from "../scripts/memory-bench.mjs";
+import { NODE } from "./helpers/runtime.js";
 
 const BENCH = fileURLToPath(new URL("../scripts/memory-bench.mjs", import.meta.url));
 const FACT = "The staging server runs in eu-west-2 behind the api-gateway.";
@@ -61,7 +62,7 @@ test("the replay bench's brain is on: a seeded archive's session replays with wh
     ["good — now let's look at how we deploy it", "Sure — where do you want to start?"],
   ]);
   try {
-    const r = spawnSync(process.execPath, [BENCH, "--data-dir", dir], { encoding: "utf8" });
+    const r = spawnSync(NODE, [BENCH, "--data-dir", dir], { encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /1 sessions, 2 turns, engine off/);
     const t = totals(r.stdout);

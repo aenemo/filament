@@ -21,6 +21,7 @@ import { weighingRefusal } from "../src/app/agent-tools.js";
 import { FORK_REFUSALS, WEIGH_REFUSALS } from "../src/app/agent/tools.js";
 import { CODER_STEER_FORK_NOTE, coderForkPrompt, coderSteerGate, readVerdict } from "../src/app/agent/steer-fork.js";
 import { STEER_FORK_NOTE, STEER_FORK_VERDICTS } from "../src/app/agent/subagents.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 
@@ -127,7 +128,7 @@ describe("a fork of Claude's session weighs the person's note while it works (k1
     shim = await startApp({
       configure: (cfg) => {
         const env = { FAKE_ACP_CLAUDE: "1", FAKE_ACP_CALLS: calls, FAKE_ACP_SEEN: seen, FAKE_ACP_QUEUE_GATE: gates, FAKE_ACP_SESSION_CAPS: "resume,close,fork,delete", FAKE_ACP_PRE_HOOK: "1", FAKE_ACP_WEIGH_GATE: weighGate, FAKE_ACP_FORK_HOOKS_LOST: hooksLost };
-        cfg.upstreams = [{ id: "cc", name: "cc", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env, cwdDefault: folder, permissions: "allow-all", hints: false } }];
+        cfg.upstreams = [{ id: "cc", name: "cc", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env, cwdDefault: folder, permissions: "allow-all", hints: false } }];
         cfg.routes = [{ match: "cc/*", upstream: "cc", upstreamModel: "{1}", enabled: true }];
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
       },
@@ -442,7 +443,7 @@ describe("a fork of Codex's thread weighs the person's note while it works (k16,
     shim = await startApp({
       configure: (cfg) => {
         const env = { FAKE_CODEX_CALLS: logs.calls, FAKE_CODEX_SEEN: logs.seen, FAKE_CODEX_TICK_DIR: ticks, FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_TIERS: "1" };
-        cfg.upstreams = [{ id: "codex", name: "Codex", type: "codex", acp: { command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env, cwdDefault: folder, permissions: "allow-all" } }];
+        cfg.upstreams = [{ id: "codex", name: "Codex", type: "codex", acp: { command: NODE, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env, cwdDefault: folder, permissions: "allow-all" } }];
         cfg.routes = [{ match: "codex/*", upstream: "codex", upstreamModel: "{1}", enabled: true }];
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
       },

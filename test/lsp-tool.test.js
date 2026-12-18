@@ -23,6 +23,7 @@ import { roundRows } from "../src/ui/harness/conversation/tools/render.js";
 import { stubDocument } from "./helpers/dom-stub.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-lsp.mjs", import.meta.url));
 /** @type {string[]} */
@@ -40,7 +41,7 @@ const folder = () => {
   return d;
 };
 /** The fake server as yours, with knobs in its environment. @param {Record<string, string>} [env] @returns {import("../src/adapters/lsp/servers.js").LspEntry} */
-const fakeEntry = (env = {}) => ({ name: "fake", from: "yours", on: true, spec: { name: "fake", command: process.execPath, args: [FAKE], env, languages: { ".js": "javascript" } } });
+const fakeEntry = (env = {}) => ({ name: "fake", from: "yours", on: true, spec: { name: "fake", command: NODE, args: [FAKE], env, languages: { ".js": "javascript" } } });
 
 describe("asked of a place, a file, the project", () => {
   /** @type {string} */
@@ -292,7 +293,7 @@ describe("in a whole turn", () => {
   const told = () => readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
 
   test("the chat's own server answers in read-only; a worker's, in its worktree, closes with its run; the chat's with Filament", async () => {
-    const settings = { lsp: { servers: [{ name: "fake", command: process.execPath, args: [FAKE, `--log=${log}`], extensionToLanguage: { ".js": "javascript" } }] } };
+    const settings = { lsp: { servers: [{ name: "fake", command: NODE, args: [FAKE, `--log=${log}`], extensionToLanguage: { ".js": "javascript" } }] } };
     const make = async (/** @type {any} */ s) => {
       const r = await shim.api("/api/sessions", { method: "POST", body: { cwd: root, model: "agent/brain-model", preset: "plain", settings: s } });
       if (r.status !== 200) assert.fail(`HTTP ${r.status}: ${await r.text()}`);

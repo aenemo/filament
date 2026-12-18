@@ -19,6 +19,7 @@ import { keepPlace, placeOf, readPlaces } from "../desktop/lib/window-state.js";
 import { trayRows, trayTip } from "../desktop/lib/tray.js";
 import { createLog, serverTail } from "../desktop/lib/log.js";
 import { defaultConfig } from "../src/config.js";
+import { SELF, selfEnv } from "./helpers/runtime.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const fresh = () => mkdtempSync(join(tmpdir(), "filament-desktop-"));
@@ -771,7 +772,7 @@ describe("Filament as the app runs it", () => {
   /** @param {string} dir @param {Record<string, string>} env @returns {Promise<{ code: number | null, out: string }>} */
   const run = (dir, env, { until = /inbound key/ } = {}) =>
     new Promise((resolve) => {
-      const c = spawn(process.execPath, [join(ROOT, "bin", "filament.js"), "--data-dir", dir, "--port", "0"], { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+      const c = spawn(SELF, [join(ROOT, "bin", "filament.js"), "--data-dir", dir, "--port", "0"], { env: selfEnv({ ...process.env, ...env }), stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
       let out = "";
       const take = (/** @type {Buffer} */ d) => {
         out += d;

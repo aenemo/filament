@@ -28,7 +28,7 @@ import { here } from "../src/cli/update.js";
 import { SERVER_FEED, isNewer, serverAsset, serverTarball, shaIn } from "../src/services/updates.js";
 import { readStoreFile } from "../src/services/store-files.js";
 import { removeDirs, until } from "./helpers/wait.js";
-import { IN_THE_APP, ON_NODE } from "./helpers/runtime.js";
+import { IN_THE_APP, ON_NODE, NODE } from "./helpers/runtime.js";
 
 const WIN = process.platform === "win32";
 
@@ -225,7 +225,7 @@ describe("filament update, on a server installed by install.sh", () => {
     process.env.PATH = [bin, String(was.PATH || "")].join(delimiter);
     delete process.env.FILAMENT_MACHINE;
     Object.assign(process.env, { FAKE_SYSTEMD: stateFile, FAKE_SYSTEMD_CALLS: callsFile, FAKE_CURRENT: join(base, "current") });
-    tools.spawn = /** @type {any} */ ((/** @type {string} */ file, /** @type {string[]} */ args, /** @type {any} */ o) => spawn(process.execPath, [fake, basename(file), ...args], o));
+    tools.spawn = /** @type {any} */ ((/** @type {string} */ file, /** @type {string[]} */ args, /** @type {any} */ o) => spawn(NODE, [fake, basename(file), ...args], o));
     here.glibc = () => "2.35";
   });
   afterEach(async () => {
@@ -823,7 +823,7 @@ describe("filament update, on a server installed by install.sh", () => {
     let ending = null;
     stopping = () => {
       // Its process ends a moment after its stop, holding the start lock until then.
-      ending = spawn(process.execPath, ["-e", "setTimeout(() => {}, 1500)"], { stdio: "ignore" });
+      ending = spawn(NODE, ["-e", "setTimeout(() => {}, 1500)"], { stdio: "ignore" });
       writeFileSync(join(data, "filament.lock"), JSON.stringify({ pid: ending.pid, startedAt: Date.now() }));
     };
     try {
@@ -1336,7 +1336,7 @@ describe("filament update, on a server installed by install.sh", () => {
     installed(["1.1.0"], "1.1.0");
     running();
     // A process that ran and ended, and one that runs: the one this test runs under.
-    const ended = spawnSync(process.execPath, ["-e", ""], { windowsHide: true }).pid;
+    const ended = spawnSync(NODE, ["-e", ""], { windowsHide: true }).pid;
     const left = `current.new-${ended}`;
     const theirs = `current.new-${process.ppid}`;
     for (const n of [left, theirs]) symlinkSync(WIN ? join(base, "1.1.0") : "1.1.0", join(base, n), "junction");

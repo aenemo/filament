@@ -17,6 +17,7 @@ import { CHECKED, STEP_WORDS, checkProgram } from "../src/adapters/agents/vet/ch
 import { pinLacks } from "../src/adapters/agents/vet/codex-schema.js";
 import { CODEX_SCHEMA } from "../src/adapters/agents/codex/schema-pin.js";
 import { HELD, anthropicStandIn, geminiStandIn, responsesStandIn, stubMcpServer } from "../src/adapters/agents/vet/stand-ins.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/fake-model-agent.mjs", import.meta.url));
 
@@ -25,7 +26,7 @@ const FIXTURE = fileURLToPath(new URL("./fixtures/fake-model-agent.mjs", import.
  * @param {string} [what] @param {{ id?: string, version?: string, says?: string, signal?: AbortSignal }} [o]
  */
 const checked = (what = "", { id = "claude-code", version = "1.0.0", says = version, signal } = {}) =>
-  checkProgram({ id, command: process.execPath, args: [FIXTURE, "--version", says, ...(what ? ["--break", what] : [])], version, signal, timeoutMs: 60_000 });
+  checkProgram({ id, command: NODE, args: [FIXTURE, "--version", says, ...(what ? ["--break", what] : [])], version, signal, timeoutMs: 60_000 });
 
 /** The check's rooms in the system's temporary folder. */
 const rooms = () => readdirSync(tmpdir()).filter((n) => n.startsWith("filament-check-"));
@@ -86,7 +87,7 @@ describe("a program's offline check", () => {
     const older = await checked("idles", { version: "0.105.0" });
     assert.equal(older.ok, true, `before 0.106.0 Filament hands no setting, so the step isn't taken: ${JSON.stringify(older)}`);
     // The check's own time runs out first here, as the step waits a minute for the other session's compaction.
-    const unseen = await checkProgram({ id: "claude-code", command: process.execPath, args: [FIXTURE, "--version", "1.0.0", "--break", "unidle"], version: "1.0.0", timeoutMs: 12_000 });
+    const unseen = await checkProgram({ id: "claude-code", command: NODE, args: [FIXTURE, "--version", "1.0.0", "--break", "unidle"], version: "1.0.0", timeoutMs: 12_000 });
     assert.equal(unseen.ok, false);
     if (!unseen.ok) assert.deepEqual([unseen.step, unseen.slow], ["idle", true], unseen.why);
   });
@@ -109,14 +110,14 @@ describe("a program's offline check", () => {
     const before = new Set(rooms());
     const stop = new AbortController();
     setTimeout(() => stop.abort(new Error("Filament stops")), 300);
-    const silent = checkProgram({ id: "claude-code", command: process.execPath, args: ["-e", "setTimeout(() => {}, 60000)"], version: "1.0.0", signal: stop.signal });
+    const silent = checkProgram({ id: "claude-code", command: NODE, args: ["-e", "setTimeout(() => {}, 60000)"], version: "1.0.0", signal: stop.signal });
     await assert.rejects(silent, /Filament stops/);
     assert.deepEqual(rooms().filter((n) => !before.has(n)), []);
   });
 
   test("a program that never answers fails at its start once the check's time runs out", async () => {
     // (fails before: yes — as above)
-    const r = await checkProgram({ id: "claude-code", command: process.execPath, args: ["-e", "setTimeout(() => {}, 60000)"], version: "1.0.0", timeoutMs: 1500 });
+    const r = await checkProgram({ id: "claude-code", command: NODE, args: ["-e", "setTimeout(() => {}, 60000)"], version: "1.0.0", timeoutMs: 1500 });
     assert.equal(r.ok, false);
     if (!r.ok) {
       assert.equal(r.step, "start");
@@ -137,7 +138,7 @@ describe("a program's offline check", () => {
     );
     let pid = 0;
     try {
-      const r = await checkProgram({ id: "codex", command: process.execPath, args: [program, pidFile], version: "1.0.0", timeoutMs: 10_000 });
+      const r = await checkProgram({ id: "codex", command: NODE, args: [program, pidFile], version: "1.0.0", timeoutMs: 10_000 });
       assert.equal(r.ok, false);
       if (!r.ok) assert.deepEqual([r.step, r.slow], ["protocol", true], r.why);
       pid = Number(readFileSync(pidFile, "utf8"));

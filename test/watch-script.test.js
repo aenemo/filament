@@ -25,6 +25,7 @@ import { createPacket } from "../src/app/watchers/packet.js";
 import { TRIGGER_GUIDE, spaceGuide, spaceRun } from "../src/app/agent/space.js";
 import { startApp, fakeUpstream } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** @type {string[]} */
 const made = [];
@@ -798,7 +799,7 @@ describe("over a real program", () => {
   };
 
   test("a node child that prints two lines and exits: heard through the real source and store, its end no trouble", async () => {
-    const r = real({ "scripts/two.mjs": 'console.log(JSON.stringify({ id: "a1", summary: "first", body: "more than its line" }));\nconsole.log("second line");\n' }, { kind: "script", command: [process.execPath, "scripts/two.mjs"], everyMin: 5 });
+    const r = real({ "scripts/two.mjs": 'console.log(JSON.stringify({ id: "a1", summary: "first", body: "more than its line" }));\nconsole.log("second line");\n' }, { kind: "script", command: [NODE, "scripts/two.mjs"], everyMin: 5 });
     try {
       assert.deepEqual(Object.keys(r.w().script?.pins || {}), ["scripts/two.mjs"]);
       r.watch.sync();
@@ -841,7 +842,7 @@ describe("over a real program", () => {
         "scripts/tree.mjs":
           'import { spawn } from "node:child_process";\nconst child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });\nconsole.log(JSON.stringify({ summary: "started", body: `${process.pid} ${child.pid}` }));\nsetInterval(() => {}, 1000);\n',
       },
-      { kind: "script", command: [process.execPath, "scripts/tree.mjs"] },
+      { kind: "script", command: [NODE, "scripts/tree.mjs"] },
     );
     /** @type {number[]} */
     let pids = [];
@@ -948,7 +949,7 @@ describe("in a real Filament: the server's own wiring", () => {
     assert.ok(project, "the chat is of a project");
     const spaces = app.spaces;
     spaces.make(project);
-    const f = routineFields({ title: "Mentions", text: "Tell me.", trigger: { kind: "script", command: [process.execPath, "scripts/two.mjs"], everyMin: 5 }, wakes: "you" }, { create: true });
+    const f = routineFields({ title: "Mentions", text: "Tell me.", trigger: { kind: "script", command: [NODE, "scripts/two.mjs"], everyMin: 5 }, wakes: "you" }, { create: true });
     assert.ok(f.ok, JSON.stringify(f));
     const w = spaces.routinePropose(project, f.fields, { chain: chat, byName: "Lead", model: "agent/brain-model", nameOf: () => "Lead" });
     const at = `/api/space/${encodeURIComponent(project)}`;
@@ -957,7 +958,7 @@ describe("in a real Filament: the server's own wiring", () => {
     const row = async () => (await (await shim.api(at)).json()).runs.routines.find((/** @type {any} */ x) => x.id === w.id);
     // Proposed: its sheet names what a Switch on would approve, and nothing runs.
     const sheet = (await row()).words.script;
-    assert.deepEqual([sheet.command, sheet.files, sheet.runs], [[process.execPath, "scripts/two.mjs"], ["scripts/two.mjs"], RUNS_AS]);
+    assert.deepEqual([sheet.command, sheet.files, sheet.runs], [[NODE, "scripts/two.mjs"], ["scripts/two.mjs"], RUNS_AS]);
     assert.equal(watcher().script, undefined);
     // The press is of what its sheet read: the seal of those files goes back with it (watch-sheet.test.js).
     const { seal } = await (await shim.api(`${at}/routines/${encodeURIComponent(w.id)}/script`)).json();

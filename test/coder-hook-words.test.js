@@ -14,6 +14,7 @@ import { peekShellExits, tellLater } from "../src/adapters/tools/hands.js";
 import { FAKE_ACP_AGENT, parseSse, startApp } from "./helpers/app.js";
 import { callsIn, hookedIn, queuedIn } from "./helpers/fake-calls.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 describe("Filament's words reach Claude with its hooks (k3)", () => {
   /** @type {Awaited<ReturnType<typeof startApp>>} */
@@ -32,7 +33,7 @@ describe("Filament's words reach Claude with its hooks (k3)", () => {
     shim = await startApp({
       configure: (cfg) => {
         const env = { FAKE_ACP_CLAUDE: "1", FAKE_ACP_CALLS: calls, FAKE_ACP_QUEUE_GATE: gates };
-        cfg.upstreams = [{ id: "cc", name: "cc", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env, cwdDefault: folder, permissions: "allow-all", hints: false } }];
+        cfg.upstreams = [{ id: "cc", name: "cc", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env, cwdDefault: folder, permissions: "allow-all", hints: false } }];
         cfg.routes = [{ match: "cc/*", upstream: "cc", upstreamModel: "{1}", enabled: true }];
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
       },

@@ -18,6 +18,7 @@ import { createAgentTools } from "../src/app/agent-tools.js";
 import { serverInstructions } from "../src/http/mcp.js";
 import { FAKE_ACP_AGENT, anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
 import { removeDirs, scaledMs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 after(async () => {
   await disposeBackgroundShells();
@@ -427,7 +428,7 @@ describe("a sub-agent's turn and the background tasks Claude left running (the o
   /** @type {AcpBridge} */
   let bridge;
   /** Claude's adapter, its cycle after the turn FAKE_ACP_WAKE_MS on: the task ends then. @param {number} wakeMs */
-  const up = (wakeMs) => ({ id: `claude-${wakeMs}`, name: "Claude Code", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_WAKE_MS: String(wakeMs) }, cwdDefault: root, permissions: "allow-all", hints: false } });
+  const up = (wakeMs) => ({ id: `claude-${wakeMs}`, name: "Claude Code", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_WAKE_MS: String(wakeMs) }, cwdDefault: root, permissions: "allow-all", hints: false } });
   /**
    * A sub-agent's turn: no chat, its tasks held `heldMs`; `text` the prompt (Claude's Monitor left running, by default).
    * @param {number} wakeMs @param {number} heldMs @param {{ signal?: AbortSignal, text?: string, onEvent?: (ev: any) => void }} [o]
@@ -518,7 +519,7 @@ describe("through the app", () => {
       memory: true,
       configure: (cfg, { dataDir }) => {
         // `cli` as Claude's adapter is (FAKE_ACP_CLAUDE): its sub-agents run on it.
-        const CLI = { id: "cli", name: "cli", type: "acp", enabled: true, acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(logs, "calls.jsonl"), FAKE_ACP_LOG: join(logs, "prompts.jsonl"), FAKE_ACP_CLAUDE: "1", FAKE_ACP_MCP_CAPS: "http", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" } };
+        const CLI = { id: "cli", name: "cli", type: "acp", enabled: true, acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(logs, "calls.jsonl"), FAKE_ACP_LOG: join(logs, "prompts.jsonl"), FAKE_ACP_CLAUDE: "1", FAKE_ACP_MCP_CAPS: "http", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" } };
         // `gated`: so, Claude's task ending once the test says (`~wake-monitorlate`).
         const GATED = { ...CLI, id: "gated", name: "gated", acp: { ...CLI.acp, env: { ...CLI.acp.env, FAKE_ACP_WAKE_GATE: gate } } };
         cfg.upstreams = [{ id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true, pricing: { "m-1": { input: 1, output: 1, contextTokens: 200000 } } }, CLI, GATED];

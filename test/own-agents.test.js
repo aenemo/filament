@@ -16,6 +16,7 @@ import { COPILOT_HELD, COPILOT_HELD_FOR, heldAtStart, heldOpened, heldUnknownSai
 import { acpSessionSwitches } from "../src/adapters/agents/acp/toolset.js";
 import { removeDirs } from "./helpers/wait.js";
 import { copyFakeAcp } from "./helpers/app.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
 const lines = (/** @type {string} */ f) => (existsSync(f) ? readFileSync(f, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
@@ -33,7 +34,7 @@ const fakeIn = (dir) => {
   return (name) => {
     if (win) writeFileSync(join(dir, `${name}.cmd`), `@"%~dp0\\node.exe" "%dp0%\\fake-acp-agent.mjs" %*\r\n`);
     else {
-      writeFileSync(join(dir, name), `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "$@"\n`);
+      writeFileSync(join(dir, name), `#!/bin/sh\nexec "${NODE}" "${FAKE}" "$@"\n`);
       chmodSync(join(dir, name), 0o755);
     }
     return win ? join(dir, `${name}.cmd`) : join(dir, name);

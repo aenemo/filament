@@ -17,6 +17,7 @@ import { SESSION_ENV_FROM, readProfile } from "../src/adapters/agents/acp/profil
 import { confirmedOf } from "../src/core/catalogues.js";
 import { TOOLS_OFF_WORDS, handOffWords } from "../src/core/tools-off.js";
 import { UPDATE_HEAD } from "../src/adapters/agents/context.js";
+import { NODE } from "./helpers/runtime.js";
 
 // The answer an agent gives `initialize`, as far as the profile reads it: Claude's adapter, which takes Filament's
 // session options (`_meta.claudeCode`), or another agent.
@@ -130,9 +131,9 @@ describe("a Claude Code chat with tools switched off", () => {
       configure: (cfg) => {
         const env = { FAKE_ACP_CLAUDE: "1", FAKE_ACP_CLAUDE_VERSION: SESSION_ENV_FROM, FAKE_ACP_CALLS: calls, FAKE_ACP_LOG: prompts, FAKE_ACP_SESSION_CAPS: "resume,close" };
         cfg.upstreams = [
-          { id: "own", name: "own", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env, cwdDefault: projDir, permissions: "allow-all", hints: false } },
+          { id: "own", name: "own", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env, cwdDefault: projDir, permissions: "allow-all", hints: false } },
           // Claude Code in native mode: its own tools off, Filament's file tools in their place.
-          { id: "nat", name: "nat", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { ...env, FAKE_ACP_MCP_CAPS: "http", FAKE_ACP_SEEN: seen }, cwdDefault: projDir, permissions: "allow-all", hints: false, clientBridge: "native", nativeTools: true } },
+          { id: "nat", name: "nat", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { ...env, FAKE_ACP_MCP_CAPS: "http", FAKE_ACP_SEEN: seen }, cwdDefault: projDir, permissions: "allow-all", hints: false, clientBridge: "native", nativeTools: true } },
         ];
         cfg.routes = [
           { match: "own/*", upstream: "own", upstreamModel: "{1}", enabled: true },

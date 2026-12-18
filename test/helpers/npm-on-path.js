@@ -5,6 +5,7 @@
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { NODE } from "./runtime.js";
 
 const FAKE_NPM = fileURLToPath(new URL("../fixtures/fake-npm.mjs", import.meta.url));
 /** The variables it sets, and those a test of npm's failures sets. */
@@ -21,7 +22,7 @@ export function npmOnPath(root) {
   writeFileSync(join(bin, "npm.mjs"), `import ${JSON.stringify(pathToFileURL(FAKE_NPM).href)};\n`);
   if (process.platform === "win32") writeFileSync(join(bin, "npm.cmd"), `@ECHO off\r\nnode "%dp0%\\npm.mjs" %*\r\n`);
   else {
-    writeFileSync(join(bin, "npm"), `#!/bin/sh\nexec "${process.execPath}" "${join(bin, "npm.mjs")}" "$@"\n`);
+    writeFileSync(join(bin, "npm"), `#!/bin/sh\nexec "${NODE}" "${join(bin, "npm.mjs")}" "$@"\n`);
     chmodSync(join(bin, "npm"), 0o755);
   }
   /** @type {Record<string, string | undefined>} */

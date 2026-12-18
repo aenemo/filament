@@ -15,6 +15,7 @@ import { createApp } from "../src/server.js";
 import { defaultConfig } from "../src/config.js";
 import { thrashWords, classifyFailure } from "../src/adapters/agents/acp/failures.js";
 import { houseAuth } from "../src/services/house.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
 const SAID = "Autocompact is thrashing: the context refilled to the limit within 3 turns of the previous compact, 3 times in a row. A file being read or a tool output is likely too large for the context window. Try reading in smaller chunks, or use /clear to start fresh.";
@@ -58,7 +59,7 @@ describe("a coding agent's compaction that keeps refilling, through the app", ()
     cfg.observability.logFile = "";
     cfg.memory.enabled = false;
     cfg.upstreams = [
-      { id: "thrasher", name: "Thrasher", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_FAIL_SAID: SAID }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
+      { id: "thrasher", name: "Thrasher", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_FAIL_SAID: SAID }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
     ];
     cfg.routes = [{ match: "thrasher/*", upstream: "thrasher", upstreamModel: "{1}", format: "auto" }];
     writeFileSync(join(dataDir, "config.json"), JSON.stringify(cfg));

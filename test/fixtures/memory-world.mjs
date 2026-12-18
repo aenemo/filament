@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { MemoryService } from "../../src/memory-service.js";
 import { memoryRoutes } from "../../src/http/admin/memory.js";
 import { createRouter } from "../../src/http/router.js";
+import { NODE } from "../helpers/runtime.js";
 
 const FAKE = fileURLToPath(new URL("./fake-sidecar.mjs", import.meta.url));
 const CC_UA = { "user-agent": "claude-cli/2.1.258 (external, cli)" };
@@ -45,7 +46,7 @@ export async function world({ engineRows = [], cwd = "C:\\evals", models = {}, c
   if (callModel) svc.callModel = callModel;
   // The service's own stand-in hook: it builds and starts the fake engine exactly as it would the real one (the fence
   // on start included), and the brain and the learner share it.
-  const hook = JSON.stringify(engine || { command: process.execPath, args: [FAKE], env: { FAKE_SIDECAR_STATE: state, FAKE_SIDECAR_LOG: opsLog, FAKE_SIDECAR_FAIL_FILE: failFile, FAKE_SIDECAR_NEAR_FILE: nearFile } });
+  const hook = JSON.stringify(engine || { command: NODE, args: [FAKE], env: { FAKE_SIDECAR_STATE: state, FAKE_SIDECAR_LOG: opsLog, FAKE_SIDECAR_FAIL_FILE: failFile, FAKE_SIDECAR_NEAR_FILE: nearFile } });
   process.env.FILAMENT_MEMORY_SIDECAR = hook;
   try {
     svc.start();

@@ -21,6 +21,7 @@ import { SHELL } from "../src/adapters/tools/shell.js";
 import { createAgentPermits } from "../src/app/agent-permits.js";
 import { redactorOf } from "../src/core/redact.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FAKE = pathToFileURL(join(HERE, "fixtures", "fake-cursor-sdk.mjs")).href;
@@ -135,7 +136,7 @@ test("a name the loaded SDK does not know is left out, said on the turn's record
 // agent whatever the switch said, and a list of what is off left on every tool it did not name: generateImage,
 // applyAgentDiff, whatever the SDK adds)
 test("a chat stricter than Auto keeps Cursor to its tools that read and plan, no sub-agents of its own, none of the person's MCP servers; Auto gives them", async () => {
-  const servers = { acp: { mcpServers: [{ name: "notes", command: process.execPath, args: ["notes.js"] }] } };
+  const servers = { acp: { mcpServers: [{ name: "notes", command: NODE, args: ["notes.js"] }] } };
   const board = [{ name: "board", url: "http://127.0.0.1:9/mcp" }];
   const c = chatOn("strict-tools", servers);
   try {
@@ -177,7 +178,7 @@ test("a chat stricter than Auto keeps Cursor to its tools that read and plan, no
 // (fails before: yes — a chat stricter than Auto gave Cursor none of the person's servers, though Filament's door could
 // judge each call of theirs: s6 g-others)
 test("where Filament's MCP door gives the chat's servers, a chat stricter than Auto gives them too, each call judged there; one not at the door is still held", async () => {
-  const servers = { acp: { mcpServers: [{ name: "notes", command: process.execPath, args: ["notes.js"] }] } };
+  const servers = { acp: { mcpServers: [{ name: "notes", command: NODE, args: ["notes.js"] }] } };
   const base = "http://127.0.0.1:9";
   const board = [{ name: "board", url: `${base}${CONNECTOR_PATH}door-chat/board/sig` }];
   const c = chatOn("strict-door", servers);

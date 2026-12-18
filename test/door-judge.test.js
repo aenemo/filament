@@ -17,9 +17,10 @@ import { connectMcp } from "../src/adapters/tools/mcp-client.js";
 import { CONNECTOR_PATH, TurnBridge, withJudged } from "../src/adapters/agents/turn-bridge.js";
 import { createAgentPermits } from "../src/app/agent-permits.js";
 import { removeDirs } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** The stand-in server: `write_note` writes <name>.txt in its folder, `echo` reads only; its resources, a note and a picture. */
-const SERVER = { name: "stand", command: process.execPath, args: [fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url)), "--resources"] };
+const SERVER = { name: "stand", command: NODE, args: [fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url)), "--resources"] };
 
 /**
  * The door behind an HTTP server of its own, giving the chat "chat-j" the stand-in server, its calls judged by `bridge`

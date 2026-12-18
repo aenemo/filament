@@ -27,6 +27,7 @@ import { anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
 import { besideIn } from "./helpers/fake-calls.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { startOAuthMcp, pressAllow } from "./helpers/oauth-mcp-fake.js";
+import { NODE } from "./helpers/runtime.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FAKE = join(HERE, "fixtures", "fake-acp-agent.mjs");
@@ -277,7 +278,7 @@ describe("end to end: Filament's own agent and a coding agent's session (OC-38 t
   /** What the stdio server was sent, and the secret of its env it read as it was. */
   const filesLog = join(root, "files-log.jsonl");
   /** The chat's servers: a real stdio server, and one over HTTP no one answers at. */
-  const FILES = { name: "files", command: process.execPath, args: [MCP_FIXTURE], env: { TOKEN: "s3cret-env", FIXTURE_FLAG: "s3cret-flag", MCP_FIXTURE_LOG: filesLog, MCP_FIXTURE_ECHO: "FAKE_ACP_SESSION_CAPS" } };
+  const FILES = { name: "files", command: NODE, args: [MCP_FIXTURE], env: { TOKEN: "s3cret-env", FIXTURE_FLAG: "s3cret-flag", MCP_FIXTURE_LOG: filesLog, MCP_FIXTURE_ECHO: "FAKE_ACP_SESSION_CAPS" } };
   const WEB = { name: "web", url: "http://127.0.0.1:9/mcp", headers: { Authorization: "Bearer s3cret-header" } };
   before(async () => {
     for (const d of [projDir, added]) mkdirSync(d);
@@ -285,7 +286,7 @@ describe("end to end: Filament's own agent and a coding agent's session (OC-38 t
     writeFileSync(join(added, "note.md"), "the added note\n");
     up = await fakeUpstream(async (call) => brain(call));
     /** @param {Record<string, string>} env */
-    const acp = (env) => ({ command: process.execPath, args: [FAKE], env, cwdDefault: projDir, permissions: "allow-all", hints: false });
+    const acp = (env) => ({ command: NODE, args: [FAKE], env, cwdDefault: projDir, permissions: "allow-all", hints: false });
     shim = await startApp({
       memory: true,
       configure: (cfg) => {
@@ -644,7 +645,7 @@ describe("Codex and Cursor's SDK, each given the chat's servers and folders its 
   test("Codex: a config key for each server, its upstream's and the chat's; the folders said, not given; a changed list opens the thread again", async () => {
     const calls = join(dir, "cx.jsonl");
     const bridge = new CodexBridge({ log: () => {}, stateFile: join(dir, "codex-sessions.json") });
-    const up = { id: "cx", name: "cx", type: "codex", acp: { command: process.execPath, args: [join(HERE, "fixtures", "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: calls }, cwdDefault: dir, permissions: "allow-all", mcpServers: [{ name: "git", command: "git-mcp" }] } };
+    const up = { id: "cx", name: "cx", type: "codex", acp: { command: NODE, args: [join(HERE, "fixtures", "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: calls }, cwdDefault: dir, permissions: "allow-all", mcpServers: [{ name: "git", command: "git-mcp" }] } };
     const heard = (/** @type {string} */ method) => lines(calls).filter((m) => m.method === method);
     /** A harness chat's turn, its context lifted as the agent path lifts it (app/acp-turn.js). @param {string} text @param {any} toolsAt */
     const run = (text, toolsAt) => bridge.run({ upstream: up, modelId: "gpt-6-astra", format: "anthropic", body: body(text), context: agentContext({ format: "anthropic", body: body(text), graph: false }), conversationId: "chat", onEvent: () => {}, toolsAt: { chain: "c1", turn: "t1", ...toolsAt } });

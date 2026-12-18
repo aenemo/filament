@@ -33,6 +33,7 @@ import { createAgentTools } from "../src/app/agent-tools.js";
 import { routineFixWords } from "../src/ui/harness/lib/space-view.js";
 import { startApp, fakeUpstream, anthropicReply, FAKE_ACP_AGENT } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const RUNS_SERVER = fileURLToPath(new URL("./fixtures/mcp-runs-server.mjs", import.meta.url));
 /** @type {string[]} */
@@ -101,7 +102,7 @@ function worldOf() {
   /** @type {string[]} */
   const asked = [];
   const connection = createConnectionWatch({ store: spaces, heard, ask: async (_p, t) => (asked.push(t.tool), { ok: true, out: "[]" }), now });
-  const spec = { name: "ci", command: process.execPath, args: [RUNS_SERVER] };
+  const spec = { name: "ci", command: NODE, args: [RUNS_SERVER] };
   /** @type {Record<string, any>} */
   const servers = { ci: { ok: true, spec, cwd: root }, off: { ok: false, error: "off is switched off for this project (Library › Plugins & Connectors)" } };
   const tools = createSpaceTools({ serverFor: (p, n) => (p === "p1" && servers[n]) || { ok: false, error: `${n} is no MCP server of this project's chats (Library › Plugins & Connectors, for all chats or this project)` } });
@@ -870,7 +871,7 @@ describe("on a real Filament, a coding agent: it proposes the supervisor over Fi
     shim = await startApp({
       memory: true,
       configure: (/** @type {any} */ cfg) => {
-        cfg.upstreams = [{ id: "coder", name: "coder", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: {}, cwdDefault: root, permissions: "allow-all", hints: false } }];
+        cfg.upstreams = [{ id: "coder", name: "coder", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: {}, cwdDefault: root, permissions: "allow-all", hints: false } }];
         cfg.routes = [{ match: "coder/*", upstream: "coder", upstreamModel: "{1}", enabled: true }];
         cfg.memory.autopilot = { enabled: false };
         cfg.memory.capture = { turns: true, learn: false };

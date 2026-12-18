@@ -16,6 +16,7 @@ import { UPDATE_HEAD } from "../src/adapters/agents/context.js";
 import { agentOwnContext } from "../src/core/catalogues.js";
 import { clockOf } from "../src/app/agent/environment.js";
 import { startApp, fakeUpstream, anthropicReply, FIXTURES } from "./helpers/app.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE_ACP = join(FIXTURES, "fake-acp-agent.mjs");
 
@@ -254,7 +255,7 @@ describe("the date changed, on a coding agent whose own program never says it", 
       memory: true,
       overrides: { today: () => day },
       configure: (cfg) => {
-        cfg.upstreams = [{ id: "plainacp", name: "plainacp", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP], env: { FAKE_ACP_LOG: log }, cwdDefault: root, permissions: "allow-all", hints: false } }];
+        cfg.upstreams = [{ id: "plainacp", name: "plainacp", type: "acp", acp: { command: NODE, args: [FAKE_ACP], env: { FAKE_ACP_LOG: log }, cwdDefault: root, permissions: "allow-all", hints: false } }];
         cfg.routes = [{ match: "plainacp/*", upstream: "plainacp", upstreamModel: "{1}", enabled: true }];
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
         cfg.memory.engine = { ...(cfg.memory.engine || {}), autoInstall: false };
@@ -327,7 +328,7 @@ describe("the day by this machine's clock, where no test fixes it", () => {
       memory: true,
       environment: null,
       configure: (cfg) => {
-        cfg.upstreams = [{ id: "plainacp", name: "plainacp", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP], env: { FAKE_ACP_LOG: log }, cwdDefault: root, permissions: "allow-all", hints: false } }];
+        cfg.upstreams = [{ id: "plainacp", name: "plainacp", type: "acp", acp: { command: NODE, args: [FAKE_ACP], env: { FAKE_ACP_LOG: log }, cwdDefault: root, permissions: "allow-all", hints: false } }];
         cfg.routes = [{ match: "plainacp/*", upstream: "plainacp", upstreamModel: "{1}", enabled: true }];
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
         cfg.memory.engine = { ...(cfg.memory.engine || {}), autoInstall: false };

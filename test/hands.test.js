@@ -11,6 +11,7 @@ import { takeShellExits, shellNow } from "../src/adapters/tools/hands.js";
 import { inFileTurn } from "../src/adapters/tools/file-turn.js";
 import { until } from "./helpers/wait.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { SELF, selfEnv } from "./helpers/runtime.js";
 
 const root = mkdtempSync(join(tmpdir(), "filament-hands-"));
 test.after(() => {
@@ -49,7 +50,7 @@ test("sandbox: a path on a drive that is not there is refused at once, by the ro
   const calls = [[root, `${gone}:\\x.txt`, {}], [root, `${gone}:\\notes\\x.txt`, { reads: [`${gone}:\\notes`] }]];
   const script = `import { resolveInside } from ${JSON.stringify(new URL("../src/adapters/tools/fs-fence.js", import.meta.url).href)};
 console.log(JSON.stringify(${JSON.stringify(calls)}.map(([root, p, o]) => { try { return resolveInside(root, p, o); } catch (e) { return e.message; } })));`;
-  const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 20_000 });
+  const r = spawnSync(SELF, ["--input-type=module", "-e", script], { env: selfEnv(), encoding: "utf8", timeout: 20_000 });
   assert.equal(r.error, undefined, "it answered within 20 s");
   assert.deepEqual(JSON.parse(r.stdout), [`"${gone}:\\x.txt" resolves outside the allowed task folder`, `"${gone}:\\notes\\x.txt" is on a drive or share that is not there`]);
 });

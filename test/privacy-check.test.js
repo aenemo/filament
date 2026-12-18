@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync, execFileSync } from "node:child_process";
 import { addedLines, blockedPushes, hitsIn, termsFrom, termsPath, withBlock } from "../scripts/privacy-check.mjs";
+import { NODE } from "./helpers/runtime.js";
 
 test("the terms: one per line, blank lines and comments left out", () => {
   assert.deepEqual(termsFrom("# who\nAcme Corp\n\n  box-7  \r\n#x\n"), ["Acme Corp", "box-7"]);
@@ -84,7 +85,7 @@ test("--push reads the clone's blocked roots and its history, and exits 1 only f
     git(["commit", "-q", "--allow-empty", "--no-verify", "-m", "public root"]);
     const publicTip = git(["rev-parse", "public"]);
     const push = (/** @type {string} */ sha) =>
-      spawnSync(process.execPath, [script, "--push"], { cwd: dir, input: `refs/heads/x ${sha} refs/heads/x ${"0".repeat(40)}\n`, encoding: "utf8" });
+      spawnSync(NODE, [script, "--push"], { cwd: dir, input: `refs/heads/x ${sha} refs/heads/x ${"0".repeat(40)}\n`, encoding: "utf8" });
     assert.equal(push(oldTip).status, 0, "no blocked root configured: the push goes");
     git(["config", "--add", "privacy.blockedRoot", oldRoot]);
     const stopped = push(oldTip);

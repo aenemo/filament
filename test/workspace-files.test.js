@@ -18,6 +18,7 @@ import { parsePorcelainV2, statusOf, diffOf, logOf, branchesOf } from "../src/ad
 import { folderVerdict, newFolderRefusal, underRoots } from "../src/app/agent/turn.js";
 import { startApp } from "./helpers/app.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { SELF, selfEnv } from "./helpers/runtime.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 /** @param {string} cwd @param {string[]} args */
@@ -301,7 +302,7 @@ describe("the workspace adapter", () => {
       const url = new URL("../src/adapters/tools/workspace.js", import.meta.url).href;
       const script = `const { searchNames } = await import(${JSON.stringify(url)}); try { await searchNames(${JSON.stringify(broken)}, "ignored"); process.stdout.write("listed"); } catch (e) { process.stdout.write(String(e?.message || e)); }`;
       const pathKey = Object.keys(process.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
-      const said = execFileSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", env: { ...process.env, [pathKey]: nowhere }, windowsHide: true });
+      const said = execFileSync(SELF, ["--input-type=module", "-e", script], { encoding: "utf8", env: selfEnv({ ...process.env, [pathKey]: nowhere }), windowsHide: true });
       assert.equal(said, "git is not installed or not on PATH — a git repository's files are listed by git alone, which leaves out what .gitignore hides");
     } finally {
       process.env.PATH = path;

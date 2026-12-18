@@ -18,6 +18,7 @@ import { AcpBridge } from "../src/adapters/agents/acp/bridge.js";
 import { CodexBridge } from "../src/adapters/agents/codex/bridge.js";
 import { CursorSdkBridge } from "../src/adapters/agents/cursor-sdk.js";
 import { fakeUpstream, FAKE_ACP_AGENT, FIXTURES } from "./helpers/app.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** @typedef {import("../src/core/ports.js").Destination} Destination */
 
@@ -227,7 +228,7 @@ describe("Destination contract: an ACP agent", () => {
       id: "fakeacp",
       type: "acp",
       acp: {
-        command: process.execPath,
+        command: NODE,
         args: [FAKE_ACP_AGENT],
         env: {},
         cwdDefault: dir,
@@ -238,7 +239,7 @@ describe("Destination contract: an ACP agent", () => {
     const { models } = await contract(dest, { id: "fakeacp", type: "acp" });
     assert.deepEqual(models.names, ["fake-a", "fake-b"], "the models the fake agent offers in session/new");
     assert.equal(dest.label, "ACP agent");
-    assert.equal(dest.transport, `acp://${process.execPath}`);
+    assert.equal(dest.transport, `acp://${NODE}`);
     agentContract(dest);
   });
 });
@@ -259,13 +260,13 @@ describe("Destination contract: Codex", () => {
     const upstream = {
       id: "fakecodex",
       type: "codex",
-      acp: { command: process.execPath, args: [FAKE_CODEX], env: {}, cwdDefault: dir, permissions: "allow-all" },
+      acp: { command: NODE, args: [FAKE_CODEX], env: {}, cwdDefault: dir, permissions: "allow-all" },
     };
     const dest = codexDestination(/** @type {any} */ (bridge), upstream);
     const { models } = await contract(dest, { id: "fakecodex", type: "codex" });
     assert.deepEqual(models.names.slice(0, 2), ["gpt-6-astra", "gpt-6-astra-low"], "Codex's models, each with its efforts");
     assert.equal(dest.label, "Codex");
-    assert.equal(dest.transport, `codex://${process.execPath}`);
+    assert.equal(dest.transport, `codex://${NODE}`);
     agentContract(dest);
   });
 });

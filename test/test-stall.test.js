@@ -7,6 +7,7 @@ import { spawn } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { killTree } from "../src/adapters/tools/kill-tree.js";
+import { NODE } from "./helpers/runtime.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /** The grace this run gives a file once its tests ended, short for the test. */
@@ -23,7 +24,7 @@ const runOf = (files) =>
   new Promise((done) => {
     const { NODE_TEST_CONTEXT: _runner, ...env } = process.env;
     const started = Date.now();
-    const run = spawn(process.execPath, [join(ROOT, "scripts", "test.mjs"), ...files], { cwd: ROOT, env: { ...env, FILAMENT_TEST_STALL_MS: String(GRACE_MS) }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    const run = spawn(NODE, [join(ROOT, "scripts", "test.mjs"), ...files], { cwd: ROOT, env: { ...env, FILAMENT_TEST_STALL_MS: String(GRACE_MS) }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     let out = "";
     run.stdout.on("data", (c) => (out += c));
     run.stderr.on("data", (c) => (out += c));

@@ -22,6 +22,7 @@ import { fakeH, textOf } from "./helpers/fake-dom.js";
 import { fmt } from "../src/ui/lib/format.js";
 import { startApp, fakeUpstream, copyFakeAcp } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 describe("a coding agent that picks its model per session (Claude over ACP)", () => {
   /**
@@ -148,10 +149,10 @@ describe("Claude Code given a name typed on its card that it does not list", () 
     if (process.platform === "win32") {
       copyFakeAcp(dir);
       // npm's shim as it is written, which Filament reads to run the script with a node of its own (`shimScript`).
-      writeFileSync(join(dir, "claude-agent-acp.cmd"), `@ECHO off\r\nSET dp0=%~dp0\r\n"${process.execPath}" "%dp0%\\fake-acp-agent.mjs" %*\r\n`);
+      writeFileSync(join(dir, "claude-agent-acp.cmd"), `@ECHO off\r\nSET dp0=%~dp0\r\n"${NODE}" "%dp0%\\fake-acp-agent.mjs" %*\r\n`);
       command = join(dir, "claude-agent-acp.cmd");
     } else {
-      writeFileSync(join(dir, "claude-agent-acp"), `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "$@"\n`);
+      writeFileSync(join(dir, "claude-agent-acp"), `#!/bin/sh\nexec "${NODE}" "${FAKE}" "$@"\n`);
       chmodSync(join(dir, "claude-agent-acp"), 0o755);
       command = join(dir, "claude-agent-acp");
     }
@@ -172,7 +173,7 @@ describe("Claude Code given a name typed on its card that it does not list", () 
       name: "Claude Code",
       type: "acp",
       models,
-      acp: { command: cmd, args: cmd === process.execPath ? [FAKE] : [], env: { FAKE_ACP_CONFIG: "1", FAKE_ACP_ALLOW_LOAD: "1", FAKE_ACP_SETTINGS: "1", ...env }, home, cwdDefault: dir, permissions: "allow-all", modelSelection: "session" },
+      acp: { command: cmd, args: cmd === NODE ? [FAKE] : [], env: { FAKE_ACP_CONFIG: "1", FAKE_ACP_ALLOW_LOAD: "1", FAKE_ACP_SETTINGS: "1", ...env }, home, cwdDefault: dir, permissions: "allow-all", modelSelection: "session" },
     };
   };
   /** The models a turn's steps switched its session to. @type {string[]} */
@@ -281,7 +282,7 @@ describe("Claude Code given a name typed on its card that it does not list", () 
       await b.listModels(listed, { force: true });
       assert.equal(notOffered(await turn(b, listed, "sonnet")), undefined);
       assert.deepEqual(b.processInfo(listed.id)?.models, ["default"]);
-      const other = card({}, ["claude-fable-5-2[1m]"], process.execPath);
+      const other = card({}, ["claude-fable-5-2[1m]"], NODE);
       assert.equal(notOffered(await turn(b, other, "claude-fable-5-2[1m]"))?.typed, true);
       assert.deepEqual(b.processInfo(other.id)?.models, ["default"]);
     } finally {

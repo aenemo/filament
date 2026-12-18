@@ -19,6 +19,7 @@ import { removeDirs } from "./helpers/wait.js";
 import { PROMPT } from "../src/app/agent/prompt.js";
 import { CODER_EDITS_TEXT } from "../src/app/agent-context.js";
 import { agentOwnContext, agentOwnInstructions, agentServedAsk } from "../src/core/catalogues.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE_ACP = join(FIXTURES, "fake-acp-agent.mjs");
 const FAKE_CODEX = join(FIXTURES, "fake-codex-app-server.mjs");
@@ -48,7 +49,7 @@ describe("care with actions and the environment for an agent whose own program l
       writeFileSync(join(dir, `${name}.cmd`), `@"%~dp0\\node.exe" "%dp0%\\fake-acp-agent.mjs" %*\r\n`);
       return join(dir, `${name}.cmd`);
     }
-    writeFileSync(join(dir, name), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_ACP}" "$@"\n`);
+    writeFileSync(join(dir, name), `#!/bin/sh\nexec "${NODE}" "${FAKE_ACP}" "$@"\n`);
     chmodSync(join(dir, name), 0o755);
     return join(dir, name);
   };
@@ -76,7 +77,7 @@ describe("care with actions and the environment for an agent whose own program l
     writeFileSync(join(glmDir, "CLAUDE.md"), "claude rules\n");
     const claudeProgram = programNamed("claude-agent-acp");
     upstreams = [
-      { id: "cx", name: "Codex", type: "codex", acp: { command: process.execPath, args: [FAKE_CODEX], env: { FAKE_CODEX_CALLS: logs.codex, FAKE_CODEX_HOOKS: "0" }, cwdDefault: projDir, permissions: "allow-all" } },
+      { id: "cx", name: "Codex", type: "codex", acp: { command: NODE, args: [FAKE_CODEX], env: { FAKE_CODEX_CALLS: logs.codex, FAKE_CODEX_HOOKS: "0" }, cwdDefault: projDir, permissions: "allow-all" } },
       { id: "agycli", name: "Antigravity", type: "acp", acp: { command: programNamed("agy"), args: [], env: { FAKE_ACP_AGY: "1", FAKE_ACP_SEEN: logs.agy }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
       { id: "claude", name: "Claude", type: "acp", acp: { command: claudeProgram, args: [], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_SEEN: logs.claude }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
       // Claude Code in native mode: its own tools off, Filament's file tools in their place.

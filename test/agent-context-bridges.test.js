@@ -32,6 +32,7 @@ import { McpToolServer } from "../src/http/mcp.js";
 import { ADDED_GONE, ADDED_WORDS } from "../src/core/added-folders.js";
 import { READ_ONLY_LIFTED_WORDS, READ_ONLY_TEXT } from "../src/core/mode-words.js";
 import { goalBlockText, newGoal, rewriteGoal } from "../src/services/memory/goal.js";
+import { NODE } from "./helpers/runtime.js";
 
 const quiet = () => {};
 const MCP_BASE = "http://127.0.0.1:9";
@@ -77,7 +78,7 @@ const programNamed = (root, name) => {
     writeFileSync(join(at, `${name}.cmd`), `@"%~dp0\\node.exe" "%dp0%\\fake-acp-agent.mjs" %*\r\n`);
     return join(at, `${name}.cmd`);
   }
-  writeFileSync(join(at, name), `#!/bin/sh\nexec "${process.execPath}" "${join(FIXTURES, "fake-acp-agent.mjs")}" "$@"\n`);
+  writeFileSync(join(at, name), `#!/bin/sh\nexec "${NODE}" "${join(FIXTURES, "fake-acp-agent.mjs")}" "$@"\n`);
   chmodSync(join(at, name), 0o755);
   return join(at, name);
 };
@@ -163,7 +164,7 @@ describe("an ACP agent (AC4-1, AC4-4, AC4-5)", () => {
     id,
     name: id,
     type: "acp",
-    acp: { command: process.execPath, args: [join(FIXTURES, "fake-acp-agent.mjs")], env: { FAKE_ACP_CALLS: join(dir, `${id}-calls.jsonl`), FAKE_ACP_LOG: join(dir, `${id}-prompts.jsonl`), ...env }, cwdDefault: dir, permissions: "allow-all" },
+    acp: { command: NODE, args: [join(FIXTURES, "fake-acp-agent.mjs")], env: { FAKE_ACP_CALLS: join(dir, `${id}-calls.jsonl`), FAKE_ACP_LOG: join(dir, `${id}-prompts.jsonl`), ...env }, cwdDefault: dir, permissions: "allow-all" },
   });
   /** @param {any} up @param {string} text @param {any} [o] @param {boolean} [graph] */
   async function turn(up, text, o = {}, graph = false) {
@@ -772,7 +773,7 @@ describe("Codex (AC4-1, AC4-2, AC4-4, AC4-5)", () => {
     id,
     name: id,
     type: "codex",
-    acp: { command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: join(dir, `${id}.jsonl`), ...env }, cwdDefault: dir, permissions: "allow-all" },
+    acp: { command: NODE, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: join(dir, `${id}.jsonl`), ...env }, cwdDefault: dir, permissions: "allow-all" },
   });
   /** @param {string} id @param {string} method */
   const heard = (id, method) => lines(join(dir, `${id}.jsonl`)).filter((m) => m.method === method);

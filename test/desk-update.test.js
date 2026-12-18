@@ -15,6 +15,7 @@ import { updateRoutes } from "../src/http/admin/update.js";
 import { SSH_UPDATE_MS, createUpdateThere, updatePs, updateScript } from "../desktop/lib/update-there.js";
 import { runSsh } from "../desktop/lib/ssh-exec.js";
 import { removeDirs } from "./helpers/wait.js";
+import { NODE, SELF, selfEnv } from "./helpers/runtime.js";
 
 const WIN = process.platform === "win32";
 const made = /** @type {string[]} */ ([]);
@@ -159,7 +160,7 @@ describe("this Filament updated on request", () => {
     /** @type {[string, string[]][]} */
     const launched = [];
     // An update under way: a process that runs.
-    const busy = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    const busy = spawn(NODE, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
     try {
       const u = createSelfUpdate({ dataDir: data, supervisor: "service", root: () => dir, run: f.run, now: () => 1_000, launch: (file, args) => (launched.push([file, args]), Number(busy.pid)) });
       assert.deepEqual(u.can(), { can: true, why: null, version: "1.0.0" }, "no systemd-run asked for");
@@ -191,7 +192,7 @@ describe("this Filament updated on request", () => {
     const f = fakeRun();
     /** @type {[string, string[]][]} */
     const launched = [];
-    const busy = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    const busy = spawn(NODE, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
     try {
       const u = createSelfUpdate({ dataDir: data, supervisor: "service", root: () => dir, run: f.run, now: () => 1_000, launch: (file, args) => (launched.push([file, args]), Number(busy.pid)) });
       const both = await Promise.allSettled([u.start("1.1.0"), u.start("1.1.0")]);
@@ -244,12 +245,12 @@ describe("this Filament updated on request", () => {
   test("a Windows host's update runner: the command after its file run, its answer kept beside it — what it printed, its words, its exit code; a program that is none, said", () => {
     const d = folder();
     const last = join(d, "last");
-    const r = spawnSync(process.execPath, ["-e", UPDATE_RUNNER, last, process.execPath, "-e", 'console.log(JSON.stringify({ result: "updated" })); console.error("its words"); process.exit(3)'], { encoding: "utf8" });
+    const r = spawnSync(SELF, ["-e", UPDATE_RUNNER, last, NODE, "-e", 'console.log(JSON.stringify({ result: "updated" })); console.error("its words"); process.exit(3)'], { env: selfEnv(), encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(JSON.parse(readFileSync(`${last}.json`, "utf8")), { result: "updated" });
     assert.equal(readFileSync(`${last}.log`, "utf8").trim(), "its words");
     assert.equal(readFileSync(`${last}.code`, "utf8"), "3");
-    const none = spawnSync(process.execPath, ["-e", UPDATE_RUNNER, last, join(d, "no-such-program.exe")], { encoding: "utf8" });
+    const none = spawnSync(SELF, ["-e", UPDATE_RUNNER, last, join(d, "no-such-program.exe")], { env: selfEnv(), encoding: "utf8" });
     assert.equal(none.status, 0, none.stderr);
     assert.match(readFileSync(`${last}.log`, "utf8"), /ENOENT/);
     assert.equal(readFileSync(`${last}.code`, "utf8"), "1");
@@ -326,7 +327,7 @@ describe("this Filament updated on request", () => {
     const at = join(folder(), "a $HOME ${PATH} $$ b", "last");
     mkdirSync(dirname(at));
     // As systemd hands it on: its `$` expansion taken back.
-    const words = systemdExpands(["-c", UPDATE_SCRIPT, "sh", at, process.execPath, "-e", "console.log('{\"result\":\"updated\"}'); console.error('said'); process.exit(3)"].map(unexpanded), SYSTEMD_ENV);
+    const words = systemdExpands(["-c", UPDATE_SCRIPT, "sh", at, NODE, "-e", "console.log('{\"result\":\"updated\"}'); console.error('said'); process.exit(3)"].map(unexpanded), SYSTEMD_ENV);
     const p = spawnSync("sh", words, { encoding: "utf8" });
     assert.equal(p.status, 0, p.stderr);
     assert.deepEqual([readFileSync(`${at}.json`, "utf8"), readFileSync(`${at}.log`, "utf8"), readFileSync(`${at}.code`, "utf8").trim()], ['{"result":"updated"}\n', "said\n", "3"]);
@@ -502,7 +503,7 @@ describe("another machine's Filament updated from the desk", () => {
     const local = folder();
     const bin = join(local, "filament", "current", "bin");
     mkdirSync(bin, { recursive: true });
-    writeFileSync(join(bin, "filament.cmd"), `@echo off\r\n"${process.execPath}" "%~dp0fake.cjs" %*\r\nexit /b %ERRORLEVEL%\r\n`);
+    writeFileSync(join(bin, "filament.cmd"), `@echo off\r\n"${NODE}" "%~dp0fake.cjs" %*\r\nexit /b %ERRORLEVEL%\r\n`);
     writeFileSync(
       join(bin, "fake.cjs"),
       [

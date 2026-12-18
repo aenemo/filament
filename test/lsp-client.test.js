@@ -12,10 +12,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { frameMessage, frameReader, pathOfUri, startLsp, uriOf } from "../src/adapters/lsp/client.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-lsp.mjs", import.meta.url));
 /** The fake server's spec, its log and its knobs in its environment. @param {string} log @param {Record<string, string>} [env] */
-const specOf = (log, env = {}) => ({ name: "fake", command: process.execPath, args: [FAKE], env: { FAKE_LSP_LOG: log, ...env }, languages: { ".js": "javascript" }, settings: { "fake.lint": { on: true } } });
+const specOf = (log, env = {}) => ({ name: "fake", command: NODE, args: [FAKE], env: { FAKE_LSP_LOG: log, ...env }, languages: { ".js": "javascript" }, settings: { "fake.lint": { on: true } } });
 /** What the fake server was told and answered, in order. @param {string} log */
 const told = (log) => {
   try {

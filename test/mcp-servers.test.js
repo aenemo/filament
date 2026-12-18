@@ -25,6 +25,7 @@ import { sessionRoutes } from "../src/http/admin/sessions.js";
 import { memoryRoutes } from "../src/http/admin/memory.js";
 import { createRouter } from "../src/http/router.js";
 import { SessionWriters } from "../src/services/session-writers.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url));
 // Credentials no answer, log or file may ever hold in the clear.
@@ -335,11 +336,11 @@ describe("Test in words (HC-7 to HC-11)", () => {
 
   // (fails before: #31 — the page showed the program’s stderr, which may contain private values)
   test("a real program: Test names the exit but keeps stderr in the client, and a missing program says where it looked", async () => {
-    const ended = { name: "fx", command: process.execPath, args: [FIXTURE, "--stderr", "--crash"] };
+    const ended = { name: "fx", command: NODE, args: [FIXTURE, "--stderr", "--crash"] };
     const e1 = await connectMcp(ended, { cwd: dir, timeoutMs: 10_000 }).then(() => null, (e) => e);
     assert.ok(e1, "the program ended");
     assert.equal(e1.data.output, "fixture: hello from stderr");
-    assert.deepEqual(testWords(e1, ended), { words: `${basename(process.execPath)} exited (code 3)` });
+    assert.deepEqual(testWords(e1, ended), { words: `${basename(NODE)} exited (code 3)` });
     const missing = { name: "fx", command: "filament-no-such-program-hs1" };
     const e2 = await connectMcp(missing, { cwd: dir, timeoutMs: 10_000 }).then(() => null, (e) => e);
     assert.deepEqual(testWords(e2, missing), { words: "filament-no-such-program-hs1 was not found on this computer's PATH" });

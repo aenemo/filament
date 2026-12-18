@@ -17,6 +17,7 @@ import { safeEnv } from "../src/adapters/tools/hands.js";
 import { connectMcp } from "../src/adapters/tools/mcp-client.js";
 import { programSpawn, terminalSpawn, withEnv } from "../src/adapters/tools/shell.js";
 import { removeDirs } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const WIN = process.platform === "win32";
 const ONLY_WIN = { skip: !WIN && "cmd.exe is Windows'" };
@@ -59,7 +60,7 @@ test("a batch file started in a folder that holds a node.cmd runs the PATH's nod
 test("the batch file's exit code is its own: an `exit /b`, and its last command's", ONLY_WIN, () => {
   const { proj, bin, env } = planted();
   writeFileSync(join(bin, "zzfilamentexit.cmd"), "@echo off\r\nexit /b 7\r\n");
-  writeFileSync(join(bin, "zzfilamentlast.cmd"), `@echo off\r\n"${process.execPath}" -e "process.exit(3)"\r\n`);
+  writeFileSync(join(bin, "zzfilamentlast.cmd"), `@echo off\r\n"${NODE}" -e "process.exit(3)"\r\n`);
   assert.equal(start(programSpawn("zzfilamentexit", [], { cwd: proj, env }), { cwd: proj, env }).status, 7);
   assert.equal(start(programSpawn("zzfilamentlast", [], { cwd: proj, env }), { cwd: proj, env }).status, 3);
 });

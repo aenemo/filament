@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createSpawnPool, SPAWN_CHANNEL } from "../src/adapters/git/spawn-pool.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** The code of the warning that names a process a stopped thread left running (`SPAWN_LEFT`). */
 const SPAWN_LEFT = "FILAMENT_SPAWN_LEFT";
@@ -321,7 +322,7 @@ test("a thread that starts removes the calls' files a process that no longer run
   const dir = repo();
   // An id no process has (Windows' are multiples of four, and none runs this high), and one that runs.
   const gone = 999_999_996;
-  const live = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore", windowsHide: true });
+  const live = spawn(NODE, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore", windowsHide: true });
   const name = (/** @type {number} */ pid, /** @type {string} */ s) => join(tmpdir(), `filament-spawn-${pid}-1-1.${s}`);
   const left = [name(gone, "stdout"), name(gone, "stderr")];
   const kept = name(Number(live.pid), "stdout");

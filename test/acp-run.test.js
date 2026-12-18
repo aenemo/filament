@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { startApp, parseSse } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
 const FAKE_SDK = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-cursor-sdk.mjs")).href;
@@ -51,7 +52,7 @@ describe("a coding agent's turn as a run (HarnessV3-ACP AC1)", () => {
     mkdirSync(join(held, ".claude"), { recursive: true });
     writeFileSync(join(held, ".claude", "settings.json"), JSON.stringify({ disableAllHooks: true }));
     /** @param {Record<string, string>} env */
-    const acp = (env) => ({ command: process.execPath, args: [FAKE], env: { FAKE_ACP_CLAUDE: "1", ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false });
+    const acp = (env) => ({ command: NODE, args: [FAKE], env: { FAKE_ACP_CLAUDE: "1", ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false });
     process.env.FAKE_SDK_LOG = logs.sdk;
     shim = await startApp({
       memory: true,
@@ -83,9 +84,9 @@ describe("a coding agent's turn as a run (HarnessV3-ACP AC1)", () => {
           { id: "textual", name: "textual", type: "acp", acp: { ...acp({}), thoughts: "text" } },
           { id: "hinted", name: "hinted", type: "acp", acp: { ...acp({}), hints: true } },
           // Cursor's ACP server: none of Claude's marks.
-          { id: "cursoracp", name: "cursoracp", type: "acp", acp: { command: process.execPath, args: [FAKE], env: {}, cwdDefault: projDir, permissions: "allow-all", hints: false } },
+          { id: "cursoracp", name: "cursoracp", type: "acp", acp: { command: NODE, args: [FAKE], env: {}, cwdDefault: projDir, permissions: "allow-all", hints: false } },
           // The same, whose turns a test holds at its gates, and whose sessions open again in a new process.
-          { id: "cursorshared", name: "cursorshared", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_HOLD_GATE: holdGate, FAKE_ACP_ALLOW_LOAD: "1" }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
+          { id: "cursorshared", name: "cursorshared", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_HOLD_GATE: holdGate, FAKE_ACP_ALLOW_LOAD: "1" }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
         ];
         cfg.routes = [
           { match: "claude/*", upstream: "claude", upstreamModel: "{1}", enabled: true },

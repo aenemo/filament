@@ -21,6 +21,7 @@ import { createAgentTurns } from "../src/app/agent-inbox.js";
 import { createSpaceStore } from "../src/services/spaces.js";
 import { FAKE_ACP_AGENT, FIXTURES, startApp } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** JSON lines of a file, oldest first. @param {string} file */
 const lines = (file) => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
@@ -58,7 +59,7 @@ describe("Claude Code over ACP, through the app", () => {
       configure: (cfg, { dataDir }) => {
         // `cli` as Claude's adapter is: it takes MCP over HTTP and opens a session again (session/resume).
         const env = { FAKE_ACP_CALLS: join(logs, "calls.jsonl"), FAKE_ACP_LOG: join(logs, "prompts.jsonl"), FAKE_ACP_CLAUDE: "1", FAKE_ACP_MCP_CAPS: "http", FAKE_ACP_SESSION_CAPS: "resume,close" };
-        cfg.upstreams = [{ id: "cli", name: "cli", type: "acp", enabled: true, acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" } }];
+        cfg.upstreams = [{ id: "cli", name: "cli", type: "acp", enabled: true, acp: { command: NODE, args: [FAKE_ACP_AGENT], env, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" } }];
         cfg.routes = [{ match: "coder-*", upstream: "cli", upstreamModel: "{model}", enabled: true }];
         cfg.agentLoop = { enabled: true, permissions: "edit", roots: [folder], readerModel: "" };
         cfg.memory.autopilot = { enabled: false };
@@ -171,7 +172,7 @@ describe("Codex and Cursor's SDK", () => {
   test("Codex: its Space made, switched off or deleted between two messages opens the thread again at a new address; the Space as it was leaves it as it is", async () => {
     const bridge = new CodexBridge({ log: () => {}, stateFile: join(dir, "codex-sessions.json") });
     bridge.agentTools = tools;
-    const up = { id: "cx", name: "cx", type: "codex", acp: { command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: join(dir, "cx.jsonl") }, cwdDefault: dir, permissions: "allow-all" } };
+    const up = { id: "cx", name: "cx", type: "codex", acp: { command: NODE, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: join(dir, "cx.jsonl") }, cwdDefault: dir, permissions: "allow-all" } };
     const heard = (/** @type {string} */ method) => lines(join(dir, "cx.jsonl")).filter((m) => m.method === method);
     /** The address of Filament's server each open gave the thread, oldest first. */
     const tokens = () => [...heard("thread/start"), ...heard("thread/resume")].map((m) => String(m.params.config["mcp_servers.filament"].url).split("/").pop() || "");

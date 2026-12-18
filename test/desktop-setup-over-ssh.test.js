@@ -13,6 +13,7 @@ import { createServer } from "node:http";
 import { spawn as spawnChild, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { NODE } from "./helpers/runtime.js";
 
 const ALIAS = "me@box";
 const ID = "m-box";
@@ -755,7 +756,7 @@ test("a Windows host, its scripts run by a real Windows PowerShell: every step d
     mkdirSync(local);
     mkdirSync(kit);
     writeFileSync(state, JSON.stringify({ installed: false, codes: 0, agents: [{ id: "claude-code", name: "Claude Code", state: "ready", signedIn: "me" }], settings: { "server.lan.enabled": "false", "server.tailscale.serve": "false", "memory.enabled": "false" } }));
-    writeFileSync(join(kit, "filament.cmd"), `@echo off\r\n"${process.execPath}" "%~dp0fake.cjs" %*\r\nexit /b %ERRORLEVEL%\r\n`);
+    writeFileSync(join(kit, "filament.cmd"), `@echo off\r\n"${NODE}" "%~dp0fake.cjs" %*\r\nexit /b %ERRORLEVEL%\r\n`);
     writeFileSync(
       join(kit, "fake.cjs"),
       [

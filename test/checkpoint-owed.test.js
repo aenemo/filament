@@ -21,6 +21,7 @@ import { sharedTurn } from "../src/app/sessions/shapes.js";
 import { FAKE_ACP_AGENT, FIXTURES, anthropicReply, fakeUpstream, startApp, copyFakeAcp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { hookedIn } from "./helpers/fake-calls.js";
+import { NODE } from "./helpers/runtime.js";
 
 after(async () => {
   await disposeBackgroundShells();
@@ -54,7 +55,7 @@ const claude = (root, projDir, id, env = {}) => ({
   id,
   name: id,
   type: "acp",
-  acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, `${id}-calls.jsonl`), FAKE_ACP_LOG: join(root, `${id}-prompts.jsonl`), FAKE_ACP_CLAUDE: "1", ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false },
+  acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, `${id}-calls.jsonl`), FAKE_ACP_LOG: join(root, `${id}-prompts.jsonl`), FAKE_ACP_CLAUDE: "1", ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false },
 });
 
 /** What a running app's tests read and send, over `shim` and the folder its agents log under. @param {() => Awaited<ReturnType<typeof startApp>>} app @param {() => string} rootOf @param {() => string} projOf */
@@ -139,7 +140,7 @@ describe("what a checkpoint owes, through the app", () => {
       writeFileSync(join(dir, "cursor-agent.cmd"), `@"%~dp0\\node.exe" "%dp0%\\fake-acp-agent.mjs" %*\r\n`);
       return join(dir, "cursor-agent.cmd");
     }
-    writeFileSync(join(dir, "cursor-agent"), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_ACP_AGENT}" "$@"\n`);
+    writeFileSync(join(dir, "cursor-agent"), `#!/bin/sh\nexec "${NODE}" "${FAKE_ACP_AGENT}" "$@"\n`);
     chmodSync(join(dir, "cursor-agent"), 0o755);
     return join(dir, "cursor-agent");
   };

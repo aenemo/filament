@@ -20,6 +20,7 @@ import { LocalHands } from "../src/local-hands.js";
 import { WIRED_OP_KINDS, DEFAULT_OP_KINDS, NOISY_OP_KINDS } from "../src/ops.js";
 import { createApp } from "../src/server.js";
 import { defaultConfig } from "../src/config.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-sidecar.mjs", import.meta.url));
 
@@ -36,7 +37,7 @@ after(async () => { for (const s of services) { try { await s.shutdown(); } catc
 // A real MemoryService with the fake sidecar as its engine, so remember/recall produce real engine calls.
 const svcWithEngine = () => {
   const prev = process.env.FILAMENT_MEMORY_SIDECAR;
-  process.env.FILAMENT_MEMORY_SIDECAR = JSON.stringify({ command: process.execPath, args: [FAKE], env: {} });
+  process.env.FILAMENT_MEMORY_SIDECAR = JSON.stringify({ command: NODE, args: [FAKE], env: {} });
   const s = new MemoryService({ getConfig: () => ({ memory: { enabled: true, folder: join(dir, "mem-" + Math.random().toString(36).slice(2, 8)) } }), dataDir: dir, log: () => {} });
   const seen = [];
   s.onEngineCallOp = (title, opts) => seen.push({ title, ...(opts || {}) });

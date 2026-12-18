@@ -18,6 +18,7 @@ import { createPluginPlaces } from "../src/app/plugin-places.js";
 import { loadSkills } from "../src/app/agent/skills.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url));
 /** @type {string[]} */
@@ -42,7 +43,7 @@ const put = (path, body) => {
 function pluginAt(dir, log) {
   put(join(dir, ".claude-plugin", "plugin.json"), { name: "fixture", version: "1.0.0", description: "A plugin for tests", userConfig: { flag: { type: "string", title: "Flag", required: true } } });
   copyFileSync(FIXTURE, join(dir, "server.mjs"));
-  put(join(dir, ".mcp.json"), { mcpServers: { notes: { command: process.execPath, args: ["${CLAUDE_PLUGIN_ROOT}/server.mjs"], env: { MCP_FIXTURE_LOG: log, FIXTURE_FLAG: "${user_config.flag}" } } } });
+  put(join(dir, ".mcp.json"), { mcpServers: { notes: { command: NODE, args: ["${CLAUDE_PLUGIN_ROOT}/server.mjs"], env: { MCP_FIXTURE_LOG: log, FIXTURE_FLAG: "${user_config.flag}" } } } });
   put(join(dir, "skills", "greet", "SKILL.md"), "---\nname: greet\ndescription: Greet the developer\n---\nSay hello from the plugin.");
   put(join(dir, "commands", "configure.md"), "---\ndescription: Configure the fixture\n---\nAsk which flag to use, then set it.");
 }
@@ -210,7 +211,7 @@ describe("what a plugin on brings (app)", () => {
     p.setValues("fixture@acme", "project:p1", { flag: "in-p1" });
     got = p.into(doc, { project: "p1", chat: "c1", cwd: "/w/app" });
     const s = got.plugins.mcp.find((/** @type {any} */ m) => m.name === "fixture-notes");
-    assert.deepEqual([s.command, s.args, s.load, s.plugin], [process.execPath, [`${v.root}/server.mjs`], "on-demand", "fixture@acme"], "filled in as written");
+    assert.deepEqual([s.command, s.args, s.load, s.plugin], [NODE, [`${v.root}/server.mjs`], "on-demand", "fixture@acme"], "filled in as written");
     assert.equal(s.env.FIXTURE_FLAG, "in-p1");
     assert.deepEqual([s.env.CLAUDE_PLUGIN_ROOT, s.env.CLAUDE_PLUGIN_DATA, s.env.CLAUDE_PROJECT_DIR, s.env.CLAUDE_PLUGIN_OPTION_FLAG], [v.root, v.data, "/w/app", "in-p1"]);
     assert.equal(p.into(doc, { project: "p2" }).plugins.mcp[1].env.FIXTURE_FLAG, "everywhere");

@@ -22,6 +22,7 @@ import { createPulls } from "../src/app/space-pulls.js";
 import { moveAsk, pullChipWords } from "../src/ui/harness/lib/space-view.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/mcp-issues-server.mjs", import.meta.url));
 /** @type {string[]} */
@@ -449,7 +450,7 @@ describe("end to end over a stand-in Linear", () => {
     const { projectId } = await (await shim.api(`/api/sessions/${encodeURIComponent(chat)}/settings`)).json();
     const base = `/api/space/${encodeURIComponent(projectId)}`;
     assert.equal((await shim.api(base, { method: "POST" })).status, 200);
-    const linear = { name: "linear", command: process.execPath, args: [FIXTURE], env: { MCP_FIXTURE_LOG: log } };
+    const linear = { name: "linear", command: NODE, args: [FIXTURE], env: { MCP_FIXTURE_LOG: log } };
     assert.equal((await shim.api(`/api/projects/${encodeURIComponent(projectId)}/settings`, { method: "POST", body: { patch: { plugins: { mcp: [linear] } } } })).status, 200);
     const presets = (await (await shim.api(`${base}/pulls/presets`)).json()).presets;
     assert.deepEqual(presets.map((/** @type {any} */ p) => p.service), ["linear", "github", "jira", "other"]);

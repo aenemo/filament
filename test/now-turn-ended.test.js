@@ -19,6 +19,7 @@ import { isWakeMessage } from "../src/app/sessions/wake.js";
 import * as nowLib from "../src/ui/harness/lib/now.js";
 import { wakeAgainFact } from "../src/ui/harness/lib/come-back.js";
 import { holdersOf, stretchesOf } from "../src/ui/tray-card.js";
+import { NODE } from "./helpers/runtime.js";
 
 const said = (/** @type {string} */ t) => anthropicReply("", { model: "brain-model", stop: "end_turn", blocks: [{ type: "text", text: t }], usage: { input_tokens: 30, output_tokens: 7 } });
 const lastOf = (/** @type {any} */ call) => call.body?.messages?.at(-1);
@@ -90,7 +91,7 @@ describe("a chat on a coding agent: the turn a report wakes it with hits the 5-h
       configure: (cfg) => {
         // Claude Max's login, whose 5-hour window rejects every prompt that holds the report's mark: the wake's alone.
         const env = { FAKE_ACP_CLAUDE: "1", FAKE_ACP_AUTH: "max", FAKE_ACP_SPENT_ON: "REPORT-LIMIT" };
-        cfg.upstreams = [{ id: "claude", name: "Claude Code", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env, cwdDefault: projDir, permissions: "allow-all", hints: false } }];
+        cfg.upstreams = [{ id: "claude", name: "Claude Code", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env, cwdDefault: projDir, permissions: "allow-all", hints: false } }];
         cfg.routes = [{ match: "claude/*", upstream: "claude", upstreamModel: "{1}", enabled: true }];
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
         cfg.memory.engine = { ...(cfg.memory.engine || {}), autoInstall: false };

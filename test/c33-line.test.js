@@ -14,6 +14,7 @@ import { linePercentOf, usableWindow, LINE_MIN as LOWEST, LINE_MAX as HIGHEST } 
 import { compactPointOf, parseAgentCommand } from "../src/app/commands/acp.js";
 import { LINE_MIN, LINE_MAX } from "../src/ui/harness/widgets/compaction.js";
 import { claudeCompactWindow } from "../src/adapters/agents/acp/toolset.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** JSON lines of a file, oldest first. @param {string} file */
 const lines = (file) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
@@ -60,7 +61,7 @@ describe("`/autocompact` typed in a harness chat on a coding agent", () => {
           id: "claude",
           name: "claude",
           type: "acp",
-          acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, "calls.jsonl"), FAKE_ACP_LOG: join(root, "prompts.jsonl"), FAKE_ACP_CLAUDE: "1", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all" },
+          acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, "calls.jsonl"), FAKE_ACP_LOG: join(root, "prompts.jsonl"), FAKE_ACP_CLAUDE: "1", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all" },
         }];
         cfg.routes = [{ match: "claude/*", upstream: "claude", upstreamModel: "{1}", enabled: true }];
       },

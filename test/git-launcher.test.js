@@ -16,6 +16,7 @@ import { pathToFileURL } from "node:url";
 import { SPAWN_CHANNEL } from "../src/adapters/git/spawn-pool.js";
 import { baseEnv, git, gitProgram } from "../src/adapters/git/snapshot.js";
 import { changedFiles } from "../src/adapters/git/worktree.js";
+import { NODE, SELF, selfEnv } from "./helpers/runtime.js";
 
 /** The launcher the PATH names, and the real git beside it — or null where the PATH's git is not that launcher. */
 const place = (() => {
@@ -145,7 +146,7 @@ test("the real git is given the environment its launcher gives it, variable by v
   const dir = folder("env");
   // Node for the alias, first on the PATH both are given.
   const pathKey = Object.keys(process.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
-  const withNode = `${dirname(process.execPath)};${process.env[pathKey]}`;
+  const withNode = `${dirname(NODE)};${process.env[pathKey]}`;
   const env = { ...baseEnv(), [pathKey]: withNode };
   /** The same name in another spelling. */
   const alt = pathKey === "PATH" ? "Path" : "PATH";
@@ -185,7 +186,7 @@ test("the real git is given the environment its launcher gives it, variable by v
 });
 
 /** What a script prints, run with `env` in a Node process of its own: a process's git is looked for once. @param {string} script @param {Record<string, string | undefined>} env */
-const fresh = (script, env = process.env) => execFileSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", env, windowsHide: true, timeout: 60_000 });
+const fresh = (script, env = process.env) => execFileSync(SELF, ["--input-type=module", "-e", script], { encoding: "utf8", env: selfEnv(env), windowsHide: true, timeout: 60_000 });
 const SNAPSHOT = pathToFileURL(join(import.meta.dirname, "..", "src", "adapters", "git", "snapshot.js")).href;
 const POOL = pathToFileURL(join(import.meta.dirname, "..", "src", "adapters", "git", "spawn-pool.js")).href;
 
@@ -300,6 +301,6 @@ test("a git on the PATH that is not the launcher is started as the PATH names it
   const pathKey = Object.keys(process.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
   // The real git's own folder first: the PATH's git is git itself.
   const env = { ...process.env, [pathKey]: `${join(place?.mingw ?? "", "bin")};${process.env[pathKey]}` };
-  const out = execFileSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", env, windowsHide: true });
+  const out = execFileSync(SELF, ["--input-type=module", "-e", script], { encoding: "utf8", env: selfEnv(env), windowsHide: true });
   assert.equal(out, "git");
 });

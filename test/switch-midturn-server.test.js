@@ -17,6 +17,7 @@ import { createRouter } from "../src/http/router.js";
 import { runsOnOf } from "../src/app/sessions/switch-runs-on.js";
 import { FAKE_ACP_AGENT, copyFakeAcp, startApp } from "./helpers/app.js";
 import { readEvents, removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-switch-"));
 const folder = mkdtempSync(join(dir, "project-"));
@@ -957,7 +958,7 @@ const programNamed = (root, name) => {
     writeFileSync(join(d, `${name}.cmd`), `@"%~dp0\\node.exe" "%dp0%\\fake-acp-agent.mjs" %*\r\n`);
     return join(d, `${name}.cmd`);
   }
-  writeFileSync(join(d, name), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_ACP_AGENT}" "$@"\n`);
+  writeFileSync(join(d, name), `#!/bin/sh\nexec "${NODE}" "${FAKE_ACP_AGENT}" "$@"\n`);
   chmodSync(join(d, name), 0o755);
   return join(d, name);
 };

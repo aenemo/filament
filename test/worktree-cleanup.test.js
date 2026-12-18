@@ -32,6 +32,7 @@ import { copiesOf, copyMeta, copyState } from "./helpers/copies.js";
 import { startApp } from "./helpers/app.js";
 import { until } from "./helpers/wait.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { NODE } from "./helpers/runtime.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 /** @param {string} cwd @param {string[]} args */
@@ -795,7 +796,7 @@ describe("the review of 11-09, part 2", () => {
     const script = join(at, "slow.cjs");
     writeFileSync(script, `require("fs").writeFileSync(process.argv[2], "x");const c=[];process.stdin.on("data",(d)=>c.push(d));process.stdin.on("end",()=>setTimeout(()=>process.stdout.write(Buffer.concat(c)),${ms}));`);
     const fwd = (/** @type {string} */ p) => p.replace(/\\/g, "/");
-    git(dir, "config", "filter.slow.clean", `"${fwd(process.execPath)}" "${fwd(script)}" "${fwd(marker)}"`);
+    git(dir, "config", "filter.slow.clean", `"${fwd(NODE)}" "${fwd(script)}" "${fwd(marker)}"`);
     return { began: () => existsSync(marker) };
   };
 

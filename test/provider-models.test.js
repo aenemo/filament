@@ -20,6 +20,7 @@ import { bindUi, state as runtimeState } from "../src/ui/runtime.js";
 import { upstreams, models as modelsTab } from "../src/ui/pages/destinations.js";
 import { fakeH, textOf } from "./helpers/fake-dom.js";
 import { fmt } from "../src/ui/lib/format.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** @type {any} */
 const state = runtimeState;
@@ -165,7 +166,7 @@ describe("the caps route on an agent upstream (HarnessV3-FixRound decision 26)",
     agentShim = await startApp({
       configure: (cfg) => {
         const fake = new URL("./fixtures/fake-acp-agent.mjs", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
-        cfg.upstreams = [{ id: "cc", name: "Fake agent", type: "acp", enabled: true, acp: { command: process.execPath, args: [fake], permissions: "allow-all", hints: false }, pricing: { "fake-a": { input: 15, output: 75 } } }];
+        cfg.upstreams = [{ id: "cc", name: "Fake agent", type: "acp", enabled: true, acp: { command: NODE, args: [fake], permissions: "allow-all", hints: false }, pricing: { "fake-a": { input: 15, output: 75 } } }];
         cfg.routes = [{ match: "cc/*", upstream: "cc", upstreamModel: "{1}", enabled: true }];
       },
     });

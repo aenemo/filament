@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { ownMade, processMade } from "../src/cli/listening.js";
 import { SUPERVISOR, TASK, argWord, argWords, askStop, logTail, readTaskXml, runRunner, runnerAt, runnerOf, serviceFiles, taskOf, taskXml, unaskStop, writeTaskXml } from "../src/cli/service-task.js";
 import { removeDirs } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** Whether a process runs. @param {number} pid */
 const alive = (pid) => {
@@ -63,7 +64,7 @@ const machine = () => {
     mode: (mode) => writeFileSync(control, mode),
     ac,
     /** The runner, with a short wait between starts. @param {{ port?: number | null, park?: boolean, launch?: () => { command: string, args: string[] } }} [o] */
-    run: (o = {}) => runRunner({ dataDir: data, launch: () => ({ command: process.execPath, args: [script] }), againMs: 50, signal: ac.signal, ...o }),
+    run: (o = {}) => runRunner({ dataDir: data, launch: () => ({ command: NODE, args: [script] }), againMs: 50, signal: ac.signal, ...o }),
     async close() {
       ac.abort();
       const r = await runnerOf(data);
@@ -162,7 +163,7 @@ test("the runner: one that ends as it starts is started less and less often, eac
 
 test("the runner: a stop asked before it starts stands no more (a start is asked for); another runner of the data folder that runs, it leaves alone; its signal ends it", async () => {
   const m = machine();
-  const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  const other = spawn(NODE, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
   try {
     // Asked before this runner's process began.
     askStop(m.data);
@@ -188,7 +189,7 @@ test("the runner: a stop asked before it starts stands no more (a start is asked
 // which filament stop waited on for the stop's limit and then ended)
 test("runner.json, judged by what tells the processes it names from others given their pids since: written before the process under its pid was made, it names no runner, that pid said; its own, surely, its Filament too; one that says neither its runner's making nor when it was written, by its pid alone", async () => {
   const m = machine();
-  const other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  const other = spawn(NODE, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
   try {
     const pid = /** @type {number} */ (other.pid);
     await until(() => alive(pid), "the other started");
@@ -269,7 +270,7 @@ test("the runner: a stop asked as it starts Filament — past its look at the st
         // The stop comes as Filament is started: after the runner looked for one.
         if (!asked) askStop(m.data);
         asked = true;
-        return { command: process.execPath, args: [m.script] };
+        return { command: NODE, args: [m.script] };
       },
     });
     const ended = await Promise.race([done.then(() => true), new Promise((r) => setTimeout(() => r(false), 8000))]);
@@ -310,7 +311,7 @@ test("the runner: of two started at once on one data folder, one runs it and the
         "",
       ].join("\n"),
     );
-    for (let i = 0; i < 2; i++) runners.push(spawn(process.execPath, [runner], { stdio: "ignore" }));
+    for (let i = 0; i < 2; i++) runners.push(spawn(NODE, [runner], { stdio: "ignore" }));
     await until(() => runners.every((c) => existsSync(join(m.dir, `ready-${c.pid}`))), "both runners loaded", 30_000);
     writeFileSync(go, "");
     const exits = runners.map((c) => new Promise((r) => c.once("exit", () => r(c.pid))));

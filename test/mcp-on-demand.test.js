@@ -18,6 +18,7 @@ import { PROMPT, systemPromptFor } from "../src/app/agent/prompt.js";
 import { DOOR_TOOL, MCP_DOOR, doorAnswer, doorCall, doorIndex, resolveTool, unwrapDoor } from "../src/core/mcp-door.js";
 import { cardOf } from "../src/core/tool-vocab.js";
 import { cardRefusals, isLoopTool } from "../src/app/agent/tools.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url));
 const sysTextOf = (/** @type {any} */ b) => (Array.isArray(b.system) ? b.system.map((/** @type {any} */ x) => x?.text ?? "").join("\n") : String(b.system || ""));
@@ -174,7 +175,7 @@ describe("on-demand MCP tools through the loop", () => {
     if (r.status !== 200) assert.fail(`HTTP ${r.status}: ${await r.text()}`);
     return { rid: String(r.headers.get("x-filament-request-id")), json: await r.json() };
   };
-  const NOTES = { name: "notes", command: process.execPath, args: [FIXTURE] };
+  const NOTES = { name: "notes", command: NODE, args: [FIXTURE] };
 
   test("on demand: the request carries the tools' names and the mcp tool, not their definitions; load reads one; a call runs as the tool's own — a read-only one free, another asks, the answer runs it", async () => {
     const id = await create({ plugins: { mcp: [NOTES] } });
@@ -302,7 +303,7 @@ describe("on-demand MCP tools through the loop", () => {
     // Six short tools weigh less than the door's own words: on demand pays for itself on a server of many.
     const few = await firstCall(NOTES);
     assert.ok(few.fixed > core.fixed && few.fixed - core.fixed < 400, `a few on demand ${few.fixed}, in full ${core.fixed}`);
-    const BIG = { name: "big", command: process.execPath, args: [FIXTURE, "--many", "40"] };
+    const BIG = { name: "big", command: NODE, args: [FIXTURE, "--many", "40"] };
     const big = await firstCall({ ...BIG, load: "core" });
     const lazy = await firstCall(BIG);
     assert.equal(big.names.filter((/** @type {string} */ n) => n.startsWith("mcp__big__")).length, 46);

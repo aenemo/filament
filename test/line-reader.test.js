@@ -11,6 +11,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { PassThrough } from "node:stream";
 import { createLineReader } from "../src/core/lines.js";
 import { RpcProcess } from "../src/adapters/agents/agent-process.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** How many characters `fn` had searched for a newline. @param {() => Promise<void> | void} fn */
 const searched = async (fn) => {
@@ -81,7 +82,7 @@ test("a long line in many chunks is searched once and joined once", async () => 
  */
 const onFakeChild = (log = () => {}) => {
   const child = Object.assign(new EventEmitter(), { pid: 0, stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: () => true });
-  const p = new RpcProcess({ command: process.execPath, name: "long", log });
+  const p = new RpcProcess({ command: NODE, name: "long", log });
   const cp = /** @type {any} */ (childProcess);
   const real = cp.spawn;
   cp.spawn = () => child;

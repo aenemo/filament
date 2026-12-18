@@ -26,6 +26,7 @@ import { disposeBackgroundShells, peekShellExits, runningShellsOf, startCommandS
 import { copyState } from "./helpers/copies.js";
 import { conversationKey } from "../src/core/conversation.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { NODE } from "./helpers/runtime.js";
 
 const root = tmpdir();
 /** @type {string[]} */
@@ -640,7 +641,7 @@ describe("a card that runs in its own copy and keeps nothing", () => {
     const copy = await open();
     assert.ok(copy);
     writeFileSync(join(copy.root, "old"), "first exchange");
-    const child = spawn(process.execPath, ["-e", "process.stdin.resume(); console.log('ready')"], { cwd: copy.root, windowsHide: true });
+    const child = spawn(NODE, ["-e", "process.stdin.resume(); console.log('ready')"], { cwd: copy.root, windowsHide: true });
     const exited = once(child, "exit");
     let next;
     try {
@@ -664,7 +665,7 @@ describe("a card that runs in its own copy and keeps nothing", () => {
   test("verification copy cleanup removes only marked folders of stopped hosts", async () => {
     const dir = mkdtempSync(join(tmpdir(), "filament-sweep-test-"));
     made.push(dir);
-    const old = execFileSync(process.execPath, ["-p", "process.pid"], { encoding: "utf8" }).trim();
+    const old = execFileSync(NODE, ["-p", "process.pid"], { encoding: "utf8" }).trim();
     const stale = join(dir, `filament-verify-${old}-abc123`);
     const live = join(dir, `filament-verify-${process.pid}-abc123`);
     const other = join(dir, `filament-verify-${old}-def456`);
@@ -703,7 +704,7 @@ describe("a card that runs in its own copy and keeps nothing", () => {
       assert.equal(resolve(git(cwd, "rev-parse", "--absolute-git-dir")), join(cwd, ".git"));
       for (const name of [".env", "private.txt", "ignored.txt", "outside"]) assert.ok(!existsSync(join(cwd, name)), name);
       assert.equal(realpathSync(join(cwd, "node_modules")), realpathSync(join(dir, "node_modules")));
-      execFileSync(process.execPath, ["check.cjs"], { cwd, windowsHide: true });
+      execFileSync(NODE, ["check.cjs"], { cwd, windowsHide: true });
       verified.push(readFileSync(join(cwd, "output.txt"), "utf8"));
     });
     cards.update("reviewer", { may: "copy" });

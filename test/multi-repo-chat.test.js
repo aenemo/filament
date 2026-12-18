@@ -19,6 +19,7 @@ import { stageRewind } from "../src/app/worktree-apply.js";
 import { normalizeCwd, projectIdOf } from "../src/core/project-id.js";
 import { anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE, SELF, selfEnv } from "./helpers/runtime.js";
 
 /** @param {string} cwd @param {string[]} args */
 const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", windowsHide: true }).trim();
@@ -83,9 +84,9 @@ async function fixture(t, { agent = false, restricted = false, tools = false, ho
         cfg.upstreams.push({ id: "fixture", name: "fixture", ...(agent === "cursor-sdk"
           ? { type: agent, apiKey: "ck-test", acp: { ...common, clientBridge: "prompts" } }
           : agent === "codex"
-          ? { type: agent, acp: { ...common, home: base, command: process.execPath, args: [join(import.meta.dirname, "fixtures", "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: seen } } }
+          ? { type: agent, acp: { ...common, home: base, command: NODE, args: [join(import.meta.dirname, "fixtures", "fake-codex-app-server.mjs")], env: { FAKE_CODEX_CALLS: seen } } }
           : { type: "acp", acp: {
-          command: process.execPath, args: [join(import.meta.dirname, "fixtures", "fake-acp-agent.mjs")],
+          command: NODE, args: [join(import.meta.dirname, "fixtures", "fake-acp-agent.mjs")],
           env: { FAKE_ACP_SEEN: seen, FAKE_ACP_CALLS: join(base, "calls.jsonl"), FAKE_ACP_MCP_CAPS: "http", FAKE_ACP_SESSION_CAPS: "additionalDirectories,resume" },
           ...common,
         } }) });
@@ -117,7 +118,7 @@ async function fixture(t, { agent = false, restricted = false, tools = false, ho
     cwd: home, worktree: { name: "feature", repositories, ...over },
     settings: {
       loop: { addedFolders: [home, folders[1]] },
-      ...(agent && tools ? { plugins: { mcp: [{ name: "ref", command: process.execPath, args: [join(import.meta.dirname, "fixtures", "mcp-reference-server.mjs")], cwd: folders[1] }] } } : {}),
+      ...(agent && tools ? { plugins: { mcp: [{ name: "ref", command: NODE, args: [join(import.meta.dirname, "fixtures", "mcp-reference-server.mjs")], cwd: folders[1] }] } } : {}),
     },
   });
   /** @param {string} id */
@@ -285,8 +286,8 @@ test("the CLI freezes a project selection and starts only its reviewed worktrees
   await run(["repositories", "archive", set.id, "--version", String(set.version)]);
   assert.equal(existsSync(set.root), false);
   const [archived] = (await run(["repositories", "status"])).sets;
-  await promisify(execFile)(process.execPath, ["bin/filament.js", "--data-dir", f.shim.dataDir,
-    "repositories", "restore", set.id, "--version", String(archived.version), "--folder", f.home, "--json"], { windowsHide: true });
+  await promisify(execFile)(SELF, ["bin/filament.js", "--data-dir", f.shim.dataDir,
+    "repositories", "restore", set.id, "--version", String(archived.version), "--folder", f.home, "--json"], { env: selfEnv(), windowsHide: true });
   assert.equal(existsSync(set.root), true);
 });
 
@@ -1082,8 +1083,8 @@ test("deleting a thread releases clean checkouts and leaves edited copies visibl
   assert.equal((await f.shim.post(path, { cwd: f.home, id: saved.id, version: saved.version, action: "restore" })).status, 200);
   const restored = (await list()).find((/** @type {any} */ s) => s.id === saved.id);
   assert.equal(restored.discardable, true);
-  await promisify(execFile)(process.execPath, ["bin/filament.js", "--data-dir", f.shim.dataDir,
-    "repositories", "discard", restored.id, "--version", String(restored.version), "--folder", f.home, "--json"], { windowsHide: true });
+  await promisify(execFile)(SELF, ["bin/filament.js", "--data-dir", f.shim.dataDir,
+    "repositories", "discard", restored.id, "--version", String(restored.version), "--folder", f.home, "--json"], { env: selfEnv(), windowsHide: true });
   assert.equal(f.archive.worktreeSets(saved.id).length, 0);
   for (const folder of f.folders) assert.equal(git(folder, "branch", "--list", clean.branch), "");
   assert.equal(edited?.action, "archive");

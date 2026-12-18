@@ -30,6 +30,7 @@ import { createRouter } from "../src/http/router.js";
 import { copiesOf as copyStates, copyMeta } from "./helpers/copies.js";
 import { removeDirs } from "./helpers/wait.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { NODE } from "./helpers/runtime.js";
 
 let hasGit = true;
 try {
@@ -738,7 +739,7 @@ describe("GET /api/git/footprint and POST /api/git/footprint/clean", () => {
     setCopiesHome(ownData);
     const [mine, live, stopped, goneCopy] = taken.map((w) => w.dest);
     // The live one says it lives: a process that runs, its beat fresh.
-    const beat = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    const beat = spawn(NODE, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
     try {
       mkdirSync(join(home, ".alive"), { recursive: true });
       writeFileSync(join(home, ".alive", "aaaaaaaa-live-filament"), String(beat.pid));

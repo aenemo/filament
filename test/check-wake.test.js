@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { isWakeMessage } from "../src/app/sessions/wake.js";
 import { FAKE_ACP_AGENT, anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 // A check that outlasts its turn, and fails its first run where its second passes: the first leaves a mark in the copy.
 const FLAKY = `const fs = require("fs");
@@ -38,7 +39,7 @@ test("a coding agent's check that ends after its turn wakes the chat: the woken 
     configure: (cfg, { dataDir }) => {
       cfg.upstreams = [
         { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
-        { id: "coder", name: "coder", type: "acp", enabled: true, acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_MCP_CAPS: "http" }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" } },
+        { id: "coder", name: "coder", type: "acp", enabled: true, acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_MCP_CAPS: "http" }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" } },
       ];
       cfg.routes = [{ match: "coder-*", upstream: "coder", upstreamModel: "{model}", enabled: true }, { match: "m-*", upstream: "m", upstreamModel: "{model}", enabled: true }];
       cfg.agentLoop = { enabled: true, permissions: "edit", roots: [folder], readerModel: "" };

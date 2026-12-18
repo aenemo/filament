@@ -53,6 +53,7 @@ import { TASK_CALLS, applyTasks } from "../src/core/task-graph.js";
 import { McpToolServer, serverInstructions } from "../src/http/mcp.js";
 import { limitsKey, toolLimitsAt } from "../src/core/tool-limits.js";
 import { WRITING_REFUSAL } from "../src/adapters/agents/turn-bridge.js";
+import { NODE } from "./helpers/runtime.js";
 
 test("returning to the original agent keeps new steers and replays the question after compaction", () => {
   const first = contextState();
@@ -828,7 +829,7 @@ describe("after an agent's compaction during a turn, through the bridge (AC-R4)"
   /** One turn of a chat, its words the newest of `words`. @param {string} chat @param {string[]} words */
   const turn = (chat, words) =>
     bridge.run({
-      upstream: { id: "r4", name: "r4", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_LOG: join(dir, "prompts.jsonl") }, cwdDefault: dir, permissions: "allow-all", steering: true, steeringPrompt: "STEER" } },
+      upstream: { id: "r4", name: "r4", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_LOG: join(dir, "prompts.jsonl") }, cwdDefault: dir, permissions: "allow-all", steering: true, steeringPrompt: "STEER" } },
       modelId: "fake-a",
       format: "anthropic",
       body: { model: "m", max_tokens: 100, messages: words.map((w, i) => ({ role: i % 2 ? "assistant" : "user", content: w })) },

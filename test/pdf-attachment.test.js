@@ -12,6 +12,7 @@ import { makePdf } from "./helpers/pdf.js";
 import { removeDirs } from "./helpers/wait.js";
 import { PDFTOTEXT } from "../src/adapters/tools/pdf.js";
 import { pdfsAsSent, pdfText, readsPdfs, within } from "../src/app/pipeline/dispatch/pdfs.js";
+import { NODE } from "./helpers/runtime.js";
 
 const data = makePdf(["The first page says hello", "", "The third page says goodbye"]).toString("base64");
 const doc = { type: "document", title: "report.pdf", source: { type: "base64", media_type: "application/pdf", data } };
@@ -109,7 +110,7 @@ describe("a PDF read through the real pdftotext", { skip: !PDFTOTEXT && "needs p
       log = join(root, "prompts.jsonl");
       s = await startApp({
         configure: (cfg) => {
-          const agent = /** @param {Record<string, string>} env */ (env) => ({ command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_LOG: log, ...env }, cwdDefault: root, permissions: "allow-all", hints: false });
+          const agent = /** @param {Record<string, string>} env */ (env) => ({ command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_LOG: log, ...env }, cwdDefault: root, permissions: "allow-all", hints: false });
           cfg.upstreams = [
             { id: "anth", name: "anth", type: "anthropic-compatible", baseUrl: up.url, apiKey: "s", enabled: true, discoverModels: false },
             { id: "oai", name: "oai", type: "openai-compatible", baseUrl: up.url, apiKey: "s", enabled: true, discoverModels: false, wireApi: "chat-completions" },

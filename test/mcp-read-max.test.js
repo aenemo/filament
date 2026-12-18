@@ -14,6 +14,7 @@ import { createBodyReader, overFields } from "../src/core/lines.js";
 import { connectMcp, McpError, MCP_FAILURE_HEAD } from "../src/adapters/tools/mcp-client.js";
 import { relay } from "../src/adapters/agents/acp/mcp-relay.js";
 import { until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** The most characters of a message the readers here hold. */
 const MAX = 1000;
@@ -92,7 +93,7 @@ test("a body past the reader's most is let go of as it passes, its start kept: w
 test("stdio: a line of the server's past the most is dropped and said: the call it answered fails in words, a question of the server's own past it is refused, and the next line reads", async () => {
   /** @type {[string, string][]} */
   const logged = [];
-  const c = await connectMcp({ name: "fx", command: process.execPath, args: ["-e", STDIO_SERVER] }, { timeoutMs: 10_000, log: (level, msg) => void logged.push([level, msg]), eventMax: MAX });
+  const c = await connectMcp({ name: "fx", command: NODE, args: ["-e", STDIO_SERVER] }, { timeoutMs: 10_000, log: (level, msg) => void logged.push([level, msg]), eventMax: MAX });
   try {
     await assert.rejects(c.call("big", {}), (e) => {
       assert.ok(e instanceof McpError);

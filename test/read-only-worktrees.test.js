@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { worktreeReadsOf } from "../src/app/agent/turn.js";
 import { anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FAKE = join(HERE, "fixtures", "fake-acp-agent.mjs");
@@ -93,7 +94,7 @@ describe("end to end: a run that only reads, and one that may write (the owner's
       configure: (cfg) => {
         cfg.upstreams = [
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
-          { id: "claudeish", name: "claudeish", type: "acp", acp: { command: process.execPath, args: [FAKE], env: {}, cwdDefault: r.main, permissions: "allow-all", hints: false } },
+          { id: "claudeish", name: "claudeish", type: "acp", acp: { command: NODE, args: [FAKE], env: {}, cwdDefault: r.main, permissions: "allow-all", hints: false } },
         ];
         cfg.routes = [
           { match: "brain-*", upstream: "m", upstreamModel: "{model}", enabled: true },

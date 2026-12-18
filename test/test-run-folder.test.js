@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { killTree } from "../src/adapters/tools/kill-tree.js";
 import { removeTree } from "../src/files/remove-tree.js";
 import { until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /** Past this a run under test is taken as stalled. */
@@ -40,7 +41,7 @@ const places = (t) => {
  */
 const start = (base, outside, file) => {
   const { NODE_TEST_CONTEXT: _runner, ...env } = process.env;
-  const run = spawn(process.execPath, [join(ROOT, "scripts", "test.mjs"), file], { cwd: ROOT, env: { ...env, FILAMENT_TEST_TMP: base, FILAMENT_TEST_OUTSIDE: outside }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  const run = spawn(NODE, [join(ROOT, "scripts", "test.mjs"), file], { cwd: ROOT, env: { ...env, FILAMENT_TEST_TMP: base, FILAMENT_TEST_OUTSIDE: outside }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
   let out = "";
   run.stdout.on("data", (c) => (out += c));
   run.stderr.on("data", (c) => (out += c));

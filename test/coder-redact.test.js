@@ -22,6 +22,7 @@ import { disposeBackgroundShells, disposeSpills } from "../src/adapters/tools/ha
 import { createAgentHookDoor } from "../src/http/agent-hooks.js";
 import { LiveTurn } from "../src/adapters/agents/turn-bridge.js";
 import { AcpBridge } from "../src/adapters/agents/acp/bridge.js";
+import { NODE } from "./helpers/runtime.js";
 
 const SECRET = "sk-parity7f3k9q";
 const PATTERN = "sk-parity[0-9a-z]+";
@@ -278,7 +279,7 @@ describe("a coding agent's own tools under the chat's redaction", () => {
     writeFileSync(join(hooksOff, "a.env"), `key=${SECRET}\n`);
     shim = await startApp({
       configure: (cfg) => {
-        const acp = (/** @type {Record<string, string>} */ env) => ({ command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_MCP_CAPS: "http", FAKE_ACP_SESSION_CAPS: "resume,close", FAKE_ACP_CALLS: calls, FAKE_ACP_SEEN: seen, ...env }, cwdDefault: folder, permissions: "allow-all", hints: false });
+        const acp = (/** @type {Record<string, string>} */ env) => ({ command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_MCP_CAPS: "http", FAKE_ACP_SESSION_CAPS: "resume,close", FAKE_ACP_CALLS: calls, FAKE_ACP_SEEN: seen, ...env }, cwdDefault: folder, permissions: "allow-all", hints: false });
         cfg.upstreams = [
           { id: "cc", name: "cc", type: "acp", enabled: true, acp: acp({ FAKE_ACP_CLAUDE: "1" }) },
           { id: "ac", name: "ac", type: "acp", enabled: true, acp: acp({}) },

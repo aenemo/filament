@@ -18,6 +18,7 @@ import { until } from "./helpers/wait.js";
 import { fakeH, textOf, buttonsOf } from "./helpers/fake-dom.js";
 import { emptyList, pickerFoot } from "../src/ui/harness/composer/model.js";
 import { CONNECT_URL, CONSOLE_WINDOW } from "../src/ui/harness/lib/catalogue.js";
+import { NODE } from "./helpers/runtime.js";
 
 describe("a model can answer (LD-D1)", () => {
   // (fails before: yes — there was no rule: Home said "Ready" with nothing behind it, and `--open` opened the console always)
@@ -125,7 +126,7 @@ describe("a model can answer (LD-D1)", () => {
         cfg.upstreams = [{
           id: "cx", name: "Codex", type: "codex", enabled: true,
           acp: {
-            command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], cwdDefault: dataDir,
+            command: NODE, args: [join(FIXTURES, "fake-codex-app-server.mjs")], cwdDefault: dataDir,
             env: { CODEX_HOME: dataDir, FAKE_CODEX_SIGNED_OUT: "home" },
           },
         }];

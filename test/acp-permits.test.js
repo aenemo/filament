@@ -27,6 +27,7 @@ import { permissionShape } from "../src/services/memory/permissions.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { openTaskWorktree, releaseTaskWorktree } from "../src/adapters/git/worktree.js";
 import { copyMeta } from "./helpers/copies.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
 
@@ -41,7 +42,7 @@ describe("a coding agent's requests answered by the session's switch (HarnessV3-
     mkdirSync(projDir);
     writeFileSync(join(projDir, "README.md"), "hello agent\n");
     /** @param {string} permissions @param {Record<string, string>} [env] */
-    const acp = (permissions, env = {}) => ({ command: process.execPath, args: [FAKE], env, cwdDefault: projDir, permissions, hints: false });
+    const acp = (permissions, env = {}) => ({ command: NODE, args: [FAKE], env, cwdDefault: projDir, permissions, hints: false });
     shim = await startApp({
       memory: true,
       configure: (cfg) => {

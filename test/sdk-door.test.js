@@ -21,11 +21,12 @@ import { DOOR_ALONE_SERVED, MCP_DOOR } from "../src/core/mcp-door.js";
 import { createConnectorDoor } from "../src/http/mcp-connector.js";
 import { McpToolServer } from "../src/http/mcp.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FAKE = pathToFileURL(join(HERE, "fixtures", "fake-cursor-sdk.mjs")).href;
 /** The stand-in server: `write_note` writes <name>.txt in its folder. */
-const SERVER = { name: "stand", command: process.execPath, args: [join(HERE, "fixtures", "mcp-server.mjs")] };
+const SERVER = { name: "stand", command: NODE, args: [join(HERE, "fixtures", "mcp-server.mjs")] };
 const top = mkdtempSync(join(tmpdir(), "filament-sdk-door-"));
 const log = join(top, "sdk.jsonl");
 process.env.FAKE_SDK_LOG = log;

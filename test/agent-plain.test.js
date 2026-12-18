@@ -20,6 +20,7 @@ import { roundRows } from "../src/ui/harness/conversation/tools/render.js";
 import { stubDocument } from "./helpers/dom-stub.js";
 import { FAKE_ACP_AGENT, startApp, parseSse } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const ROOT = resolve("/work/proj");
 const IN_ROOT = join(ROOT, "src", "a.js");
@@ -605,7 +606,7 @@ describe("a plain agent through the app (AC2-3)", () => {
     mkdirSync(projDir);
     writeFileSync(join(projDir, "README.md"), "hello agent\n");
     /** @param {string} permissions @param {Record<string, string>} [env] */
-    const acp = (permissions, env = {}) => ({ command: process.execPath, args: [FAKE_ACP_AGENT], env, cwdDefault: projDir, permissions, hints: false });
+    const acp = (permissions, env = {}) => ({ command: NODE, args: [FAKE_ACP_AGENT], env, cwdDefault: projDir, permissions, hints: false });
     shim = await startApp({
       configure: (cfg) => {
         cfg.upstreams = [

@@ -19,6 +19,7 @@ import { failureWords } from "../src/app/acp-turn.js";
 import { AcpBridge } from "../src/adapters/agents/acp/bridge.js";
 import { CursorSdkBridge } from "../src/adapters/agents/cursor-sdk.js";
 import { pathToFileURL } from "node:url";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
 
@@ -36,10 +37,10 @@ describe("a coding agent's turn says what it waits on", () => {
       memory: true,
       configure: (cfg) => {
         cfg.upstreams = [
-          { id: "claude", name: "Claude Code", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_WAKE_GATE: gates }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
-          { id: "crashy", name: "Crashy", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_NEW_CRASH: "1" }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
-          { id: "dying", name: "Dying", type: "acp", acp: { command: process.execPath, args: [FAKE], cwdDefault: projDir, permissions: "allow-all", hints: false } },
-          { id: "mover", name: "Mover", type: "acp", acp: { command: process.execPath, args: [FAKE, "--old"], env: { FAKE_ACP_ARGV: join(root, "mover-argv.log") }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
+          { id: "claude", name: "Claude Code", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_WAKE_GATE: gates }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
+          { id: "crashy", name: "Crashy", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_NEW_CRASH: "1" }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
+          { id: "dying", name: "Dying", type: "acp", acp: { command: NODE, args: [FAKE], cwdDefault: projDir, permissions: "allow-all", hints: false } },
+          { id: "mover", name: "Mover", type: "acp", acp: { command: NODE, args: [FAKE, "--old"], env: { FAKE_ACP_ARGV: join(root, "mover-argv.log") }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
         ];
         cfg.routes = ["claude", "crashy", "dying", "mover"].map((id) => ({ match: `${id}/*`, upstream: id, upstreamModel: "{1}", enabled: true }));
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
@@ -355,7 +356,7 @@ describe("a coding agent's turn says what it waits on", () => {
 test("a session resumed, or reopened in another agent process, is said as such before the prompt goes", async () => {
   const dir = mkdtempSync(join(tmpdir(), "filament-agent-steps-resume-"));
   const b = new AcpBridge(/** @type {any} */ ({ log: () => {} }));
-  const upstream = { id: "resumer", name: "Resumer", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_ALLOW_LOAD: "1" }, cwdDefault: dir, permissions: "allow-all" } };
+  const upstream = { id: "resumer", name: "Resumer", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_ALLOW_LOAD: "1" }, cwdDefault: dir, permissions: "allow-all" } };
   /** The steps of a turn of chat R on the agent's `sess_old1`, on `model`'s process. @param {string} model */
   const steps = async (model) => {
     /** @type {any[]} */
@@ -379,7 +380,7 @@ test("a session resumed, or reopened in another agent process, is said as such b
 test("a session's switches are said as each is asked, with what to: its mode, its model, its effort", async () => {
   const dir = mkdtempSync(join(tmpdir(), "filament-agent-steps-switch-"));
   const b = new AcpBridge(/** @type {any} */ ({ log: () => {} }));
-  const upstream = { id: "switcher", name: "Switcher", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_CONFIG: "1" }, cwdDefault: dir, permissions: "allow-all", modelSelection: "session" } };
+  const upstream = { id: "switcher", name: "Switcher", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_CONFIG: "1" }, cwdDefault: dir, permissions: "allow-all", modelSelection: "session" } };
   /** The steps of chat S's turn, as `[step, to]`. @param {string} model @param {string} mode @param {string} effort */
   const steps = async (model, mode, effort) => {
     /** @type {any[]} */

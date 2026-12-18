@@ -14,6 +14,7 @@ import { stallWords } from "../src/ui/lib/engine.js";
 import { useTaskkill } from "../src/adapters/tools/kill-tree.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { mockTimers } from "./helpers/clock.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-sidecar.mjs", import.meta.url));
 const SIDECAR = fileURLToPath(new URL("../sidecar/mnemosyne_sidecar.py", import.meta.url));
@@ -68,7 +69,7 @@ afterEach(async () => {
   live.clear();
 });
 const track = (/** @type {MemoryEngine} */ e) => (live.add(e), e);
-const engine = (env = {}, opts = {}) => track(new MemoryEngine({ command: process.execPath, args: [FAKE], env, writeConfig: false, ...opts }));
+const engine = (env = {}, opts = {}) => track(new MemoryEngine({ command: NODE, args: [FAKE], env, writeConfig: false, ...opts }));
 /** @param {number} pid */
 const alive = (pid) => {
   try {

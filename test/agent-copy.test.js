@@ -27,6 +27,7 @@ import { COMPACTED_WORDS, owes, SEEN_HEADER, seenOf } from "../src/adapters/agen
 import { composePrompt, recounted, told } from "../src/adapters/agents/acp/prompt.js";
 import { compactionWords } from "../src/ui/harness/lib/labels.js";
 import { historyLabel } from "../src/ui/harness/widgets/compaction.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** @param {string} text */
 const user = (text) => ({ role: "user", content: [{ type: "text", text }] });
@@ -758,14 +759,14 @@ describe("through the app", () => {
     /** @param {string} id @param {string} name */
     const agent = (id, name) => ({
       id, name, type: "acp",
-      acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, `${id}-calls.jsonl`), FAKE_ACP_LOG: join(root, `${id}-prompts.jsonl`), FAKE_ACP_CLAUDE: "1", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all", hints: false },
+      acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, `${id}-calls.jsonl`), FAKE_ACP_LOG: join(root, `${id}-prompts.jsonl`), FAKE_ACP_CLAUDE: "1", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all", hints: false },
     });
     shim = await startApp({
       configure: (cfg) => {
         cfg.upstreams = [
           agent("cc", "Claude Code (agent via ACP)"),
           agent("cc2", "Claude Code · Work (agent via ACP)"),
-          { id: "cx", name: "Codex", type: "codex", acp: { command: process.execPath, args: [CODEX], env: {}, cwdDefault: projDir, permissions: "allow-all" } },
+          { id: "cx", name: "Codex", type: "codex", acp: { command: NODE, args: [CODEX], env: {}, cwdDefault: projDir, permissions: "allow-all" } },
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true, pricing: { "m-1": { input: 1, output: 1, contextTokens: 200000 } } },
         ];
         cfg.routes = [

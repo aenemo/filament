@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp, fakeUpstream, anthropicReply, FAKE_ACP_AGENT } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const root = mkdtempSync(join(tmpdir(), "filament-open-record-"));
 const projDir = join(root, "project");
@@ -34,7 +35,7 @@ before(async () => {
     memory: true,
     configure: (cfg) => {
       cfg.upstreams = [
-        { id: "claude", name: "claude", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_HOLD_GATE: holdDir }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
+        { id: "claude", name: "claude", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_HOLD_GATE: holdDir }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
         { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
       ];
       cfg.routes = [

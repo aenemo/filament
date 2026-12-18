@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { loadKey, seal, sealConfig } from "../src/services/config/secrets.js";
 import { loadConfig } from "../src/services/config/store.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { NODE } from "./helpers/runtime.js";
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "..", "scripts", "reset.mjs");
 const KEPT = ["config.json", "memory-engine", "models-cache.json", "reset-backups", "secret.key", "token-calib.json"];
@@ -66,7 +67,7 @@ const standIn = (host = "127.0.0.1") =>
  */
 const reset = (dir, args, typed = "") =>
   new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [SCRIPT, "--data-dir", dir, ...args], { env: { ...process.env, FILAMENT_DATA_DIR: dir } });
+    const child = spawn(NODE, [SCRIPT, "--data-dir", dir, ...args], { env: { ...process.env, FILAMENT_DATA_DIR: dir } });
     let out = "";
     let err = "";
     child.stdout.on("data", (d) => (out += d));

@@ -16,6 +16,7 @@ import { DEFAULT_VERSION, engineIsBundles, engineSource } from "../src/adapters/
 import { FAKE_SIDECAR } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { NODE } from "./helpers/runtime.js";
 
 const WIN = process.platform === "win32";
 const tmp = () => mkdtempSync(join(tmpdir(), "filament-autoinst-"));
@@ -221,7 +222,7 @@ test("nothing installs by itself unless armed, memory is on, memory.engine.autoI
   // a stand-in engine runs
   const stand = make();
   try {
-    process.env.FILAMENT_MEMORY_SIDECAR = JSON.stringify({ command: process.execPath, args: [FAKE_SIDECAR], env: { FAKE_SIDECAR_STATE: join(stand.dir, "fake.json") } });
+    process.env.FILAMENT_MEMORY_SIDECAR = JSON.stringify({ command: NODE, args: [FAKE_SIDECAR], env: { FAKE_SIDECAR_STATE: join(stand.dir, "fake.json") } });
     writeFileSync(join(stand.dir, "fake.json"), JSON.stringify({ memories: [], canonical: [], seq: 1 }));
     stand.svc.start();
     stand.svc.armAutoInstall();

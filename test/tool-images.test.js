@@ -19,6 +19,7 @@ import { MediaResult, IMAGE_MAX_BYTES, imageTypeOf } from "../src/core/media.js"
 import { readFacts } from "../src/ui/harness/conversation/tools/render.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const PNG_HEAD = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 // A PNG's signature and the start of its IHDR chunk, whose length bytes hold the NUL a real image always has.
@@ -216,7 +217,7 @@ describe("read shows an image", () => {
 test("an MCP tool's image is shown when its bytes are one of the four types, up to the same limit; others stay named", async () => {
   const dir = mkdtempSync(join(tmpdir(), "filament-images-mcp-"));
   const FIXTURE = fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url));
-  const c = await connectMcp({ name: "fx", command: process.execPath, args: [FIXTURE] }, { cwd: dir, timeoutMs: 10_000 });
+  const c = await connectMcp({ name: "fx", command: NODE, args: [FIXTURE] }, { cwd: dir, timeoutMs: 10_000 });
   try {
     const shown = await c.call("rich", { png: true });
     assert.ok(shown instanceof MediaResult);

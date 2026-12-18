@@ -18,6 +18,7 @@ import { capturePatch, keepOrphanPatches, openPatch, parkPatch, patchRecordOf, p
 import { patchHand } from "../src/adapters/tools/patch-hands.js";
 import { runHand } from "../src/adapters/tools/hands.js";
 import { fakeLfs, pointerOf, useFakeLfs } from "./helpers/fake-lfs.js";
+import { NODE } from "./helpers/runtime.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 /** @param {string} cwd @param {string[]} args */
@@ -252,7 +253,7 @@ test("a move waits for the copy-ups under way, and the read under it answers fro
   const once = join(dir, "..", "slow-once");
   const filter = join(dir, "..", "slow.cjs");
   writeFileSync(filter, `const fs = require("fs"); const once = ${JSON.stringify(once)}; const slow = fs.existsSync(once); if (slow) fs.rmSync(once); setTimeout(() => process.stdin.pipe(process.stdout), slow ? 1500 : 0);`);
-  git(dir, "config", "--local", "filter.slow.smudge", `"${process.execPath.replace(/\\/g, "/")}" "${filter.replace(/\\/g, "/")}"`);
+  git(dir, "config", "--local", "filter.slow.smudge", `"${NODE.replace(/\\/g, "/")}" "${filter.replace(/\\/g, "/")}"`);
   git(dir, "config", "--local", "filter.slow.clean", "cat");
   writeFileSync(join(dir, ".gitattributes"), "slow.txt filter=slow\n");
   writeFileSync(join(dir, "slow.txt"), "slowly\n");

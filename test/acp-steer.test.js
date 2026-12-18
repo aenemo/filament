@@ -24,6 +24,7 @@ import { BACKGROUND_COMMAND } from "../src/app/agent/commands.js";
 import { TAIL_HEAD } from "../src/app/agent/tool-tail.js";
 import { STEERING_HEAD, carryOnParts, carryOnPrompt, relayedWords } from "../src/core/relay-words.js";
 import { LATE_OBJECTION, objectedWords } from "../src/core/refusal-words.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 const FAKE_ACP = join(FIXTURES, "fake-acp-agent.mjs");
@@ -66,7 +67,7 @@ describe("a coding agent's turn takes what is typed while it works (HarnessV3-AC
       writeFileSync(join(dir, `${name}.cmd`), `@"%~dp0\\node.exe" "%dp0%\\fake-acp-agent.mjs" %*\r\n`);
       return join(dir, `${name}.cmd`);
     }
-    writeFileSync(join(dir, name), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_ACP}" "$@"\n`);
+    writeFileSync(join(dir, name), `#!/bin/sh\nexec "${NODE}" "${FAKE_ACP}" "$@"\n`);
     chmodSync(join(dir, name), 0o755);
     return join(dir, name);
   };
@@ -85,7 +86,7 @@ describe("a coding agent's turn takes what is typed while it works (HarnessV3-AC
     mkdirSync(ticks);
     writeFileSync(join(projDir, "notes.txt"), "hello\n");
     /** @param {Record<string, string>} env */
-    const acp = (env) => ({ command: process.execPath, args: [FAKE_ACP], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_TICK_DIR: ticks, ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false });
+    const acp = (env) => ({ command: NODE, args: [FAKE_ACP], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_TICK_DIR: ticks, ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false });
     shim = await startApp({
       memory: true,
       configure: (cfg) => {
@@ -95,10 +96,10 @@ describe("a coding agent's turn takes what is typed while it works (HarnessV3-AC
           { id: "heldsteer", name: "heldsteer", type: "acp", acp: acp({ FAKE_ACP_STEERING: "1", FAKE_ACP_CALLS: logs.steers, FAKE_ACP_STEER_GATE: held.steer, FAKE_ACP_CANCEL_GATE: held.stop }) },
           { id: "latecmds", name: "latecmds", type: "acp", acp: acp({ FAKE_ACP_STEERING: "1", FAKE_ACP_CALLS: logs.steers, FAKE_ACP_COMMANDS_GATE: commandsGate }) },
           { id: "nocmds", name: "nocmds", type: "acp", acp: acp({ FAKE_ACP_STEERING: "1", FAKE_ACP_CALLS: logs.steers, FAKE_ACP_COMMANDS_GATE: answersGate, FAKE_ACP_NO_COMMANDS: "1" }) },
-          { id: "plainacp", name: "plainacp", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP], env: { FAKE_ACP_MCP_GATE: mcpGate, FAKE_ACP_LOG: logs.plain }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
+          { id: "plainacp", name: "plainacp", type: "acp", acp: { command: NODE, args: [FAKE_ACP], env: { FAKE_ACP_MCP_GATE: mcpGate, FAKE_ACP_LOG: logs.plain }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
           { id: "grokcli", name: "Grok Build / Cursor", type: "acp", acp: { command: programNamed("grok"), args: [], env: { FAKE_ACP_GROK: "2", FAKE_ACP_STEP_GATE: stepGate, FAKE_ACP_MCP_GATE: mcpGate, FAKE_ACP_LOG: logs.grok, FAKE_ACP_SLOW_MS: "1500" }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
           { id: "agycli", name: "Antigravity", type: "acp", acp: { command: programNamed("agy"), args: [], env: { FAKE_ACP_AGY: "1", FAKE_ACP_AGY_STEER: "1", FAKE_ACP_TICK_DIR: ticks, FAKE_ACP_CALLS: logs.agy, FAKE_ACP_SEEN: logs.agySeen, FAKE_ACP_AGY_ASK_GATE: agyAskGate }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
-          { id: "codex", name: "Codex", type: "codex", acp: { command: process.execPath, args: [FAKE_CODEX], env: { FAKE_CODEX_CALLS: logs.codex, FAKE_CODEX_TICK_DIR: ticks }, cwdDefault: projDir, permissions: "allow-all" } },
+          { id: "codex", name: "Codex", type: "codex", acp: { command: NODE, args: [FAKE_CODEX], env: { FAKE_CODEX_CALLS: logs.codex, FAKE_CODEX_TICK_DIR: ticks }, cwdDefault: projDir, permissions: "allow-all" } },
         ];
         cfg.routes = ["steers", "slowstop", "heldsteer", "latecmds", "nocmds", "plainacp", "grokcli", "agycli", "codex"].map((u) => ({ match: `${u}/*`, upstream: u, upstreamModel: "{1}", enabled: true }));
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
@@ -854,7 +855,7 @@ describe("a coding agent's turn takes what is typed while it works (HarnessV3-AC
     const hook = (/** @type {string} */ how) => ({ on: "post-tool", tool: "read", command: `node "${join(FIXTURES, "hook.mjs")}" ${how}` });
     const id = await session("grokcli/auto", {
       hooks: [hook("sleep 1500"), hook("note")],
-      lsp: { servers: [{ name: "fake", command: process.execPath, args: [join(FIXTURES, "fake-lsp.mjs")], extensionToLanguage: { ".js": "javascript" } }] },
+      lsp: { servers: [{ name: "fake", command: NODE, args: [join(FIXTURES, "fake-lsp.mjs")], extensionToLanguage: { ".js": "javascript" } }] },
     });
     // Its read's hooks still run as its edit begins, a moment after the read ended, which starts working out the news
     // for its next answer; that answer's call goes out once its edit ended, while they run.
@@ -997,7 +998,7 @@ describe("a coding agent's turn takes what is typed while it works (HarnessV3-AC
     writeFileSync(join(projDir, "bad.js"), "bad(); // ERROR: bad is not defined\n");
     const id = await session("agycli/gemini-3.8-flash-high", {
       hooks: [{ on: "post-tool", tool: "read", command: `node "${join(FIXTURES, "hook.mjs")}" note` }],
-      lsp: { servers: [{ name: "fake", command: process.execPath, args: [join(FIXTURES, "fake-lsp.mjs")], extensionToLanguage: { ".js": "javascript" } }] },
+      lsp: { servers: [{ name: "fake", command: NODE, args: [join(FIXTURES, "fake-lsp.mjs")], extensionToLanguage: { ".js": "javascript" } }] },
     });
     // It reads one file and edits another with its own tools (ACP kinds read and edit, no name Filament knows); its next
     // steps are calls of Filament's tasks tool.
@@ -1406,7 +1407,7 @@ describe("the fake agent's commands gate (FAKE_ACP_COMMANDS_GATE)", () => {
   test("a resumed and a loaded session publish their commands too, so a prompt waiting on the gate goes on", async () => {
     const dir = mkdtempSync(join(tmpdir(), "filament-fake-gate-"));
     const gate = join(dir, "gate");
-    const child = spawn(process.execPath, [FAKE_ACP], { env: { ...process.env, FAKE_ACP_COMMANDS_GATE: gate, FAKE_ACP_ALLOW_LOAD: "1" }, stdio: ["pipe", "pipe", "inherit"] });
+    const child = spawn(NODE, [FAKE_ACP], { env: { ...process.env, FAKE_ACP_COMMANDS_GATE: gate, FAKE_ACP_ALLOW_LOAD: "1" }, stdio: ["pipe", "pipe", "inherit"] });
     /** @type {any[]} */
     const got = [];
     let buf = "";

@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { promptChoice } from "../src/app/agent/warm-prefix.js";
 import { sha256 } from "../src/core/hash.js";
 import { wireChat, invalidAt, text, use, signed, reply, ticks } from "./helpers/loop-wire.js";
+import { NODE } from "./helpers/runtime.js";
 
 for (const kind of ["ask", "permission"]) for (const active of [false, true])
 test("the resumed reader follows an explicit " + (active ? "unset" : "selection") + " at a " + kind + " pause", () => wireChat({
@@ -288,7 +289,7 @@ test("a connector cannot redirect a saved tool name to a different command on re
   const name = "mcp__sample__old_call";
   await wireChat({
     configure: cfg => {
-      const server = { name: "sample", command: process.versions.electron ? "node" : process.execPath, args: [fixture, "--echo-name", tool], load: "core" };
+      const server = { name: "sample", command: NODE, args: [fixture, "--echo-name", tool], load: "core" };
       const lazy = { ...server, name: "spare", load: "on-demand" };
       cfg.sessions = { ...cfg.sessions, defaults: { plugins: { mcp: [server, lazy] } } };
     },
@@ -537,7 +538,7 @@ for (const [name, model] of [["reply limit", { maxTokens: 8000 }], ["effort", { 
 
 for (const load of ["on-demand", "core"]) test("choosing a held " + load + " connector in the chat takes it once", async () => {
   let enabled = false;
-  const server = { name: "extra", command: process.versions.electron ? "node" : process.execPath,
+  const server = { name: "extra", command: NODE,
     args: [fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url)), "--echo-name", "echo"], load };
   await wireChat({
     strict: true,

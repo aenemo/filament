@@ -37,6 +37,7 @@ import { CodexBridge } from "../src/adapters/agents/codex/bridge.js";
 import { FAKE_ACP_AGENT, FIXTURES, anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { hookedIn } from "./helpers/fake-calls.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE_CODEX = join(FIXTURES, "fake-codex-app-server.mjs");
 const FAKE_SDK = pathToFileURL(join(FIXTURES, "fake-cursor-sdk.mjs")).href;
@@ -371,7 +372,7 @@ function configure(cfg, { dataDir }) {
       name: "cli",
       type: "acp",
       enabled: true,
-      acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_STEERING: "1", FAKE_ACP_CALLS: join(logs, "calls.jsonl"), FAKE_ACP_LOG: join(logs, "prompts.jsonl"), FAKE_ACP_TICK_DIR: join(logs, "ticks") }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" },
+      acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_STEERING: "1", FAKE_ACP_CALLS: join(logs, "calls.jsonl"), FAKE_ACP_LOG: join(logs, "prompts.jsonl"), FAKE_ACP_TICK_DIR: join(logs, "ticks") }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" },
     },
     // Claude's adapter on an API key: its turns are billed by use.
     {
@@ -379,7 +380,7 @@ function configure(cfg, { dataDir }) {
       name: "paid",
       type: "acp",
       enabled: true,
-      acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_AUTH: "key", FAKE_ACP_CALLS: join(logs, "calls.jsonl"), FAKE_ACP_LOG: join(logs, "prompts.jsonl") }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" },
+      acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_AUTH: "key", FAKE_ACP_CALLS: join(logs, "calls.jsonl"), FAKE_ACP_LOG: join(logs, "prompts.jsonl") }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" },
     },
   ];
   // An agent that closes a session it is asked to, and opens one again without its history (Claude Code's, Codex's).
@@ -388,7 +389,7 @@ function configure(cfg, { dataDir }) {
     name: "closer",
     type: "acp",
     enabled: true,
-    acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_SESSION_CAPS: "close,resume", FAKE_ACP_CALLS: join(logs, "closer-calls.jsonl"), FAKE_ACP_LOG: join(logs, "closer-prompts.jsonl") }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" },
+    acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_SESSION_CAPS: "close,resume", FAKE_ACP_CALLS: join(logs, "closer-calls.jsonl"), FAKE_ACP_LOG: join(logs, "closer-prompts.jsonl") }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" },
   });
   // Claude's adapter whose every turn runs its Stop hook as it would end, as Claude Code's does (k3).
   cfg.upstreams.push({
@@ -396,7 +397,7 @@ function configure(cfg, { dataDir }) {
     name: "stopper",
     type: "acp",
     enabled: true,
-    acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_STOP_HOOK: "1", FAKE_ACP_CALLS: join(logs, "stopper-calls.jsonl"), FAKE_ACP_LOG: join(logs, "stopper-prompts.jsonl") }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" },
+    acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_STOP_HOOK: "1", FAKE_ACP_CALLS: join(logs, "stopper-calls.jsonl"), FAKE_ACP_LOG: join(logs, "stopper-prompts.jsonl") }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" },
   });
   // An agent nobody is signed in to: its login is read from its own folder, which holds none.
   cfg.upstreams.push({
@@ -404,16 +405,16 @@ function configure(cfg, { dataDir }) {
     name: "out",
     type: "acp",
     enabled: true,
-    acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_HOME_LOGIN: "1", CLAUDE_CONFIG_DIR: join(logs, "no-login") }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" },
+    acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_HOME_LOGIN: "1", CLAUDE_CONFIG_DIR: join(logs, "no-login") }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" },
   });
   // Workers on Codex and on Cursor's SDK. The Codex is one that lists no hooks: a task's report is asked of it by a prompt
   // of its own, as its turn ended without one — with Filament's hooks, its Stop hook asks it, as Claude's does.
   cfg.upstreams.push(
     { id: "leader", name: "Leader", type: "acp", enabled: true,
-      acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_MCP_CAPS: "http" }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" } },
-    { id: "personal", name: "Personal", type: "codex", enabled: true, acp: { command: process.execPath, args: [FAKE_CODEX], env: { CODEX_HOME: join(logs, "personal"), FAKE_CODEX_CALLS: join(logs, "personal.jsonl") }, cwdDefault: dataDir, permissions: "allow-all" } },
-    { id: "alias", name: "Alias", type: "codex", enabled: true, acp: { command: process.execPath, args: [FAKE_CODEX], home: join(logs, "alias"), env: { FAKE_CODEX_CALLS: join(logs, "alias.jsonl") }, cwdDefault: dataDir, permissions: "allow-all" } },
-    { id: "cxw", name: "cxw", type: "codex", enabled: true, acp: { command: process.execPath, args: [FAKE_CODEX], home: dataDir, env: { FAKE_CODEX_HOOKS: "0", FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_TIERS: "1", FAKE_CODEX_CALLS: join(logs, "cxw.jsonl") }, cwdDefault: dataDir, permissions: "allow-all" } },
+      acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_MCP_CAPS: "http" }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" } },
+    { id: "personal", name: "Personal", type: "codex", enabled: true, acp: { command: NODE, args: [FAKE_CODEX], env: { CODEX_HOME: join(logs, "personal"), FAKE_CODEX_CALLS: join(logs, "personal.jsonl") }, cwdDefault: dataDir, permissions: "allow-all" } },
+    { id: "alias", name: "Alias", type: "codex", enabled: true, acp: { command: NODE, args: [FAKE_CODEX], home: join(logs, "alias"), env: { FAKE_CODEX_CALLS: join(logs, "alias.jsonl") }, cwdDefault: dataDir, permissions: "allow-all" } },
+    { id: "cxw", name: "cxw", type: "codex", enabled: true, acp: { command: NODE, args: [FAKE_CODEX], home: dataDir, env: { FAKE_CODEX_HOOKS: "0", FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_TIERS: "1", FAKE_CODEX_CALLS: join(logs, "cxw.jsonl") }, cwdDefault: dataDir, permissions: "allow-all" } },
     { id: "curw", name: "curw", type: "cursor-sdk", enabled: true, apiKey: "ck-test", acp: { cwdDefault: dataDir, permissions: "allow-all" } },
   );
   cfg.routes = [

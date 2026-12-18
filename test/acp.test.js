@@ -13,6 +13,7 @@ import { estimateBodyTokens } from "../src/core/tokens.js";
 import { mergeRules, shapeAnthropic, parseModelSuffix } from "../src/rules.js";
 import { until } from "./helpers/wait.js";
 import { keptConversations } from "../src/adapters/agents/acp/sessions.js";
+import { NODE } from "./helpers/runtime.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FAKE = join(here, "fixtures", "fake-acp-agent.mjs");
@@ -89,25 +90,25 @@ before(async () => {
   cfg.memory.enabled = false;
   // The routes with backups below are tried: failover is off until switched on (the owner's of 11-09).
   cfg.rules.resilience.failover = true;
-  cfg.upstreams = [{ id: "fake", name: "fake", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_LOG: logFile }, cwdDefault: projDir, thoughts: "thinking-block", toolActivity: "text", permissions: "allow-all" } },
+  cfg.upstreams = [{ id: "fake", name: "fake", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_LOG: logFile }, cwdDefault: projDir, thoughts: "thinking-block", toolActivity: "text", permissions: "allow-all" } },
     // `hints: true` pinned: Filament's own voice is opt-in now (P2 — it used to be the default), and the hints test
     // below is specifically about that feature. Every other fake upstream leaves it off, which is the new default.
-    { id: "fakecfg", name: "fake with config options", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_LOG: logFile, FAKE_ACP_CONFIG: "1", FAKE_ACP_ALLOW_LOAD: "1" }, modelSelection: "session", cwdDefault: projDir, permissions: "allow-all", hints: true } }];
-  cfg.upstreams.push({ id: "fakeparam", name: "fake with model parameters", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_LOG: logFile, FAKE_ACP_PARAMS: "1" }, cwdDefault: projDir, permissions: "allow-all", hints: false } });
+    { id: "fakecfg", name: "fake with config options", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_LOG: logFile, FAKE_ACP_CONFIG: "1", FAKE_ACP_ALLOW_LOAD: "1" }, modelSelection: "session", cwdDefault: projDir, permissions: "allow-all", hints: true } }];
+  cfg.upstreams.push({ id: "fakeparam", name: "fake with model parameters", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_LOG: logFile, FAKE_ACP_PARAMS: "1" }, cwdDefault: projDir, permissions: "allow-all", hints: false } });
   // `timeoutMs`: the silence limit it had until no clock ended an agent's turn (HarnessV3-FailurePoints §4 B), kept
   // as the condition the quiet turn's test below failed under; nothing reads it now.
-  cfg.upstreams.push({ id: "fakeslow", name: "fake that goes silent", type: "acp", timeoutMs: 2500, acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_LOG: logFile, FAKE_ACP_HOLD_GATE: holdDir }, cwdDefault: projDir, permissions: "allow-all", hints: false } });
-  cfg.upstreams.push({ id: "fakehk", name: "fake with a housekeeping model", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_LOG: logFile }, cwdDefault: projDir, permissions: "allow-all", hints: false, housekeeping: "model", housekeepingModel: "agent/title-helper" } });
-  cfg.upstreams.push({ id: "fakeask", name: "fake that asks", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_LOG: logFile }, cwdDefault: projDir, permissions: "ask", hints: false } });
-  cfg.upstreams.push({ id: "fakefull", name: "fake with the full client bridge", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_LOG: logFile }, cwdDefault: projDir, permissions: "allow-all", hints: false, clientBridge: "full" } });
-  cfg.upstreams.push({ id: "fakenative", name: "fake with the native toolset", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_LOG: logFile }, cwdDefault: projDir, permissions: "allow-all", hints: false, clientBridge: "native", nativeTools: true } });
+  cfg.upstreams.push({ id: "fakeslow", name: "fake that goes silent", type: "acp", timeoutMs: 2500, acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_LOG: logFile, FAKE_ACP_HOLD_GATE: holdDir }, cwdDefault: projDir, permissions: "allow-all", hints: false } });
+  cfg.upstreams.push({ id: "fakehk", name: "fake with a housekeeping model", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_LOG: logFile }, cwdDefault: projDir, permissions: "allow-all", hints: false, housekeeping: "model", housekeepingModel: "agent/title-helper" } });
+  cfg.upstreams.push({ id: "fakeask", name: "fake that asks", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_LOG: logFile }, cwdDefault: projDir, permissions: "ask", hints: false } });
+  cfg.upstreams.push({ id: "fakefull", name: "fake with the full client bridge", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_LOG: logFile }, cwdDefault: projDir, permissions: "allow-all", hints: false, clientBridge: "full" } });
+  cfg.upstreams.push({ id: "fakenative", name: "fake with the native toolset", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_LOG: logFile }, cwdDefault: projDir, permissions: "allow-all", hints: false, clientBridge: "native", nativeTools: true } });
   // P9.2: the same native+steering configuration on an agent that DECLARES it cannot take HTTP MCP servers, and on one
   // that declares it can — the gate must skip the first and leave the second exactly as before.
-  cfg.upstreams.push({ id: "fakenomcp", name: "fake that declares no HTTP MCP", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_LOG: logFile, FAKE_ACP_MCP_CAPS: "none" }, cwdDefault: projDir, permissions: "allow-all", hints: false, clientBridge: "native", nativeTools: true, steering: true } });
-  cfg.upstreams.push({ id: "fakehttpmcp", name: "fake that declares HTTP MCP", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_LOG: logFile, FAKE_ACP_MCP_CAPS: "http" }, cwdDefault: projDir, permissions: "allow-all", hints: false, clientBridge: "native", nativeTools: true } });
-  cfg.upstreams.push({ id: "fakeauto", name: "fake with default thoughts", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_LOG: logFile }, cwdDefault: projDir, permissions: "allow-all", hints: false } });
-  cfg.upstreams.push({ id: "fakewait", name: "fake whose commands run long", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_LOG: logFile }, cwdDefault: projDir, permissions: "allow-all", hints: false, clientBridge: "full" } });
-  cfg.upstreams.push({ id: "fakefullno", name: "fake with the full client bridge that refuses", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_LOG: logFile }, cwdDefault: projDir, permissions: "reject", hints: false, clientBridge: "full" } });
+  cfg.upstreams.push({ id: "fakenomcp", name: "fake that declares no HTTP MCP", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_LOG: logFile, FAKE_ACP_MCP_CAPS: "none" }, cwdDefault: projDir, permissions: "allow-all", hints: false, clientBridge: "native", nativeTools: true, steering: true } });
+  cfg.upstreams.push({ id: "fakehttpmcp", name: "fake that declares HTTP MCP", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_LOG: logFile, FAKE_ACP_MCP_CAPS: "http" }, cwdDefault: projDir, permissions: "allow-all", hints: false, clientBridge: "native", nativeTools: true } });
+  cfg.upstreams.push({ id: "fakeauto", name: "fake with default thoughts", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_LOG: logFile }, cwdDefault: projDir, permissions: "allow-all", hints: false } });
+  cfg.upstreams.push({ id: "fakewait", name: "fake whose commands run long", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_LOG: logFile }, cwdDefault: projDir, permissions: "allow-all", hints: false, clientBridge: "full" } });
+  cfg.upstreams.push({ id: "fakefullno", name: "fake with the full client bridge that refuses", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_LOG: logFile }, cwdDefault: projDir, permissions: "reject", hints: false, clientBridge: "full" } });
   cfg.routes = [{ match: "agent/*", upstream: "fake", upstreamModel: "{1}", format: "auto" }, { match: "cfg/*", upstream: "fakecfg", upstreamModel: "{1}", format: "auto" }, { match: "cp/*", upstream: "fakeparam", upstreamModel: "{1}", format: "auto" }, { match: "slow/*", upstream: "fakeslow", upstreamModel: "{1}", format: "auto" }, { match: "hk/*", upstream: "fakehk", upstreamModel: "{1}", format: "auto" }, { match: "ask/*", upstream: "fakeask", upstreamModel: "{1}", format: "auto" }, { match: "full/*", upstream: "fakefull", upstreamModel: "{1}", format: "auto" }, { match: "native/*", upstream: "fakenative", upstreamModel: "{1}", format: "auto" }, { match: "nomcp/*", upstream: "fakenomcp", upstreamModel: "{1}", format: "auto" }, { match: "httpmcp/*", upstream: "fakehttpmcp", upstreamModel: "{1}", format: "auto" }];
   cfg.routes.push({ match: "auto/*", upstream: "fakeauto", upstreamModel: "{1}", format: "auto" });
   cfg.routes.push({ match: "wait/*", upstream: "fakewait", upstreamModel: "{1}", format: "auto" });
@@ -1162,7 +1163,7 @@ test("conversation map survives a restart and the agent session is reloaded", as
   const cfg = defaultConfig(); cfg.server.port = 0; cfg.server.loopbackTrust = "legacy"; cfg.server.inboundKeys = ["k"]; cfg.observability.logFile = "";
   // This suite routes `agent/*` to its fake ACP upstream: the agent loop, always on (the owner's of 11-09), claims an
   // `agent/<model>` name only on a harness chat's turn or Filament's own call, and these are a client's requests.
-  cfg.upstreams = [{ id: "fake", name: "fake", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_LOG: log2, FAKE_ACP_ALLOW_LOAD: "1" }, cwdDefault: dir } }];
+  cfg.upstreams = [{ id: "fake", name: "fake", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_LOG: log2, FAKE_ACP_ALLOW_LOAD: "1" }, cwdDefault: dir } }];
   cfg.routes = [{ match: "agent/*", upstream: "fake", upstreamModel: "{1}" }];
   writeFileSync(join(dir, "config.json"), JSON.stringify(cfg));
   let a1 = createApp({ dataDir: dir, overrides: { port: 0 } }); const p1 = (await a1.start()).port;
@@ -1184,7 +1185,7 @@ test("an ACP primary that fails before output falls back to the next upstream", 
   const fb = http.createServer((req, res) => { let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ id: "m", type: "message", role: "assistant", model: "fb", content: [{ type: "text", text: "fallback answered" }], stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 } })); }); });
   await new Promise((r) => fb.listen(0, "127.0.0.1", r));
   const cfg = app.config;
-  cfg.upstreams.push({ id: "deadagent", name: "d", type: "acp", enabled: true, acp: { command: process.execPath, args: ["-e", "process.exit(2)"] } }, { id: "fbhttp", name: "f", type: "anthropic-compatible", baseUrl: `http://127.0.0.1:${fb.address().port}`, apiKey: "k", enabled: true });
+  cfg.upstreams.push({ id: "deadagent", name: "d", type: "acp", enabled: true, acp: { command: NODE, args: ["-e", "process.exit(2)"] } }, { id: "fbhttp", name: "f", type: "anthropic-compatible", baseUrl: `http://127.0.0.1:${fb.address().port}`, apiKey: "k", enabled: true });
   cfg.routes.unshift({ match: "resilient/*", upstream: "deadagent", upstreamModel: "{1}", format: "auto", enabled: true, fallbacks: [{ upstream: "fbhttp", upstreamModel: "fb" }] });
   try {
     const r = await fetch(`http://127.0.0.1:${port}/v1/messages`, { method: "POST", headers: H, body: JSON.stringify({ model: "resilient/x", max_tokens: 10, messages: [{ role: "user", content: "hi" }] }) });
@@ -1212,7 +1213,7 @@ test("a coding agent that takes a request over and fails before its first word s
   const cfg = app.config;
   cfg.upstreams.push(
     { id: "downhttp3", name: "dh", type: "anthropic-compatible", baseUrl: `http://127.0.0.1:${/** @type {any} */ (down.address()).port}`, apiKey: "k", enabled: true },
-    { id: "deadagent3", name: "d", type: "acp", enabled: true, acp: { command: process.execPath, args: ["-e", "process.exit(2)"] } },
+    { id: "deadagent3", name: "d", type: "acp", enabled: true, acp: { command: NODE, args: ["-e", "process.exit(2)"] } },
     { id: "fbhttp3", name: "f", type: "anthropic-compatible", baseUrl: `http://127.0.0.1:${/** @type {any} */ (fb.address()).port}`, apiKey: "k", enabled: true },
   );
   cfg.routes.unshift({ match: "overtaken/*", upstream: "downhttp3", upstreamModel: "{1}", format: "auto", enabled: true, fallbacks: [{ upstream: "deadagent3", upstreamModel: "{1}" }, { upstream: "fbhttp3", upstreamModel: "fb" }] });
@@ -1242,7 +1243,7 @@ test("a coding agent that takes a request over and fails before its first word s
   const cfg = app.config;
   cfg.upstreams.push(
     { id: "downhttp4", name: "dh", type: "anthropic-compatible", baseUrl: `http://127.0.0.1:${/** @type {any} */ (down.address()).port}`, apiKey: "k", enabled: true },
-    { id: "deadagent4", name: "d", type: "acp", enabled: true, acp: { command: process.execPath, args: ["-e", "process.exit(2)"] } },
+    { id: "deadagent4", name: "d", type: "acp", enabled: true, acp: { command: NODE, args: ["-e", "process.exit(2)"] } },
     { id: "silenthttp4", name: "s", type: "anthropic-compatible", baseUrl: `http://127.0.0.1:${/** @type {any} */ (silent.address()).port}`, apiKey: "k", enabled: true },
   );
   cfg.routes.unshift({ match: "abandoned/*", upstream: "downhttp4", upstreamModel: "{1}", format: "auto", enabled: true, fallbacks: [{ upstream: "deadagent4", upstreamModel: "{1}" }, { upstream: "silenthttp4", upstreamModel: "s" }] });
@@ -1262,7 +1263,7 @@ test("a coding agent that takes a request over and fails before its first word s
 // own words lost)
 test("a route nobody answers on keeps what each said as it failed", async () => {
   const cfg = app.config;
-  cfg.upstreams.push({ id: "deadagent2", name: "d", type: "acp", enabled: true, acp: { command: process.execPath, args: ["-e", "process.exit(2)"] } }, { id: "deadhttp", name: "f", type: "anthropic-compatible", baseUrl: "http://127.0.0.1:9", apiKey: "k", enabled: true });
+  cfg.upstreams.push({ id: "deadagent2", name: "d", type: "acp", enabled: true, acp: { command: NODE, args: ["-e", "process.exit(2)"] } }, { id: "deadhttp", name: "f", type: "anthropic-compatible", baseUrl: "http://127.0.0.1:9", apiKey: "k", enabled: true });
   cfg.routes.unshift({ match: "nobody/*", upstream: "deadagent2", upstreamModel: "{1}", format: "auto", enabled: true, fallbacks: [{ upstream: "deadhttp", upstreamModel: "fb" }] });
   try {
     const r = await fetch(`http://127.0.0.1:${port}/v1/messages`, { method: "POST", headers: H, body: JSON.stringify({ model: "nobody/x", max_tokens: 10, messages: [{ role: "user", content: "hi" }] }) });
@@ -1288,7 +1289,7 @@ test("an agent that could not list its models says why, on the Refresh and the r
   // (fails before: yes — its failure stayed in a debug line; the list said 0 models and nothing more)
   const cfg = app.config;
   const fakeAcp = { ...cfg.upstreams.find((u) => u.id === "fake").acp, env: {} }; // the agent that answers, logging nowhere
-  cfg.upstreams.push({ id: "nolist", name: "n", type: "acp", enabled: true, acp: { command: process.execPath, args: ["-e", "process.exit(2)"] } });
+  cfg.upstreams.push({ id: "nolist", name: "n", type: "acp", enabled: true, acp: { command: NODE, args: ["-e", "process.exit(2)"] } });
   try {
     const said = async (refresh) => (await (await fetch(`http://127.0.0.1:${port}/api/models${refresh ? "?refresh=1" : ""}`)).json()).upstreams.nolist;
     const refreshed = await said(true);
@@ -1306,7 +1307,7 @@ test("an agent that could not list its models says why, on the Refresh and the r
 });
 
 test("agent failure before output becomes a 502 in the client's format", async () => {
-  const cfg = app.config; cfg.upstreams.push({ id: "broken", name: "b", type: "acp", enabled: true, acp: { command: process.execPath, args: ["-e", "process.exit(3)"], mode: "agent" } }); cfg.routes.push({ match: "broken/*", upstream: "broken", upstreamModel: "{1}", format: "auto", enabled: true });
+  const cfg = app.config; cfg.upstreams.push({ id: "broken", name: "b", type: "acp", enabled: true, acp: { command: NODE, args: ["-e", "process.exit(3)"], mode: "agent" } }); cfg.routes.push({ match: "broken/*", upstream: "broken", upstreamModel: "{1}", format: "auto", enabled: true });
   const r = await fetch(`http://127.0.0.1:${port}/v1/messages`, { method: "POST", headers: H, body: JSON.stringify({ model: "broken/x", max_tokens: 10, messages: [{ role: "user", content: "hi" }] }) });
   assert.equal(r.status, 502); const j = await r.json(); assert.equal(j.type, "error"); assert.ok(j.error.message.includes("broken"), j.error.message);
 });

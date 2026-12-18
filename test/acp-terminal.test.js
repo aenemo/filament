@@ -13,6 +13,7 @@ import { SHELL, resolveShell, terminalSpawn, terminalLine } from "../src/adapter
 import { LocalHands } from "../src/adapters/tools/local-hands.js";
 import { safeEnv } from "../src/adapters/tools/hands.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const WIN = process.platform === "win32";
 /** @type {string[]} */
@@ -59,7 +60,7 @@ test("terminalSpawn: cmd.exe's own commands on its line, escaped once; programs 
 
 test("a program's arguments arrive whole, hostile ones included (fails before: yes — joined unquoted through the shell, `x&y` ran `y`)", async () => {
   const dir = folder();
-  const t = await run({ command: process.execPath, args: [join(dir, "echo.js"), ...HOSTILE], cwd: dir });
+  const t = await run({ command: NODE, args: [join(dir, "echo.js"), ...HOSTILE], cwd: dir });
   assert.equal(t.exit?.exitCode, 0, t.output);
   assert.deepEqual(JSON.parse(t.output), HOSTILE);
 });
@@ -75,11 +76,11 @@ test("a batch file found by name on the agent's PATH, and one only the folder ha
   const dir = folder();
   const bin = join(dir, "with space");
   mkdirSync(bin);
-  writeFileSync(join(bin, "argshim.cmd"), `@"${process.execPath}" "${join(dir, "echo.js")}" %*\r\n`);
+  writeFileSync(join(bin, "argshim.cmd"), `@"${NODE}" "${join(dir, "echo.js")}" %*\r\n`);
   const name = Object.keys(process.env).find((k) => k.toUpperCase() === "PATH") === "PATH" ? "Path" : "PATH";
   const byName = await run({ command: "argshim", args: HOSTILE, cwd: dir, env: [{ name, value: `${bin};${process.env.PATH || ""}` }] });
   assert.deepEqual(JSON.parse(byName.output), HOSTILE, byName.output);
-  writeFileSync(join(dir, "localshim.cmd"), `@"${process.execPath}" "%~dp0echo.js" %*\r\n`);
+  writeFileSync(join(dir, "localshim.cmd"), `@"${NODE}" "%~dp0echo.js" %*\r\n`);
   const here = await run({ command: "localshim", args: HOSTILE, cwd: dir });
   assert.deepEqual(JSON.parse(here.output), HOSTILE, here.output);
 });
@@ -97,7 +98,7 @@ test("a terminal keeps the last of what its command printed, to the limit, as on
   const parts = Array.from({ length: 30 }, (_, i) => `${i}:` + "aé中😀".repeat(i % 9) + "z".repeat((i * 37) % 300) + "\n");
   const all = parts.join("");
   for (const limit of [1, 1000, all.length, all.length + 5]) {
-    const t = await run({ command: process.execPath, args: [join(dir, "chunks.js")], cwd: dir, outputByteLimit: limit });
+    const t = await run({ command: NODE, args: [join(dir, "chunks.js")], cwd: dir, outputByteLimit: limit });
     assert.equal(t.exit?.exitCode, 0);
     assert.equal(t.output, all.slice(-limit), `limit ${limit}`);
     assert.equal(t.truncated, all.length > limit, `limit ${limit}`);
@@ -116,7 +117,7 @@ test("a chatty command's output past a big limit costs each chunk its own length
   // The thread's own CPU time: the event loop's busy time counts the stretches a loaded machine leaves it waiting to
   // run, and the full suite's load carried it past the mark with no copying at all.
   const before = process.threadCpuUsage();
-  const t = await run({ command: process.execPath, args: [join(dir, "chatty.js")], cwd: dir, outputByteLimit: 10_000_000 });
+  const t = await run({ command: NODE, args: [join(dir, "chatty.js")], cwd: dir, outputByteLimit: 10_000_000 });
   const used = process.threadCpuUsage(before);
   const busy = (used.user + used.system) / 1000;
   assert.equal(t.output.length, 10_000_000);
@@ -125,7 +126,7 @@ test("a chatty command's output past a big limit costs each chunk its own length
 });
 
 test("a command line alone runs in the shell as written, a quoted program first included (fails before: yes — cmd.exe's /s took its first and last quotes)", async () => {
-  const t = await run({ command: `"${process.execPath}" -e "process.stdout.write(String(6*7))"`, cwd: folder() });
+  const t = await run({ command: `"${NODE}" -e "process.stdout.write(String(6*7))"`, cwd: folder() });
   assert.equal(t.output.trim(), "42", t.output);
 });
 
@@ -150,7 +151,7 @@ test("where the `bash` tool's shell is cmd.exe (no Git Bash here), a line runs t
   assert.equal(cmd.kind, "cmd");
   /** @type {any} */
   const term = { output: "", exit: null };
-  await new LocalHands({ shell: cmd }).runTerminal(/** @type {any} */ ({ command: `"${process.execPath}" -e "process.stdout.write(String(6*7))"`, cwd: folder() }), term);
+  await new LocalHands({ shell: cmd }).runTerminal(/** @type {any} */ ({ command: `"${NODE}" -e "process.stdout.write(String(6*7))"`, cwd: folder() }), term);
   assert.equal(term.output.trim(), "42", term.output);
 });
 
@@ -167,19 +168,19 @@ test("a command the hands run gets the bash hand's environment, with none of the
     const print = `process.stdout.write([process.env.${KEY}, process.env.${OWN}].map(String).join(','))`;
     const none = "undefined,undefined";
     // A program and its arguments, as ACP's `terminal/create` sends them.
-    const program = await run({ command: process.execPath, args: ["-e", print], cwd: dir });
+    const program = await run({ command: NODE, args: ["-e", print], cwd: dir });
     assert.equal(program.output, none);
     // A command line, as Cursor's SDK and Filament's MCP server send one.
-    const line = await run({ command: `"${process.execPath}" -e "${print}"`, cwd: dir });
+    const line = await run({ command: `"${NODE}" -e "${print}"`, cwd: dir });
     assert.equal(line.output, none);
     if (WIN) {
       /** @type {any} */
       const term = { output: "", exit: null };
-      await new LocalHands({ shell: resolveShell({ isFile: () => false }) }).runTerminal(/** @type {any} */ ({ command: `"${process.execPath}" -e "${print}"`, cwd: dir }), term);
+      await new LocalHands({ shell: resolveShell({ isFile: () => false }) }).runTerminal(/** @type {any} */ ({ command: `"${NODE}" -e "${print}"`, cwd: dir }), term);
       assert.equal(term.output, none, "where the `bash` tool's shell is cmd.exe too");
     }
     // What the agent itself sets for its command is the command's.
-    const given = await run({ command: process.execPath, args: ["-e", print], cwd: dir, env: [{ name: KEY, value: "the agent's own" }] });
+    const given = await run({ command: NODE, args: ["-e", print], cwd: dir, env: [{ name: KEY, value: "the agent's own" }] });
     assert.equal(given.output, "the agent's own,undefined");
   } finally {
     for (const [k, v] of Object.entries(was)) {
@@ -194,7 +195,7 @@ test("a command line's shell is ended with what it started, and the terminal exi
   /** @type {any} */
   const term = { output: "", exit: null };
   const hands = new LocalHands();
-  const ran = hands.runTerminal(/** @type {any} */ ({ command: `"${process.execPath}" -e "console.log('up'); setTimeout(()=>{},60000)"`, cwd: folder() }), term);
+  const ran = hands.runTerminal(/** @type {any} */ ({ command: `"${NODE}" -e "console.log('up'); setTimeout(()=>{},60000)"`, cwd: folder() }), term);
   await until(() => term.output.includes("up"), "the command to start");
   const t0 = Date.now();
   hands.kill(term);

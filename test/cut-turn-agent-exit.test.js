@@ -17,6 +17,7 @@ import { startApp, FAKE_ACP_AGENT } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { disposeBackgroundShells, tellLater } from "../src/adapters/tools/hands.js";
 import { RESUME_LINE } from "../src/app/sessions/resume-cut.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** JSON lines of a file, oldest first. @param {string} file @returns {any[]} */
 const lines = (file) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
@@ -32,7 +33,7 @@ async function rig(env = {}) {
   mkdirSync(projDir);
   const prompts = join(root, "prompts.jsonl");
   const configure = (/** @type {any} */ cfg) => {
-    cfg.upstreams = [{ id: "claude", name: "claude", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_LOG: prompts, ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false } }];
+    cfg.upstreams = [{ id: "claude", name: "claude", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_LOG: prompts, ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false } }];
     cfg.routes = [{ match: "claude/*", upstream: "claude", upstreamModel: "{1}", enabled: true }];
     cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
     cfg.memory.autopilot = { enabled: false };

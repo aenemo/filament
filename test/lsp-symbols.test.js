@@ -19,6 +19,7 @@ import { projectFolderOf } from "../src/services/project-folder.js";
 import { stubDocument } from "./helpers/dom-stub.js";
 import { removeDirs } from "./helpers/wait.js";
 import { startApp, fakeUpstream } from "./helpers/app.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-lsp.mjs", import.meta.url));
 /** @type {string[]} */
@@ -202,7 +203,7 @@ describe("the project's names an @# asks for (projectSymbols)", () => {
     const log = join(fresh("log"), "fake.log");
     const pool = createLspPool();
     try {
-      const fake = /** @type {import("../src/adapters/lsp/servers.js").LspEntry} */ ({ name: "fake", from: "yours", on: true, spec: { name: "fake", command: process.execPath, args: [FAKE, `--log=${log}`], env: { FAKE_LSP_ELSEWHERE: lib }, languages: { ".js": "javascript" } } });
+      const fake = /** @type {import("../src/adapters/lsp/servers.js").LspEntry} */ ({ name: "fake", from: "yours", on: true, spec: { name: "fake", command: NODE, args: [FAKE, `--log=${log}`], env: { FAKE_LSP_ELSEWHERE: lib }, languages: { ".js": "javascript" } } });
       const got = await projectSymbols("oth", { root: dir, files: ["app.js", "src/util.js"], servers: [fake], pool });
       assert.deepEqual(got, { symbols: [{ name: "other", kind: "function", container: "", path: "src/util.js", line: 2, end: 2 }], said: "" });
       const opened = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.method === "textDocument/didOpen").map((l) => fileURLToPath(l.params.textDocument.uri));
@@ -246,7 +247,7 @@ describe("GET /api/lsp/symbols, in a running Filament", () => {
   });
 
   test("a chat's own servers answer, as its turns have them; a chat not held, a folder outside the roots, refused", async () => {
-    const settings = { lsp: { servers: [{ name: "fake", command: process.execPath, args: [FAKE], extensionToLanguage: { ".js": "javascript" } }] } };
+    const settings = { lsp: { servers: [{ name: "fake", command: NODE, args: [FAKE], extensionToLanguage: { ".js": "javascript" } }] } };
     const res = await shim.api("/api/sessions", { method: "POST", body: { cwd: root, model: "agent/brain-model", preset: "plain", settings } });
     if (res.status !== 200) assert.fail(`HTTP ${res.status}: ${await res.text()}`);
     const id = String((await res.json()).id);

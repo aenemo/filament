@@ -20,6 +20,7 @@ import { createAnthropicAccumulator } from "../src/ui/harness/lib/stream.js";
 import { alternativesOf } from "../src/ui/lib/accounts.js";
 import { FIXTURES, parseSse, startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const now = 1_800_000_000_000;
 const reset = now + 3_600_000;
@@ -134,7 +135,7 @@ async function chat(t, scenario) {
         return {
           id, name: "Codex · " + account, type: "codex", enabled: true,
           ...(scenario.workWindow && i === 1 ? { pricing: { "gpt-6-astra": { contextTokens: scenario.workWindow } } } : {}),
-          acp: { account, ...(scenario.blocked && i ? {} : { home }), ...(scenario.worker && !i ? { shareWorkerHistory: true } : {}), ...(i === 1 && scenario.noSeed ? { seedHistory: false } : {}), ...(i === 1 && scenario.catchUp === false ? { catchUp: false } : {}), command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env, cwdDefault: project, permissions: "allow-all" },
+          acp: { account, ...(scenario.blocked && i ? {} : { home }), ...(scenario.worker && !i ? { shareWorkerHistory: true } : {}), ...(i === 1 && scenario.noSeed ? { seedHistory: false } : {}), ...(i === 1 && scenario.catchUp === false ? { catchUp: false } : {}), command: NODE, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env, cwdDefault: project, permissions: "allow-all" },
         };
       });
       cfg.routes = [

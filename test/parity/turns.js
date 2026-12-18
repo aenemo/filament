@@ -19,6 +19,7 @@ import { FIXTURES } from "../helpers/app.js";
 import { until } from "../helpers/wait.js";
 import { judge, scriptOf } from "../../src/core/parity/harness.js";
 import { SUB_LOOP, brainSays, systemOf } from "./stage.js";
+import { NODE } from "../helpers/runtime.js";
 
 /** @typedef {import("../../src/core/parity/harness.js").Probe} Probe */
 /** @typedef {import("../../src/core/parity/harness.js").Observation} Observation */
@@ -222,7 +223,7 @@ export const STEPS = {
   async "ts-04"(stage, agent) {
     stage.brain(plays({}));
     const from = stage.mark(agent);
-    const id = await stage.open(agent, { settings: { plugins: { mcp: [{ name: "notes", command: process.execPath, args: [join(FIXTURES, "mcp-server.mjs")] }] } } });
+    const id = await stage.open(agent, { settings: { plugins: { mcp: [{ name: "notes", command: NODE, args: [join(FIXTURES, "mcp-server.mjs")] }] } } });
     const one = await turn(stage, id, "one");
     await stage.patch(id, { plugins: { mcp: [] } });
     // A coding agent's chat asks whether to go on in its session as it is: the person's Send as it is.

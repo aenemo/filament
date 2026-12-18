@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fakeUpstream, FIXTURES, startApp } from "./helpers/app.js";
 import { chromePage, chromeSkip } from "./helpers/chrome-page.js";
 import { until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 describe("worker decisions through the chat page", { skip: chromeSkip }, () => {
   const { page, send, type } = chromePage("<!doctype html><body>Ready</body>", "document.body?.innerText === 'Ready'");
@@ -18,7 +19,7 @@ describe("worker decisions through the chat page", { skip: chromeSkip }, () => {
       configure(cfg, { dataDir }) {
         cfg.upstreams = [
           { id: "codex", name: "Codex", type: "codex", enabled: true, acp: {
-            command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")],
+            command: NODE, args: [join(FIXTURES, "fake-codex-app-server.mjs")],
             cwdDefault: dataDir, env: { CODEX_HOME: join(dataDir, "personal") },
           } },
           { id: "m", name: "Test", type: "anthropic", baseUrl: up.url, apiKey: "test", enabled: true },

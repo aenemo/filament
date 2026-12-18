@@ -29,6 +29,7 @@ import { permissionBlock } from "../src/ui/harness/conversation/interaction.js";
 import { createDecisions } from "../src/ui/harness/conversation/decisions.js";
 import { createModeSwitch } from "../src/ui/harness/composer/mode.js";
 import * as labels from "../src/ui/harness/lib/labels.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** The reader of what a chat keeps (new with d-allow): loaded where a test needs it, so the others say their own failure. */
 const chatAlways = () => import("../src/app/agent/chat-always.js");
@@ -334,7 +335,7 @@ describe("Always allow in this chat, through a Filament", () => {
       configure: (cfg) => {
         cfg.upstreams = [
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true, models: ["brain-model"] },
-          { id: "coder", name: "coder", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: {}, cwdDefault: coderDir, permissions: "allow-all", hints: false } },
+          { id: "coder", name: "coder", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: {}, cwdDefault: coderDir, permissions: "allow-all", hints: false } },
         ];
         cfg.routes = [
           { match: "brain-*", upstream: "m", upstreamModel: "{model}", enabled: true },

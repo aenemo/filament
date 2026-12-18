@@ -18,6 +18,7 @@ import { pairLinkWords } from "../src/cli/commands.js";
 import { REMOTES_FILE, connectRemote, connectTo, disconnect, pairingOf, readRemotes } from "../src/cli/remotes.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 /**
  * A proxy on this machine for `port`, as tailscale serve is: each request handed on with X-Forwarded-For, the stream
@@ -86,7 +87,7 @@ test("filament pair's links: the certificate's fingerprint said for the network'
 
 // (fails before: yes — the review of s4e: `--from` with no folder threw a TypeError from path.join)
 test("scripts/vendor-qr.mjs --from with no folder is a usage error, and nothing is vendored", () => {
-  const r = spawnSync(process.execPath, [join("scripts", "vendor-qr.mjs"), "--from"], { encoding: "utf8" });
+  const r = spawnSync(NODE, [join("scripts", "vendor-qr.mjs"), "--from"], { encoding: "utf8" });
   assert.equal(r.status, 2, r.stderr);
   assert.match(r.stderr, /^usage: node scripts\/vendor-qr\.mjs \[--from <folder>\]/);
   assert.ok(!/TypeError/.test(r.stderr));

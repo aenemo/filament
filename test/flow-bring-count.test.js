@@ -17,6 +17,7 @@ import { pathToFileURL } from "node:url";
 import { bringUncommitted } from "../src/adapters/git/carry.js";
 import { leftBehind, ownWorktree } from "../src/adapters/git/places.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { SELF, selfEnv } from "./helpers/runtime.js";
 
 /** @type {string[]} */
 const made = [];
@@ -228,7 +229,7 @@ describe("the count is what Bring my uncommitted edits copies (places.js leftBeh
     const repo = repoOf({ "a.txt": "one\n" });
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^path$/i.test(k)));
     const script = `import { leftBehind } from ${JSON.stringify(pathToFileURL(resolve("src/adapters/git/places.js")).href)};\nconsole.log(JSON.stringify([await leftBehind(${JSON.stringify(plain)}), await leftBehind(${JSON.stringify(repo)})]));`;
-    const said = execFileSync(process.execPath, ["--input-type=module", "-e", script], { env: { ...env, Path: "", PATH: "" }, encoding: "utf8", windowsHide: true }).trim();
+    const said = execFileSync(SELF, ["--input-type=module", "-e", script], { env: selfEnv({ ...env, Path: "", PATH: "" }), encoding: "utf8", windowsHide: true }).trim();
     assert.deepEqual(JSON.parse(said), [{ ok: true, count: null }, { ok: true, count: null }], "no git: a box works in the folder, nothing is left behind");
   });
 

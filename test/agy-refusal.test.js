@@ -20,6 +20,7 @@ import { removeDirs, until } from "./helpers/wait.js";
 import { readProfile } from "../src/adapters/agents/acp/profile.js";
 import { confirmedOf } from "../src/core/catalogues.js";
 import { refusedPrompt } from "../src/core/refusal-words.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE_ACP = join(FIXTURES, "fake-acp-agent.mjs");
 const HOOK = `node "${fileURLToPath(new URL("./fixtures/hook.mjs", import.meta.url))}"`;
@@ -41,7 +42,7 @@ describe("Antigravity's turn goes on past a call Filament refused, with Filament
       writeFileSync(join(dir, `${name}.cmd`), `@"%~dp0\\node.exe" "%dp0%\\fake-acp-agent.mjs" %*\r\n`);
       return join(dir, `${name}.cmd`);
     }
-    writeFileSync(join(dir, name), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_ACP}" "$@"\n`);
+    writeFileSync(join(dir, name), `#!/bin/sh\nexec "${NODE}" "${FAKE_ACP}" "$@"\n`);
     chmodSync(join(dir, name), 0o755);
     return join(dir, name);
   };
@@ -57,7 +58,7 @@ describe("Antigravity's turn goes on past a call Filament refused, with Filament
           { id: "agycli", name: "Antigravity", type: "acp", acp: { command: agy, args: [], env, cwdDefault: projDir, permissions: "allow-all", hints: false } },
           // Its upstream's policy refuses whatever it asks: an outside client's turn, which no switch of a chat judges.
           { id: "agyref", name: "Antigravity", type: "acp", acp: { command: agy, args: [], env, cwdDefault: projDir, permissions: "reject", hints: false } },
-          { id: "plain", name: "Coder", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP], env: { FAKE_ACP_LOG: logs.plain }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
+          { id: "plain", name: "Coder", type: "acp", acp: { command: NODE, args: [FAKE_ACP], env: { FAKE_ACP_LOG: logs.plain }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
         ];
         cfg.routes = ["agycli", "agyref", "plain"].map((u) => ({ match: `${u}/*`, upstream: u, upstreamModel: "{1}", enabled: true }));
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };

@@ -11,6 +11,7 @@ import { trait } from "../../src/core/parity/traits.js";
 import { FIXTURES } from "../helpers/app.js";
 import { PLANTED, brainSays } from "./stage.js";
 import { REFUSED_AT_CALL, TOOL_PROBES, heldByConfig, refusedAtCall, splitRefused } from "./tools.js";
+import { NODE } from "../helpers/runtime.js";
 
 /** @typedef {import("../../src/core/parity/harness.js").Probe} Probe */
 /** @typedef {import("../../src/core/parity/harness.js").Observation} Observation */
@@ -28,7 +29,7 @@ const STANDING = new Set(["system", "first-prompt", "update", "mcp-instructions"
 const openSettings = (stage) => ({
   instructions: { userFiles: [join(stage.root, "yours.md")], session: PLANTED.session },
   subagents: { ask: ["product"] },
-  plugins: { mcp: [{ name: "notes", command: process.execPath, args: [join(FIXTURES, "mcp-server.mjs")], load: "core", note: "the parity channel" }], on: [{ id: "nudge@acme", hooks: true }] },
+  plugins: { mcp: [{ name: "notes", command: NODE, args: [join(FIXTURES, "mcp-server.mjs")], load: "core", note: "the parity channel" }], on: [{ id: "nudge@acme", hooks: true }] },
   skills: { on: [{ name: "greet" }, { name: PLANTED.ownSkill }] },
   // Two tools switched off: the loop's glob, which Claude Code has its own of, and web search, which Codex has too.
   loop: { tools: { glob: false, web_search: false }, addedFolders: [join(stage.root, "extra")] },

@@ -21,6 +21,7 @@ import { changeConfig } from "../src/app/config-change.js";
 import { startApp, FAKE_ACP_AGENT, FIXTURES } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { mockTimers } from "./helpers/clock.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE_CODEX = join(FIXTURES, "fake-codex-app-server.mjs");
 const FAKE_SDK = pathToFileURL(join(FIXTURES, "fake-cursor-sdk.mjs")).href;
@@ -134,7 +135,7 @@ describe("more than one account through the app: added, signed in each agent's w
    * @param {any} o
    */
   const terminalSpawn = (o) => {
-    if (![exe, process.execPath].includes(o.file) || ![FAKE_ACP_AGENT, FAKE_CODEX].includes(o.args[0]))
+    if (![exe, NODE].includes(o.file) || ![FAKE_ACP_AGENT, FAKE_CODEX].includes(o.args[0]))
       throw new Error(`the stand-in runs only the fakes, not ${o.file} ${o.args.join(" ")}`);
     const child = spawn(o.file, o.args, { cwd: o.cwd, env: o.env, windowsHide: true });
     // The folder of the agent signing in: Codex's for its fake, Claude Code's for its own (each set to the tests' own
@@ -174,8 +175,8 @@ describe("more than one account through the app: added, signed in each agent's w
     git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "init");
     for (const d of ["bin", "default-home", "broken-home", "wait-home", "codex-home", "codex-wait-home", "codex-broken-home", "codex-key-home"]) mkdirSync(join(root, d));
     exe = join(root, "bin", process.platform === "win32" ? "claude-agent-acp.exe" : "claude-agent-acp");
-    if (process.platform === "win32") copyFileSync(process.execPath, exe);
-    else symlinkSync(process.execPath, exe);
+    if (process.platform === "win32") copyFileSync(NODE, exe);
+    else symlinkSync(NODE, exe);
     process.env.FAKE_SDK_LOG = join(root, "sdk.jsonl");
     /** Claude's adapter, as the fake plays it, its login kept in its folder. @param {string} home @param {Record<string, string>} [env] */
     const claude = (home, env = {}) => ({
@@ -188,7 +189,7 @@ describe("more than one account through the app: added, signed in each agent's w
     });
     /** Codex's app-server, as the fake plays it, its login kept in CODEX_HOME. @param {string} home @param {Record<string, string>} [env] */
     const codex = (home, env = {}) => ({
-      command: process.execPath,
+      command: NODE,
       args: [FAKE_CODEX],
       env: { FAKE_CODEX_SIGNED_OUT: "home", CODEX_HOME: join(root, home), FAKE_CODEX_CALLS: join(root, `${home}.calls.jsonl`), ...env },
       cwdDefault: projDir,
@@ -439,7 +440,7 @@ describe("more than one account through the app: added, signed in each agent's w
     const r = await call("POST", "/cx/sign-in", { way: "chatgpt" });
     assert.equal(r.status, 200, r.error);
     const s = r.signIn;
-    assert.deepEqual([s.kind, s.way, s.name, s.code, s.line], ["browser", "chatgpt", "ChatGPT", null, commandLine([process.execPath, FAKE_CODEX, "login"], {}, process.platform)]);
+    assert.deepEqual([s.kind, s.way, s.name, s.code, s.line], ["browser", "chatgpt", "ChatGPT", null, commandLine([NODE, FAKE_CODEX, "login"], {}, process.platform)]);
     assert.match(s.url, /^https:\/\/auth\.example\.test\/oauth\/authorize\?state=login-/);
     const done = await ended("cx");
     assert.deepEqual([done.lastSignIn.outcome, done.lastSignIn.error], ["signed-in", null]);
@@ -461,7 +462,7 @@ describe("more than one account through the app: added, signed in each agent's w
     const s = r.signIn;
     assert.deepEqual(
       [s.kind, s.way, s.name, s.url, s.code, s.line],
-      ["browser", "chatgpt-code", "ChatGPT on another device", "https://auth.example.test/codex/device", "FAKE-1234", commandLine([process.execPath, FAKE_CODEX, "login"], { CODEX_HOME: codexHome }, process.platform)],
+      ["browser", "chatgpt-code", "ChatGPT on another device", "https://auth.example.test/codex/device", "FAKE-1234", commandLine([NODE, FAKE_CODEX, "login"], { CODEX_HOME: codexHome }, process.platform)],
     );
     const done = await ended("codex-work");
     assert.deepEqual([done.lastSignIn.outcome, done.account.identity.label], ["signed-in", "ChatGPT Plus"]);
@@ -520,7 +521,7 @@ describe("more than one account through the app: added, signed in each agent's w
     assert.equal(r.status, 200, r.error);
     assert.deepEqual([r.signIn.kind, r.signIn.name], ["terminal", "Codex (broken)"]);
     const t = ran.at(-1);
-    assert.deepEqual([t?.file, t?.args, t?.home], [process.execPath, [FAKE_CODEX, "login"], join(root, "codex-broken-home")]);
+    assert.deepEqual([t?.file, t?.args, t?.home], [NODE, [FAKE_CODEX, "login"], join(root, "codex-broken-home")]);
     const done = await ended("cxbroken");
     assert.equal(done.lastSignIn.outcome, "failed");
     assert.match(done.lastSignIn.error, /^the sign-in ended, but Codex \(broken\) could not be asked who it runs as \(Codex's app-server did not start/);
@@ -705,7 +706,7 @@ describe("an ACP agent's own ways to sign in beyond a terminal's, through the ap
   const ran = [];
   /** The stand-in for node-pty: the fake alone runs, as a child process. @param {any} o */
   const terminalSpawn = (o) => {
-    if (o.file !== process.execPath || o.args[0] !== FAKE_ACP_AGENT) throw new Error(`the stand-in runs only the fake, not ${o.file} ${o.args.join(" ")}`);
+    if (o.file !== NODE || o.args[0] !== FAKE_ACP_AGENT) throw new Error(`the stand-in runs only the fake, not ${o.file} ${o.args.join(" ")}`);
     const child = spawn(o.file, o.args, { cwd: o.cwd, env: o.env, windowsHide: true });
     ran.push({ file: o.file, args: o.args, child });
     /** @type {((e: any) => void)[]} */
@@ -729,7 +730,7 @@ describe("an ACP agent's own ways to sign in beyond a terminal's, through the ap
     mkdirSync(projDir);
     mkdirSync(join(root, "termy-home"));
     /** A fake agent of ACP's registry, as Filament runs one it installed: its program by its full path. @param {string} id @param {Record<string, string>} env */
-    const fake = (id, env) => ({ command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, `${id}.calls.jsonl`), ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false, authenticate: false });
+    const fake = (id, env) => ({ command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, `${id}.calls.jsonl`), ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false, authenticate: false });
     shim = await startApp({
       overrides: { terminalSpawn },
       configure: (cfg) => {
@@ -757,7 +758,7 @@ describe("an ACP agent's own ways to sign in beyond a terminal's, through the ap
             type: "acp",
             acp: fake("termy", {
               FAKE_ACP_AUTH_METHODS: JSON.stringify([
-                { id: "old-login", name: "Old login", description: "Signs in in a terminal", _meta: { "terminal-auth": { command: process.execPath, args: [FAKE_ACP_AGENT, "--cli", "auth", "login", "--claudeai"], label: "Old Login" } } },
+                { id: "old-login", name: "Old login", description: "Signs in in a terminal", _meta: { "terminal-auth": { command: NODE, args: [FAKE_ACP_AGENT, "--cli", "auth", "login", "--claudeai"], label: "Old Login" } } },
               ]),
               FAKE_ACP_HOME_LOGIN: "1",
               CLAUDE_CONFIG_DIR: join(root, "termy-home"),
@@ -924,7 +925,7 @@ describe("an ACP agent's own ways to sign in beyond a terminal's, through the ap
     const r = await call("POST", "/termy/sign-in", { way: "old-login" });
     assert.equal(r.status, 200, r.error);
     assert.equal(r.signIn.kind, "terminal");
-    assert.deepEqual([ran.at(-1)?.file, ran.at(-1)?.args], [process.execPath, [FAKE_ACP_AGENT, "--cli", "auth", "login", "--claudeai"]], "the program and arguments it named, whole");
+    assert.deepEqual([ran.at(-1)?.file, ran.at(-1)?.args], [NODE, [FAKE_ACP_AGENT, "--cli", "auth", "login", "--claudeai"]], "the program and arguments it named, whole");
     const done = await ended("termy");
     assert.deepEqual([done.lastSignIn.outcome, done.account?.identity?.label], ["signed-in", "Claude Max"]);
   });
@@ -935,7 +936,7 @@ describe("an ACP agent's own ways to sign in beyond a terminal's, through the ap
     const r = await call("POST", "/bare/sign-in", {});
     assert.deepEqual(
       [r.status, r.error],
-      [400, `Bare names no way to sign in here: run its own program in a terminal, \`${commandLine([process.execPath], {}, process.platform)}\`, and sign in there, then Check now`],
+      [400, `Bare names no way to sign in here: run its own program in a terminal, \`${commandLine([NODE], {}, process.platform)}\`, and sign in there, then Check now`],
     );
   });
 });
@@ -956,8 +957,8 @@ describe("a sign-in's start and end, one step at a time (app/agent-logins.js, Ha
     const root = mkdtempSync(join(tmpdir(), "filament-logins-steps-"));
     roots.push(root);
     const upstreams = [
-      { id: "cc", name: "Claude Code", type: "acp", enabled, acp: { command: process.execPath, args: [], cwdDefault: root } },
-      { id: "cx", name: "Codex", type: "codex", enabled: true, acp: { command: process.execPath, args: [], cwdDefault: root } },
+      { id: "cc", name: "Claude Code", type: "acp", enabled, acp: { command: NODE, args: [], cwdDefault: root } },
+      { id: "cx", name: "Codex", type: "codex", enabled: true, acp: { command: NODE, args: [], cwdDefault: root } },
     ];
     const s = {
       /** The ids the agent was started to name its ways for. @type {string[]} */
@@ -988,7 +989,7 @@ describe("a sign-in's start and end, one step at a time (app/agent-logins.js, Ha
         }
         return u.type === "codex"
           ? [{ id: "chatgpt", name: "ChatGPT", description: "", kind: "browser" }]
-          : [{ id: "cli", name: "Claude Code", description: "", kind: "terminal", command: process.execPath, args: ["--version"], env: {} }];
+          : [{ id: "cli", name: "Claude Code", description: "", kind: "terminal", command: NODE, args: ["--version"], env: {} }];
       },
       signIn: async () => ({ url: "https://example.test/login", code: null, done: new Promise((r) => s.pages.push(r)) }),
       cancelSignIn: async (/** @type {any} */ u) => {

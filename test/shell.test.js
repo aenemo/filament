@@ -27,6 +27,7 @@ import { permissionShape } from "../src/services/memory/permissions.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { runningWith } from "./helpers/processes.js";
 import { windowsTable } from "../src/adapters/tools/proc-tree.js";
+import { NODE, SELF, selfEnv } from "./helpers/runtime.js";
 
 /** hands.js is untyped JS: its options are real, the inferred signature just does not know them. @type {(name: string, input: any, o: any) => Promise<string>} */
 const runHand = /** @type {any} */ (runHandRaw);
@@ -184,7 +185,7 @@ describe("stopping a command stops everything it started (TL-D3)", { skip: !(GIT
   // (fails before: yes — PowerShell gone, nothing walked to what it started: no tag MSYS can read, no live tree for /T)
   test("a stop of a PowerShell command whose shell ended stops what it left running, started with Start-Process", async () => {
     const m = marker();
-    const c = startCommand(/** @type {any} */ (POWERSHELL), `Start-Process -WindowStyle Hidden -FilePath '${process.execPath}' -ArgumentList '-e', '"setTimeout(() => {}, 40000) /*${m}*/"'`, { cwd: root, env: safeEnv() });
+    const c = startCommand(/** @type {any} */ (POWERSHELL), `Start-Process -WindowStyle Hidden -FilePath '${NODE}' -ArgumentList '-e', '"setTimeout(() => {}, 40000) /*${m}*/"'`, { cwd: root, env: safeEnv() });
     await new Promise((r) => (c.proc.exitCode !== null ? r(undefined) : c.proc.once("exit", r)));
     await until(async () => (await running(m)).length === 1, "the node it started to run", { timeoutMs: 15_000 });
     assert.equal(await c.stop(), "");
@@ -567,7 +568,7 @@ describe("the Windows stop's passes (stopRounds)", () => {
     const tag = `FILAMENT_SHELL_${"0".repeat(16)}`;
     assert.deepEqual(await stopTagged(tag, SHELL.file, performance.now() + 30_000, 30_000), { seen: [], programs: [], sure: true });
     // A program that starts and ends at once, printing nothing of the look: node, refusing bash's arguments.
-    assert.deepEqual(await stopTagged(tag, process.execPath, performance.now() + 30_000, 30_000), { seen: [], programs: [], sure: false });
+    assert.deepEqual(await stopTagged(tag, NODE, performance.now() + 30_000, 30_000), { seen: [], programs: [], sure: false });
     assert.deepEqual(await stopTagged(tag, join(root, "no-such-bash.exe"), performance.now() + 30_000, 30_000), { seen: [], programs: [], sure: false });
   });
 
@@ -576,7 +577,7 @@ describe("the Windows stop's passes (stopRounds)", () => {
   test("a real look tells each tagged process by its open files, else by its maps: MSYS ones killed, one with nothing open too; a Windows program named by its Windows id, for its tree's end", { skip: !GIT_BASH && "no Git Bash on this machine" }, async () => {
     const m = marker();
     const tag = `FILAMENT_SHELL_${randomBytes(8).toString("hex")}`;
-    const node = process.execPath.replace(/\\/g, "/");
+    const node = NODE.replace(/\\/g, "/");
     const command = `(exec 0<&- 1>&- 2>&- 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-; exec sleep ${m}) & sleep ${m} & "${node}" -e "setTimeout(() => {}, 40000)" ${m} & wait`;
     const shell = spawn(SHELL.file, ["-c", msysQuote(command)], { cwd: root, env: { ...safeEnv(), [tag]: "1" }, stdio: "ignore", windowsHide: true, windowsVerbatimArguments: true, argv0: "bash" });
     const named = (/** @type {{ pid: number, name: string }[]} */ ps, /** @type {string} */ name) => ps.filter((p) => p.name === name);
@@ -737,7 +738,7 @@ describe("the Windows stop's passes (stopRounds)", () => {
     assert.equal(await bashOut(`mkfifo '${fifo}' && echo made`), "made");
     const c = startCommand(
       /** @type {any} */ (POWERSHELL),
-      `Start-Process -WindowStyle Hidden -FilePath '${process.execPath}' -ArgumentList '-e', '"setTimeout(() => {}, 40000) /*${m}*/"'; while (-not (Test-Path '${go}')) { Start-Sleep -Milliseconds 50 }`,
+      `Start-Process -WindowStyle Hidden -FilePath '${NODE}' -ArgumentList '-e', '"setTimeout(() => {}, 40000) /*${m}*/"'; while (-not (Test-Path '${go}')) { Start-Sleep -Milliseconds 50 }`,
       { cwd: root, env: safeEnv() },
     );
     /** @type {Promise<string> | undefined} */
@@ -873,7 +874,7 @@ const out = {
 holding.clear();
 console.log(JSON.stringify(out));
 process.exit(0);`;
-    const out = execFileSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", windowsHide: true, timeout: 60_000 });
+    const out = execFileSync(SELF, ["--input-type=module", "-e", code], { env: selfEnv(), encoding: "utf8", windowsHide: true, timeout: 60_000 });
     assert.deepEqual(JSON.parse(out.trim().split("\n").pop() || "{}"), { holds: ["SIGKILL"], reused: [] });
   });
 });

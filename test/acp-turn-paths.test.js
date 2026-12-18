@@ -9,6 +9,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { startApp, parseSse, FAKE_ACP_AGENT } from "./helpers/app.js";
 import { LiveTurn, TurnBridge } from "../src/adapters/agents/turn-bridge.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** @type {Awaited<ReturnType<typeof startApp>>} */
 let shim;
@@ -30,7 +31,7 @@ before(async () => {
           name: "acp",
           type: "acp",
           acp: {
-            command: process.execPath,
+            command: NODE,
             args: [FAKE_ACP_AGENT],
             env: { FAKE_ACP_LOG: logPlain },
             cwdDefault: dataDir,
@@ -42,7 +43,7 @@ before(async () => {
           name: "crash",
           type: "acp",
           acp: {
-            command: process.execPath,
+            command: NODE,
             args: [FAKE_ACP_AGENT],
             cwdDefault: dataDir,
             permissions: "allow-all",
@@ -53,7 +54,7 @@ before(async () => {
           name: "hints",
           type: "acp",
           acp: {
-            command: process.execPath,
+            command: NODE,
             args: [FAKE_ACP_AGENT],
             cwdDefault: dataDir,
             permissions: "ask",
@@ -65,7 +66,7 @@ before(async () => {
           name: "par",
           type: "acp",
           acp: {
-            command: process.execPath,
+            command: NODE,
             args: [FAKE_ACP_AGENT],
             env: { FAKE_ACP_PARAMS: "1", FAKE_ACP_LOG: logPar },
             cwdDefault: dataDir,
@@ -77,7 +78,7 @@ before(async () => {
           name: "hk",
           type: "acp",
           acp: {
-            command: process.execPath,
+            command: NODE,
             args: [FAKE_ACP_AGENT],
             env: { FAKE_ACP_LOG: logHk },
             cwdDefault: dataDir,
@@ -93,7 +94,7 @@ before(async () => {
           id,
           name: id,
           type: "acp",
-          acp: { command: process.execPath, args: [FAKE_ACP_AGENT], cwdDefault: dataDir, permissions: "allow-all", hints: false },
+          acp: { command: NODE, args: [FAKE_ACP_AGENT], cwdDefault: dataDir, permissions: "allow-all", hints: false },
         });
       cfg.routes = ["acp/*", "crash/*", "hints/*", "par/*", "hk/*", "crashrec/*", "failrec/*"].map((match) => {
         const [upstream] = match.split("/");

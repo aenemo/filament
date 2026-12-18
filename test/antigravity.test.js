@@ -20,6 +20,7 @@ import { TEMPLATES } from "../src/services/config/templates.js";
 import { defaultConfig, loadConfig, normalizeConfig, withoutRetiredAgents } from "../src/services/config/store.js";
 import { startApp } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
 
@@ -253,7 +254,7 @@ test("through the app: a kept Gemini CLI turned off stays; Antigravity's card on
         // Never started: no such program, by its path (a bare name might find the person's own).
         { id: "gemini", name: "Gemini CLI (agent via ACP)", type: "acp", enabled: true, acp: { command: join(root, "bin", "gemini.exe"), args: ["--acp"] } },
         // Antigravity, as the fake agent plays it.
-        { id: "antigravity-acp", name: "Antigravity (agent via ACP)", type: "acp", enabled: true, acp: { command: process.execPath, args: [FAKE], env: {}, cwdDefault: join(root, "work"), permissions: "allow-all" } },
+        { id: "antigravity-acp", name: "Antigravity (agent via ACP)", type: "acp", enabled: true, acp: { command: NODE, args: [FAKE], env: {}, cwdDefault: join(root, "work"), permissions: "allow-all" } },
       ];
       cfg.routes = [
         { match: "gemini/*", upstream: "gemini", upstreamModel: "{1}" },

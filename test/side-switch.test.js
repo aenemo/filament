@@ -20,6 +20,7 @@ import { PROMPT } from "../src/app/agent/prompt.js";
 import { stubDocument } from "./helpers/dom-stub.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const g = /** @type {any} */ (globalThis);
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
@@ -104,7 +105,7 @@ describe("the line, through a real Filament", () => {
         cfg.upstreams = [
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
           // A coding agent that takes Filament's tools over HTTP MCP: the line reaches it as any agent's.
-          { id: "coder", name: "coder", type: "acp", enabled: true, acp: { command: process.versions.electron ? "node" : process.execPath, args: [FAKE], env: { FAKE_ACP_MCP_CAPS: "http", FAKE_ACP_LOG: join(root, "coder-prompts.jsonl") }, cwdDefault: root, permissions: "allow-all", hints: false } },
+          { id: "coder", name: "coder", type: "acp", enabled: true, acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_MCP_CAPS: "http", FAKE_ACP_LOG: join(root, "coder-prompts.jsonl") }, cwdDefault: root, permissions: "allow-all", hints: false } },
         ];
         cfg.routes = [{ match: "brain-*", upstream: "m", upstreamModel: "{model}", enabled: true }, { match: "coder/*", upstream: "coder", upstreamModel: "{1}", enabled: true }];
         cfg.memory.autopilot = { enabled: false };

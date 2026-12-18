@@ -24,6 +24,7 @@ import { artifactCall, ARTIFACT_GUIDE } from "../src/app/agent/artifacts.js";
 import { keepLines, pressWords } from "../src/ui/harness/lib/space-dashboards.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/mcp-runs-server.mjs", import.meta.url));
 /** @type {string[]} */
@@ -188,7 +189,7 @@ describe("a connection's tool as a source or a button, checked", () => {
 
 describe("the MCP client's raw call", () => {
   test("the result as the server sent it — its data, its error unthrown; the text call as ever", async () => {
-    const conn = await connectMcp({ name: "ci", command: process.execPath, args: [FIXTURE] }, { cwd: fresh("raw") });
+    const conn = await connectMcp({ name: "ci", command: NODE, args: [FIXTURE] }, { cwd: fresh("raw") });
     try {
       const r = await conn.call("list_runs", {}, { raw: true });
       assert.deepEqual(r.structuredContent.workflow_runs.map((/** @type {any} */ x) => x.id), [8812, 8807]);
@@ -234,7 +235,7 @@ describe("the Space's tools, over a real server", () => {
   const cwd = fresh("tools");
   const log = join(cwd, "calls.log");
   writeFileSync(log, "");
-  const spec = { name: "ci", command: process.execPath, args: [FIXTURE], env: { MCP_FIXTURE_LOG: log } };
+  const spec = { name: "ci", command: NODE, args: [FIXTURE], env: { MCP_FIXTURE_LOG: log } };
   /** @type {Record<string, any>} */
   const servers = { ci: { ok: true, spec, cwd }, off: { ok: false, error: "off is switched off for this project (Library › Plugins & Connectors)" } };
   const tools = createSpaceTools({ serverFor: (p, n) => (p === "p1" && servers[n]) || { ok: false, error: `${n} is no MCP server of this project's chats (Library › Plugins & Connectors, for all chats or this project)` } });
@@ -576,7 +577,7 @@ describe("end to end: a project's server, a dashboard a chat publishes, kept, re
     const id = String((await s.json()).id);
     const { projectId } = await (await shim.api(`/api/sessions/${encodeURIComponent(id)}/settings`)).json();
     assert.equal((await shim.api(`/api/space/${encodeURIComponent(projectId)}`, { method: "POST" })).status, 200, "its Space made from its menu (10-29)");
-    const ci = { name: "ci", command: process.execPath, args: [FIXTURE] };
+    const ci = { name: "ci", command: NODE, args: [FIXTURE] };
     const set = await shim.api(`/api/projects/${encodeURIComponent(projectId)}/settings`, { method: "POST", body: { patch: { plugins: { mcp: [ci] } } } });
     assert.equal(set.status, 200, await set.clone().text());
     writeFileSync(join(root, "runs.json"), JSON.stringify(RUNS));

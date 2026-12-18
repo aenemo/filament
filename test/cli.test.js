@@ -20,7 +20,7 @@ import { agentVersion, updatesLine, valueOf } from "../src/cli/commands.js";
 import { askSecret } from "../src/cli/ask.js";
 import { startApp, fakeUpstream } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
-import { IN_THE_APP, ON_NODE } from "./helpers/runtime.js";
+import { IN_THE_APP, ON_NODE, NODE, SELF, selfEnv } from "./helpers/runtime.js";
 import { PassThrough, Readable } from "node:stream";
 
 describe("where Filament listens", () => {
@@ -136,7 +136,7 @@ describe("where Filament listens", () => {
   test("the start lock: one whose pid another process holds now — made after the lock was written, or in another boot — is taken over; its holder's own is not", async () => {
     const dir = mkdtempSync(join(tmpdir(), "filament-cli-lock-again-"));
     const file = join(dir, START_LOCK);
-    const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+    const other = spawn(NODE, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
     try {
       const pid = /** @type {number} */ (other.pid);
       const made = processMade(pid);
@@ -183,7 +183,7 @@ describe("where Filament listens", () => {
     const dir = mkdtempSync(join(tmpdir(), "filament-cli-locked-"));
     try {
       writeFileSync(join(dir, START_LOCK), `${JSON.stringify({ pid: process.pid, startedAt: Date.now() })}\n`);
-      const r = spawnSync(process.execPath, ["bin/filament.js", "--data-dir", dir, "start"], { encoding: "utf8", timeout: 60_000, env: { ...process.env, FILAMENT_SUPERVISOR: "test" } });
+      const r = spawnSync(SELF, ["bin/filament.js", "--data-dir", dir, "start"], { encoding: "utf8", timeout: 60_000, env: selfEnv({ ...process.env, FILAMENT_SUPERVISOR: "test" }) });
       assert.equal(r.status, STARTED_ALREADY, r.stderr);
       assert.equal(r.status, EXIT.startedAlready);
       assert.match(r.stderr, new RegExp(`another Filament of this data folder \\(pid ${process.pid}\\) is starting or runs, so this one does not start`));

@@ -26,6 +26,7 @@ import { startApp, FAKE_ACP_AGENT } from "./helpers/app.js";
 import { stubDocument } from "./helpers/dom-stub.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { mockTimers } from "./helpers/clock.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** @typedef {import("../src/core/agent-limits.js").SignInReading} SignInReading */
 /** @typedef {import("../src/core/agent-limits.js").Identity} Identity */
@@ -97,10 +98,10 @@ describe("read without a turn (adapters/agents/acp/detect.js)", () => {
     const script = join(at, "status.mjs");
     writeFileSync(script, body);
     if (process.platform === "win32") {
-      writeFileSync(join(at, `${name}.cmd`), `@"${process.execPath}" "${script}" %*\r\n`);
+      writeFileSync(join(at, `${name}.cmd`), `@"${NODE}" "${script}" %*\r\n`);
       return join(at, `${name}.cmd`);
     }
-    writeFileSync(join(at, name), `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
+    writeFileSync(join(at, name), `#!/bin/sh\nexec "${NODE}" "${script}" "$@"\n`);
     chmodSync(join(at, name), 0o755);
     return join(at, name);
   };
@@ -191,7 +192,7 @@ describe("an agent that keeps who it runs as to itself (app/agent-logins.js)", (
       },
       letGo: () => {},
       running: () => false,
-      signInWays: async (/** @type {any} */ u) => (noWays.includes(u.id) ? [] : [{ id: "cli", name: "Its CLI", description: "", kind: "terminal", command: process.execPath, args: ["--version"], env: {} }]),
+      signInWays: async (/** @type {any} */ u) => (noWays.includes(u.id) ? [] : [{ id: "cli", name: "Its CLI", description: "", kind: "terminal", command: NODE, args: ["--version"], env: {} }]),
       signOut: async () => {},
     };
     const l = logins.createAgentLogins({
@@ -414,7 +415,7 @@ describe("through the app: the accounts' rows, Check now, and what a turn shows 
     git("add", ".");
     git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "init");
     /** An agent that keeps who it runs as to itself, as the fake plays one. @param {Record<string, string>} env */
-    const agent = (env) => ({ command: process.execPath, args: [FAKE_ACP_AGENT], env, cwdDefault: projDir, permissions: "allow-all", hints: false });
+    const agent = (env) => ({ command: NODE, args: [FAKE_ACP_AGENT], env, cwdDefault: projDir, permissions: "allow-all", hints: false });
     shim = await startApp({
       configure: (cfg) => {
         cfg.upstreams = [

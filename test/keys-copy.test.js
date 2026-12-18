@@ -15,6 +15,7 @@ import { PRESS_HEADER, setPressKey } from "../src/http/guards.js";
 import { OWNER_HEADER, ownerKeyOf } from "../src/services/owner.js";
 import { COPY_MOST, COPY_REFUSED } from "../src/http/admin/keys-copy.js";
 import { NAME_MAX } from "../src/services/machine.js";
+import { NODE } from "./helpers/runtime.js";
 
 const KEY = randomBytes(32).toString("base64url");
 const PRESS = { [PRESS_HEADER]: KEY };
@@ -29,7 +30,7 @@ before(async () => {
   shim = await startApp({
     configure: (cfg, { dataDir }) => {
       cfg.upstreams.push(
-        { id: "coder", name: "coder", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: {}, cwdDefault: dataDir, permissions: "allow-all", hints: false } },
+        { id: "coder", name: "coder", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: {}, cwdDefault: dataDir, permissions: "allow-all", hints: false } },
         // Sealed with a secret.key this data folder does not hold.
         { id: "lost", name: "Lost", type: "openai-compatible", baseUrl: "https://lost.example/v1", apiKey: `enc:v1:${randomBytes(40).toString("base64")}` },
         // Its key readable, a header's value sealed with another secret.key.

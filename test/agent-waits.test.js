@@ -12,6 +12,7 @@ import { AcpBridge } from "../src/adapters/agents/acp/bridge.js";
 import { FAKE_ACP_AGENT } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
 import { mockTimers } from "./helpers/clock.js";
+import { NODE } from "./helpers/runtime.js";
 
 const quiet = () => {};
 /** Real time passing, a few event-loop turns at a time, while the test's clock is mocked. @param {number} ms */
@@ -51,12 +52,12 @@ describe("an agent's own steps have no clock", () => {
 
   /** The fake agent, started. @param {import("node:test").TestContext} t @param {Record<string, string>} env */
   const started = (t, env) => {
-    const p = /** @type {any} */ (new AcpProcess({ command: process.execPath, args: [FAKE_ACP_AGENT], env, log: quiet })).start();
+    const p = /** @type {any} */ (new AcpProcess({ command: NODE, args: [FAKE_ACP_AGENT], env, log: quiet })).start();
     t.after(() => p.kill());
     return p;
   };
   /** An upstream on the fake agent. @param {string} id @param {Record<string, string>} env */
-  const upstreamOf = (id, env) => ({ id, name: id, type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env, cwdDefault: dir, permissions: "allow-all" } });
+  const upstreamOf = (id, env) => ({ id, name: id, type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env, cwdDefault: dir, permissions: "allow-all" } });
   /** The agent's requests still waiting on its answer. @param {any} b */
   const waitingOn = (b) => [...b.procs.values()].flatMap((/** @type {any} */ p) => [...p.pending.values()].map((/** @type {any} */ x) => x.method));
 

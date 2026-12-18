@@ -17,6 +17,7 @@ import { removeDirs } from "./wait.js";
 import { defaultConfig } from "../../src/config.js";
 import { SHELL, POWERSHELL } from "../../src/adapters/tools/shell.js";
 import { ENVIRONMENT_VERSION } from "../../src/app/agent/environment.js";
+import { NODE } from "./runtime.js";
 
 export const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures");
 export const FAKE_SIDECAR = join(FIXTURES, "fake-sidecar.mjs");
@@ -492,7 +493,7 @@ export async function startApp({
     const stateFile = join(dataDir, "fake-engine-state.json");
     if (!reuse) writeFileSync(stateFile, JSON.stringify({ memories: [], canonical: [], seq: 1 }));
     process.env.FILAMENT_MEMORY_SIDECAR = JSON.stringify({
-      command: process.execPath,
+      command: NODE,
       args: [FAKE_SIDECAR],
       env: { FAKE_SIDECAR_STATE: stateFile },
     });

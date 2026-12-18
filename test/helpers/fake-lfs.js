@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { NODE } from "./runtime.js";
 
 const FILTER = String.raw`
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
@@ -96,7 +97,7 @@ export function fakeLfs(made) {
   writeFileSync(log, "");
   return {
     /** The command `filter.lfs.process` names. */
-    process: `"${fwd(process.execPath)}" "${fwd(program)}" "${fwd(store)}" "${fwd(log)}"`,
+    process: `"${fwd(NODE)}" "${fwd(program)}" "${fwd(store)}" "${fwd(log)}"`,
     /** What its smudges wrote, one line each: `smudge <path> skip=<GIT_LFS_SKIP_SMUDGE>`. */
     smudged: () => readFileSync(log, "utf8").split("\n").filter(Boolean),
     /** Its log emptied. */

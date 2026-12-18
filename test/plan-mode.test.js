@@ -31,6 +31,7 @@ import { stubDocument } from "./helpers/dom-stub.js";
 import { fakeH, textOf, buttonsOf } from "./helpers/fake-dom.js";
 import { startApp, fakeUpstream, anthropicReply, FAKE_ACP_AGENT } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const T0 = Date.UTC(2026, 10, 6, 12, 0);
 /** @param {any} r @returns {any} */
@@ -579,7 +580,7 @@ describe("end to end: a coding agent's offer, then a letter wakes its chat", () 
     shim = await startApp({
       memory: true,
       configure: (cfg, { dataDir }) => {
-        cfg.upstreams = [{ id: "coder", name: "coder", type: "acp", enabled: true, acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_MCP_CAPS: "http" }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" } }];
+        cfg.upstreams = [{ id: "coder", name: "coder", type: "acp", enabled: true, acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_MCP_CAPS: "http" }, cwdDefault: dataDir, permissions: "allow-all", clientBridge: "full" } }];
         cfg.routes = [{ match: "coder-*", upstream: "coder", upstreamModel: "{model}", enabled: true }];
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
         cfg.memory.autopilot = { enabled: false };

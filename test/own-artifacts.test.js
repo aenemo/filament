@@ -12,6 +12,7 @@ import { removeDirs, until } from "./helpers/wait.js";
 import { agentOwnArtifacts, ownArtifactIn } from "../src/core/catalogues.js";
 import { agentContext } from "../src/app/agent-context.js";
 import { givenTools, standingFor } from "../src/adapters/agents/context.js";
+import { NODE } from "./helpers/runtime.js";
 
 const CANVAS = { tool: "canvas", shownIn: "Cursor's IDE", files: ".cursor/projects/*/canvases/*.canvas.tsx" };
 
@@ -58,7 +59,7 @@ describe("an agent's own output through the app (TL-11)", () => {
     shim = await startApp({
       memory: true,
       configure: (cfg) => {
-        cfg.upstreams = [{ id: "plain", name: "plain", type: "acp", acp: { command: process.execPath, args: [join(FIXTURES, "fake-acp-agent.mjs")], env, cwdDefault: projDir, permissions: "allow-all", hints: false } }];
+        cfg.upstreams = [{ id: "plain", name: "plain", type: "acp", acp: { command: NODE, args: [join(FIXTURES, "fake-acp-agent.mjs")], env, cwdDefault: projDir, permissions: "allow-all", hints: false } }];
         cfg.routes = [{ match: "plain/*", upstream: "plain", upstreamModel: "{1}", enabled: true }];
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
       },

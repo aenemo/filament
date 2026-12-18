@@ -18,6 +18,7 @@ import { answerAgentCommand, parseAgentCommand } from "../src/app/commands/acp.j
 import { FORK_SUMMARY_INSTRUCTION } from "../src/app/sessions/compactor.js";
 import { FAKE_ACP_AGENT, FIXTURES } from "./helpers/app.js";
 import { until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const quiet = () => {};
 /** @param {string} text */
@@ -59,7 +60,7 @@ describe("two chats on one agent session", () => {
     name: id,
     type: "acp",
     acp: {
-      command: process.execPath,
+      command: NODE,
       args: [FAKE_ACP_AGENT],
       env: { FAKE_ACP_CALLS: join(dir, `${id}-calls.jsonl`), FAKE_ACP_LOG: join(dir, `${id}-prompts.jsonl`), FAKE_ACP_ALLOW_LOAD: "1", FAKE_ACP_CONFIG: "1", ...env },
       cwdDefault: dir,
@@ -421,7 +422,7 @@ describe("two chats on one Codex thread (the bug report's X5)", () => {
     rmSync(dir, { recursive: true, force: true });
   });
   /** An upstream on the fake Codex, what it hears logged to `<dir>/<id>.jsonl`. @param {string} id */
-  const up = (id) => ({ id, name: id, type: "codex", acp: { command: process.execPath, args: [CODEX], env: { FAKE_CODEX_CALLS: join(dir, `${id}.jsonl`) }, cwdDefault: dir, permissions: "allow-all" } });
+  const up = (id) => ({ id, name: id, type: "codex", acp: { command: NODE, args: [CODEX], env: { FAKE_CODEX_CALLS: join(dir, `${id}.jsonl`) }, cwdDefault: dir, permissions: "allow-all" } });
   /**
    * A turn of chat `chat`. @param {any} upstream @param {string} chat @param {string} text
    * @param {{ signal?: AbortSignal | null, resume?: string | null }} [o]

@@ -28,6 +28,7 @@ import { ownRow, footerEl } from "../src/ui/harness/conversation/turn.js";
 import { transcriptTurns } from "../src/ui/harness/conversation/history.js";
 import { workingWords, wordsAgain, againOf, agentQueuesWords } from "../src/ui/harness/lib/labels.js";
 import { queueText, waitingToast } from "../src/ui/harness/waiting.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
 const CODEX = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-codex-app-server.mjs");
@@ -83,9 +84,9 @@ describe("a coding agent's own turns (HarnessV3-ACP AC3-9)", () => {
       memory: true,
       configure: (cfg) => {
         cfg.upstreams = [
-          { id: "claude", name: "Claude Code", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_LOG: log, FAKE_ACP_CALLS: calls, FAKE_ACP_WAKE_GATE: gates, FAKE_ACP_TICK_DIR: ticks }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
-          { id: "plain", name: "Plain", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_WAKE_GATE: gates }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
-          { id: "cx", name: "Codex", type: "codex", acp: { command: process.execPath, args: [CODEX], env: { FAKE_CODEX_CALLS: join(root, "cx.jsonl") }, cwdDefault: projDir, permissions: "allow-all" } },
+          { id: "claude", name: "Claude Code", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_LOG: log, FAKE_ACP_CALLS: calls, FAKE_ACP_WAKE_GATE: gates, FAKE_ACP_TICK_DIR: ticks }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
+          { id: "plain", name: "Plain", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_WAKE_GATE: gates }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
+          { id: "cx", name: "Codex", type: "codex", acp: { command: NODE, args: [CODEX], env: { FAKE_CODEX_CALLS: join(root, "cx.jsonl") }, cwdDefault: projDir, permissions: "allow-all" } },
         ];
         cfg.routes = [
           { match: "claude/*", upstream: "claude", upstreamModel: "{1}", enabled: true },
@@ -679,7 +680,7 @@ describe("a coding agent's own turns (HarnessV3-ACP AC3-9)", () => {
     const id = await session();
     const stretchOf = async () => ((await (await shim.api("/api/sessions/holders")).json()).stretches || []).find((/** @type {any} */ x) => x.chainId === id) || null;
     // A command of the chat's runs as its turn ends: its stretch outlives the turn.
-    const cmd = startCommandShell(`"${process.execPath}" -e "setTimeout(()=>{},60000)"`, projDir, { session: id, agent: null }, { onEnd: () => {} });
+    const cmd = startCommandShell(`"${NODE}" -e "setTimeout(()=>{},60000)"`, projDir, { session: id, agent: null }, { onEnd: () => {} });
     await turn(id, "~trail please");
     assert.equal((await stretchOf())?.waits?.commands, 1, "the command keeps it past its turn");
     open(convOf(id).sessionId);
@@ -1555,7 +1556,7 @@ describe("a turn of the agent's own on a session that has not counted the chat's
   let bridge;
   /** The bridge's asks for a turn of the agent's own. @type {any[]} */
   const asked = [];
-  const up = () => ({ id: "claude", name: "Claude Code", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_ALLOW_LOAD: "1", FAKE_ACP_SESSION_CAPS: "resume,close", FAKE_ACP_LOG: log() }, cwdDefault: root, permissions: "allow-all", hints: false } });
+  const up = () => ({ id: "claude", name: "Claude Code", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_ALLOW_LOAD: "1", FAKE_ACP_SESSION_CAPS: "resume,close", FAKE_ACP_LOG: log() }, cwdDefault: root, permissions: "allow-all", hints: false } });
   before(() => {
     root = mkdtempSync(join(tmpdir(), "filament-acp-own-count-"));
     bridge = new AcpBridge(/** @type {any} */ ({ log: () => {}, stateFile: join(root, "acp-sessions.json") }));
@@ -1619,7 +1620,7 @@ describe("what a cycle of the agent's own spent, which no turn of its own shows,
    */
   const world = (env = {}) => {
     const root = mkdtempSync(join(tmpdir(), "filament-acp-own-spent-"));
-    const upstream = { id: "claude", name: "Claude Code", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_ALLOW_LOAD: "1", FAKE_ACP_SESSION_CAPS: "resume,close", ...env }, cwdDefault: root, permissions: "allow-all", hints: false } };
+    const upstream = { id: "claude", name: "Claude Code", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_ALLOW_LOAD: "1", FAKE_ACP_SESSION_CAPS: "resume,close", ...env }, cwdDefault: root, permissions: "allow-all", hints: false } };
     /** @type {any[]} */
     const asked = [];
     /** What the bridge logged. @type {string[]} */

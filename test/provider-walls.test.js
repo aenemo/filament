@@ -22,6 +22,7 @@ import { HealthBoard } from "../src/services/health.js";
 import { FAKE_ACP_AGENT, fakeUpstream, startApp } from "./helpers/app.js";
 import { launched, turnOf, watched } from "./helpers/registry.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const ZAI_OUT = "Insufficient balance or no resource package. Please recharge.";
 const HOLD_MS = 15 * 60_000;
@@ -546,7 +547,7 @@ describe("a coding agent's account", () => {
     git("add", ".");
     git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "init");
     /** Claude's adapter, as the fake plays it. @param {Record<string, string>} env */
-    const claude = (env) => ({ command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_AUTH: "max", ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false });
+    const claude = (env) => ({ command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_AUTH: "max", ...env }, cwdDefault: projDir, permissions: "allow-all", hints: false });
     shim = await startApp({
       configure: (cfg) => {
         cfg.upstreams = [

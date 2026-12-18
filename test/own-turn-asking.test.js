@@ -15,6 +15,7 @@ import { until, removeDirs } from "./helpers/wait.js";
 import { wireOwnTurns } from "../src/app/own-turns.js";
 import { SessionTurns } from "../src/services/session-turns.js";
 import { PAUSE_TTL_MS } from "../src/app/agent/turn.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** @param {any[]} blocks @param {string} [stop] */
 const reply = (blocks, stop = "end_turn") => anthropicReply("", { model: "brain-model", stop, blocks, usage: { input_tokens: 30, output_tokens: 7 } });
@@ -42,7 +43,7 @@ describe("a coding agent's own turn while a question waits for the person's answ
       memory: true,
       configure: (cfg) => {
         cfg.upstreams = [
-          { id: "claude", name: "Claude Code", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1" }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
+          { id: "claude", name: "Claude Code", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1" }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
         ];
         cfg.routes = [

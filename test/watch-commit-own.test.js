@@ -21,6 +21,7 @@ import { createOwnTimes } from "../src/app/watchers/own-times.js";
 import { runningShellsOf } from "../src/adapters/tools/hands.js";
 import { startApp, fakeUpstream, anthropicReply, FIXTURES, FAKE_ACP_AGENT } from "./helpers/app.js";
 import { gate, removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE_CODEX = join(FIXTURES, "fake-codex-app-server.mjs");
 const FAKE_SDK = pathToFileURL(join(FIXTURES, "fake-cursor-sdk.mjs")).href;
@@ -247,7 +248,7 @@ describe("whose a commit is, by a coding agent's run: what each bridge's real ev
     repoIn(projDir);
     process.env.FAKE_SDK_LOG = join(base, "sdk.jsonl");
     /** @param {Record<string, string>} env */
-    const acp = (env) => ({ command: process.execPath, args: [FAKE_ACP_AGENT], env, cwdDefault: projDir, permissions: "allow-all", hints: false });
+    const acp = (env) => ({ command: NODE, args: [FAKE_ACP_AGENT], env, cwdDefault: projDir, permissions: "allow-all", hints: false });
     shim = await startApp({
       memory: true,
       overrides: { cursorSdkLoader: () => import(FAKE_SDK) },
@@ -257,7 +258,7 @@ describe("whose a commit is, by a coding agent's run: what each bridge's real ev
           { id: "claude", name: "claude", type: "acp", acp: acp({ FAKE_ACP_CLAUDE: "1", FAKE_ACP_TOOL_GATE: toolGate }) },
           // An ACP agent with none of Claude's marks: a call is its kind and its title.
           { id: "plain", name: "plain", type: "acp", acp: acp({}) },
-          { id: "codex", name: "Codex", type: "codex", acp: { command: process.execPath, args: [FAKE_CODEX], env: { FAKE_CODEX_CALLS: join(base, "codex.jsonl") }, cwdDefault: projDir, permissions: "allow-all" } },
+          { id: "codex", name: "Codex", type: "codex", acp: { command: NODE, args: [FAKE_CODEX], env: { FAKE_CODEX_CALLS: join(base, "codex.jsonl") }, cwdDefault: projDir, permissions: "allow-all" } },
           { id: "cursor", name: "cursor", type: "cursor-sdk", apiKey: "ck-test", acp: { cwdDefault: projDir, permissions: "allow-all", hints: false } },
         ];
         cfg.routes = ["claude", "plain", "codex", "cursor"].map((id) => ({ match: `${id}/*`, upstream: id, upstreamModel: "{1}", enabled: true }));

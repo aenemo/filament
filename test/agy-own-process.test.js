@@ -18,6 +18,7 @@ import { AcpBridge } from "../src/adapters/agents/acp/bridge.js";
 import { confirmedOf } from "../src/core/catalogues.js";
 import { FAKE_ACP_AGENT, copyFakeAcp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const quiet = () => {};
 /** @param {string} text */
@@ -33,7 +34,7 @@ const programNamed = (root, name) => {
     writeFileSync(join(at, `${name}.cmd`), `@"%~dp0\\node.exe" "%dp0%\\fake-acp-agent.mjs" %*\r\n`);
     return join(at, `${name}.cmd`);
   }
-  writeFileSync(join(at, name), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_ACP_AGENT}" "$@"\n`);
+  writeFileSync(join(at, name), `#!/bin/sh\nexec "${NODE}" "${FAKE_ACP_AGENT}" "$@"\n`);
   chmodSync(join(at, name), 0o755);
   return join(at, name);
 };
@@ -59,7 +60,7 @@ describe("each conversation of Antigravity runs in an agy process of its own", (
   /** An upstream on the fake as agy, its calls in `<id>-calls.jsonl`. @param {string} id @param {Record<string, string>} [env] */
   const agyUpstream = (id, env = {}) => ({ id, name: "Antigravity", type: "acp", acp: { command: agy, args: [], env: { FAKE_ACP_CALLS: join(dir, `${id}-calls.jsonl`), FAKE_ACP_SESSION_CAPS: CAPS, ...env }, cwdDefault: dir, permissions: "allow-all" } });
   /** An upstream on the fake by its own name, which the catalogue knows no agent by. @param {string} id */
-  const plainUpstream = (id) => ({ id, name: id, type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(dir, `${id}-calls.jsonl`), FAKE_ACP_SESSION_CAPS: CAPS }, cwdDefault: dir, permissions: "allow-all" } });
+  const plainUpstream = (id) => ({ id, name: id, type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(dir, `${id}-calls.jsonl`), FAKE_ACP_SESSION_CAPS: CAPS }, cwdDefault: dir, permissions: "allow-all" } });
   /** A turn of conversation `chat`. @param {AcpBridge} b @param {any} upstream @param {string} chat @param {string} text */
   const say = (b, upstream, chat, text) => b.run({ upstream, modelId: "fake-a", format: "anthropic", body: bodyOf(text), conversationId: chat, signal: null, onEvent: () => {} });
   /** The conversation that holds a session. @param {AcpBridge} b @param {string} sessionId @returns {any} */

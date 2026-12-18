@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { scratchDir } from "./scratch.js";
+import { NODE } from "./runtime.js";
 
 const REF = fileURLToPath(new URL("../fixtures/mcp-reference-server.mjs", import.meta.url));
 /** The token a signed-in reference server takes. */
@@ -23,8 +24,8 @@ export async function serve(t, wire, { auth = false, typed = true, get, noPush =
   const tapFile = join(scratchDir("filament-mcp-ref-"), "tap.jsonl");
   const tap = () => (existsSync(tapFile) ? readFileSync(tapFile, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
   const more = noPush ? ["--no-push"] : [];
-  if (wire === "stdio") return { spec: { name: "ref", command: process.execPath, args: [REF, ...more], env: { MCP_REF_TAP: tapFile } }, tap };
-  const proc = spawn(process.execPath, [REF, `--${wire}`, "0", ...(auth ? ["--auth", REF_TOKEN] : []), ...(get ? ["--get", get] : []), ...more], { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, MCP_REF_TAP: tapFile } });
+  if (wire === "stdio") return { spec: { name: "ref", command: NODE, args: [REF, ...more], env: { MCP_REF_TAP: tapFile } }, tap };
+  const proc = spawn(NODE, [REF, `--${wire}`, "0", ...(auth ? ["--auth", REF_TOKEN] : []), ...(get ? ["--get", get] : []), ...more], { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, MCP_REF_TAP: tapFile } });
   t.after(() => void proc.kill());
   const port = await new Promise((resolve, reject) => {
     let buf = "";

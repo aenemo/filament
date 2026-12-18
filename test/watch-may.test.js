@@ -20,6 +20,7 @@ import { entryWords } from "../src/core/space.js";
 import { createSpaceStore } from "../src/services/spaces.js";
 import { startApp, fakeUpstream, anthropicReply, FAKE_ACP_AGENT } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** @type {string[]} */
 const made = [];
@@ -413,7 +414,7 @@ describe("a watcher's turn in the chat that proposed it, on a real Filament: a c
     repo(root);
     coderPrompts = join(fresh("agent-log"), "coder-prompts.jsonl");
     /** @param {Record<string, string>} [env] */
-    const acp = (env = {}) => ({ command: process.execPath, args: [FAKE_ACP_AGENT], env, cwdDefault: root, permissions: "allow-all", hints: false });
+    const acp = (env = {}) => ({ command: NODE, args: [FAKE_ACP_AGENT], env, cwdDefault: root, permissions: "allow-all", hints: false });
     shim = await startApp({
       memory: true,
       configure: (/** @type {any} */ cfg) => {

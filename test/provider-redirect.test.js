@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 import { fetchUpstreamModels, forwardRequest, httpDestination, probeProviderModels, testProvider } from "../src/adapters/providers/http.js";
 import { providerFetch, redirected } from "../src/adapters/providers/fetch.js";
 import { chat as qoderChat } from "../src/adapters/providers/qoder.js";
+import { SELF, selfEnv } from "./helpers/runtime.js";
 
 /** @type {http.Server} */
 let here;
@@ -116,6 +117,6 @@ import { watchDispatches } from ${at("./helpers/dispatch.js")};
 const lifted = fetchLimitsLifted();
 const seen = await watchDispatches(async () => void (await providerFetch(process.argv[1])).body?.cancel());
 process.stdout.write(JSON.stringify({ lifted, asked: seen.map((s) => [s.headersTimeout, s.bodyTimeout]) }));`;
-  const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", probe, `${hereUrl}/v1/models`]);
+  const { stdout } = await promisify(execFile)(SELF, ["--input-type=module", "-e", probe, `${hereUrl}/v1/models`], { env: selfEnv() });
   assert.deepEqual(JSON.parse(stdout), { lifted: true, asked: [[0, 0]] });
 });

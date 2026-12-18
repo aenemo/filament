@@ -12,13 +12,14 @@ import { join } from "node:path";
 import { FAKE_ACP_AGENT, parseSse, startApp } from "./helpers/app.js";
 import { callsIn, hookedIn, queuedIn } from "./helpers/fake-calls.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FIXTURES = join(import.meta.dirname, "fixtures");
 const HOOK_JS = join(FIXTURES, "hook.mjs");
 /** The test hook, its words after it. @param {string} args */
 const hook = (args) => `node "${HOOK_JS}" ${args}`;
 /** The chat's language server: the test's own, which finds an error on each line that says ERROR:. @param {...string} more  its arguments */
-const lspOf = (...more) => ({ servers: [{ name: "fake", command: process.execPath, args: [join(FIXTURES, "fake-lsp.mjs"), ...more], extensionToLanguage: { ".js": "javascript" } }] });
+const lspOf = (...more) => ({ servers: [{ name: "fake", command: NODE, args: [join(FIXTURES, "fake-lsp.mjs"), ...more], extensionToLanguage: { ".js": "javascript" } }] });
 const BAD = "bad(); // ERROR: bad is not defined\n";
 
 describe("the person's hooks and the language server's errors reach Claude (k8)", () => {
@@ -38,7 +39,7 @@ describe("the person's hooks and the language server's errors reach Claude (k8)"
     shim = await startApp({
       configure: (cfg) => {
         const env = { FAKE_ACP_CLAUDE: "1", FAKE_ACP_CALLS: calls, FAKE_ACP_LOG: prompts, FAKE_ACP_QUEUE_GATE: gates };
-        const acp = (/** @type {Record<string, string>} */ more) => ({ command: process.execPath, args: [FAKE_ACP_AGENT], env: { ...env, ...more }, cwdDefault: folder, permissions: "allow-all", hints: false });
+        const acp = (/** @type {Record<string, string>} */ more) => ({ command: NODE, args: [FAKE_ACP_AGENT], env: { ...env, ...more }, cwdDefault: folder, permissions: "allow-all", hints: false });
         cfg.upstreams = [
           { id: "cc", name: "cc", type: "acp", acp: acp({}) },
           // A Claude whose calls go first to its hook before them, as Claude Code's do where its session gives one.

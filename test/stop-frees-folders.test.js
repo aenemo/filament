@@ -21,10 +21,11 @@ import { runHook } from "../src/app/agent/hooks.js";
 import { createTerminalService } from "../src/services/terminal.js";
 import { anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
 /** An agent that works in `dir`. @param {string} dir */
-const agentIn = (dir) => ({ id: "fake", name: "fake", type: "acp", acp: { command: process.execPath, args: [FAKE], modelSelection: "none", cwdDefault: dir, permissions: "allow-all" } });
+const agentIn = (dir) => ({ id: "fake", name: "fake", type: "acp", acp: { command: NODE, args: [FAKE], modelSelection: "none", cwdDefault: dir, permissions: "allow-all" } });
 const WAITS = `node -e "setTimeout(() => {}, 60000)"`;
 
 test("a bridge's shutdown settles once its agents have ended: the folder one left a command running in is removable at once", async () => {
@@ -52,7 +53,7 @@ test("Filament's stop ends the agents it ran before it returns: the chat's folde
     configure: (cfg) => {
       cfg.upstreams = [
         { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
-        { id: "claude", name: "Claude Code", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_CLAUDE: "1" }, cwdDefault: dir, permissions: "allow-all", hints: false } },
+        { id: "claude", name: "Claude Code", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_CLAUDE: "1" }, cwdDefault: dir, permissions: "allow-all", hints: false } },
       ];
       cfg.routes = [
         { match: "m-*", upstream: "m", upstreamModel: "{model}", enabled: true },
@@ -165,7 +166,7 @@ test("an agent let go of while a turn runs on it is killed with the bridge's shu
 });
 
 /** A program that waits a minute, as the terminal pane runs one. */
-const PANE_PROGRAM = { file: process.execPath, args: ["-e", "setTimeout(() => {}, 60000)"], env: /** @type {Record<string, string>} */ ({ ...process.env }) };
+const PANE_PROGRAM = { file: NODE, args: ["-e", "setTimeout(() => {}, 60000)"], env: /** @type {Record<string, string>} */ ({ ...process.env }) };
 /** The terminal service over the real PTY, its closing terminals' ends kept in `ends`. @param {Promise<void>[]} ends */
 const paneService = (ends) =>
   createTerminalService({
@@ -265,7 +266,7 @@ test("a kill begun before Filament's stop, of an agent off the bridge's list, is
     configure: (cfg) => {
       cfg.upstreams = [
         { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
-        { id: "claude", name: "Claude Code", type: "acp", acp: { command: process.execPath, args: [FAKE], env: { FAKE_ACP_CLAUDE: "1" }, cwdDefault: dir, permissions: "allow-all", hints: false } },
+        { id: "claude", name: "Claude Code", type: "acp", acp: { command: NODE, args: [FAKE], env: { FAKE_ACP_CLAUDE: "1" }, cwdDefault: dir, permissions: "allow-all", hints: false } },
       ];
       cfg.routes = [
         { match: "m-*", upstream: "m", upstreamModel: "{model}", enabled: true },

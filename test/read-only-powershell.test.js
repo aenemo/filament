@@ -15,6 +15,7 @@ import { gate, handsIn } from "../src/app/agent/tools.js";
 import { createAgentPermits } from "../src/app/agent-permits.js";
 import { permissionShape } from "../src/services/memory/permissions.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { NODE } from "./helpers/runtime.js";
 
 const WIN = process.platform === "win32";
 /** Whether this machine makes a link to a file: Windows does with Developer Mode or for an administrator. */
@@ -438,7 +439,7 @@ describe("readOnlyPowerShell (HarnessV4_Tasks C10)", () => {
     assert.match(why("Get-Content a.txt", { program: join(base, "ps", "gone", "powershell.exe") }), /cannot be read/);
     assert.match(why("Get-Content a.txt", { program: join(base, "ps") }), /is not PowerShell/);
     assert.match(why("Get-Content a.txt", { program: "tools/pwsh.exe" }), /is found from the folder the script runs in/);
-    assert.match(why("Get-Content a.txt", { program: process.execPath }), /is not PowerShell/);
+    assert.match(why("Get-Content a.txt", { program: NODE }), /is not PowerShell/);
     // By its bare name, or the agent's own: found along the PATH.
     assert.deepEqual(reads("Get-Content a.txt", { program: "powershell.exe" }), { ok: true });
     const sep = WIN ? ";" : ":";

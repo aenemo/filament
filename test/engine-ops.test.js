@@ -18,6 +18,7 @@ import { MemoryService } from "../src/memory-service.js";
 import { WIRED_OP_KINDS, DEFAULT_OP_KINDS } from "../src/ops.js";
 import { createApp } from "../src/server.js";
 import { defaultConfig } from "../src/config.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-sidecar.mjs", import.meta.url));
 
@@ -25,7 +26,7 @@ const FAKE = fileURLToPath(new URL("./fixtures/fake-sidecar.mjs", import.meta.ur
 // `dbPath` under it, so a `#counts` that spread the status object instead of naming its fields would leak it.
 let DATA_DIR;
 const engine = (env = {}, opts = {}) => new MemoryEngine({
-  command: process.execPath, args: [FAKE],
+  command: NODE, args: [FAKE],
   env: { MNEMOSYNE_DATA_DIR: DATA_DIR, ...env },
   writeConfig: false, backoffMs: [1, 1, 1], ...opts,
 });
@@ -201,7 +202,7 @@ test("the engine hook is forwarded by the service, so it survives a memory close
   // — working in every test that never reopens memory and going silently quiet in production.
   const dir = mkdtempSync(join(tmpdir(), "filament-enginefwd-"));
   const prev = process.env.FILAMENT_MEMORY_SIDECAR;
-  process.env.FILAMENT_MEMORY_SIDECAR = JSON.stringify({ command: process.execPath, args: [FAKE], env: {} });
+  process.env.FILAMENT_MEMORY_SIDECAR = JSON.stringify({ command: NODE, args: [FAKE], env: {} });
   let memCfg = { enabled: true, folder: join(dir, "m1") };
   const svc = new MemoryService({ getConfig: () => ({ memory: memCfg }), dataDir: dir, log: () => {} });
   const seen = [];

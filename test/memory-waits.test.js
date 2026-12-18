@@ -17,6 +17,7 @@ import { runMemoryTools } from "../src/app/memory-tools.js";
 import { durationWords } from "../src/core/text.js";
 import { stallWords } from "../src/ui/lib/engine.js";
 import { gate, removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-sidecar.mjs", import.meta.url));
 const CC_UA = { "user-agent": "claude-cli/2.1.258 (external, cli)" };
@@ -86,7 +87,7 @@ describe("memory's waits on a turn's path", () => {
     };
     const svc = /** @type {any} */ (new MemoryService(/** @type {any} */ ({ getConfig: () => cfg, dataDir: dir, log: () => {}, selfBase: () => "http://127.0.0.1:20399" })));
     svc.start();
-    svc.store = new MemoryEngine(/** @type {any} */ ({ command: process.execPath, args: [FAKE], env, writeConfig: false, ...watch }));
+    svc.store = new MemoryEngine(/** @type {any} */ ({ command: NODE, args: [FAKE], env, writeConfig: false, ...watch }));
     svc.brain.store = svc.store;
     services.push(svc);
     return svc;

@@ -15,6 +15,7 @@ import { responsesToChat } from "../src/core/wire/responses.js";
 import { turnsRead } from "./helpers/held-transcript.js";
 import { defaultsOf, RULES } from "../src/core/schema.js";
 import { memoryThreads } from "../src/app/agent/graph-runner.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-sidecar.mjs", import.meta.url));
 let dir, svc, cfg;
@@ -31,7 +32,7 @@ before(() => {
   svc = new MemoryService({ getConfig: () => cfg, dataDir: dir, log: () => {}, selfBase: () => "http://127.0.0.1:20399" });
   svc.start();
   // no managed engine on disk: swap in the fake sidecar as the store
-  svc.store = new MemoryEngine({ command: process.execPath, args: [FAKE], env: { FAKE_SIDECAR_STATE: join(dir, "fake-state.json"), FAKE_SIDECAR_LOG: join(dir, "sidecar-ops.jsonl") }, writeConfig: false });
+  svc.store = new MemoryEngine({ command: NODE, args: [FAKE], env: { FAKE_SIDECAR_STATE: join(dir, "fake-state.json"), FAKE_SIDECAR_LOG: join(dir, "sidecar-ops.jsonl") }, writeConfig: false });
   svc.brain.store = svc.store;
 });
 after(async () => { await svc.store?.stop?.(); svc.stop(); for (let i = 0; i < 10; i++) { try { rmSync(dir, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 200)); } } });

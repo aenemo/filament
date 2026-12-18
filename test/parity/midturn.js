@@ -18,6 +18,7 @@ import { trait } from "../../src/core/parity/traits.js";
 import { FIXTURES, anthropicReply } from "../helpers/app.js";
 import { gate, until } from "../helpers/wait.js";
 import { brainSays, script } from "./stage.js";
+import { NODE } from "../helpers/runtime.js";
 
 /** @typedef {import("../../src/core/parity/harness.js").Probe} Probe */
 /** @typedef {import("../../src/core/parity/harness.js").Observation} Observation */
@@ -347,7 +348,7 @@ export const STEPS = {
   async "mt-05"(stage, agent) {
     put(stage, "mt05/app.js", "export function main() {}\n");
     put(stage, "mt05/bad.js", "bad(); // ERROR: bad is not defined\n");
-    const settings = { lsp: { servers: [{ name: "fake", command: process.execPath, args: [join(FIXTURES, "fake-lsp.mjs")], extensionToLanguage: { ".js": "javascript" } }] } };
+    const settings = { lsp: { servers: [{ name: "fake", command: NODE, args: [join(FIXTURES, "fake-lsp.mjs")], extensionToLanguage: { ".js": "javascript" } }] } };
     stage.brain(script([brainSays.call("s1", "lsp", { action: "symbols", path: "mt05/app.js" }), brainSays.call("w1", "write", { path: "mt05/new.js", content: "bad(); // ERROR: bad is not defined\n" })]));
     const from = stage.mark(agent);
     const id = await stage.open(agent, { settings });

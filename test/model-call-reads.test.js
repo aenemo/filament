@@ -20,6 +20,7 @@ import { loadSkills } from "../src/app/agent/skills.js";
 import { instructionsBlock } from "../src/app/agent/instructions.js";
 import { startApp, fakeUpstream, anthropicReply, TEST_ENVIRONMENT } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const MCP_FIXTURE = fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url));
 const HOOK = `node "${fileURLToPath(new URL("./fixtures/hook.mjs", import.meta.url))}"`;
@@ -166,7 +167,7 @@ describe("what a model round reads again", () => {
     const src = join(root, "plugin-src");
     put(join(src, ".claude-plugin", "plugin.json"), { name: "fixture", version: "1.0.0", description: "A plugin", userConfig: { flag: { type: "string", title: "Flag", required: true }, token: { type: "string", title: "Token", sensitive: true } } });
     copyFileSync(MCP_FIXTURE, join(src, "server.mjs"));
-    put(join(src, ".mcp.json"), { mcpServers: { notes: { command: process.execPath, args: ["${CLAUDE_PLUGIN_ROOT}/server.mjs"], env: { FIXTURE_FLAG: "${user_config.flag}", FIXTURE_TOKEN: "${user_config.token}" } } } });
+    put(join(src, ".mcp.json"), { mcpServers: { notes: { command: NODE, args: ["${CLAUDE_PLUGIN_ROOT}/server.mjs"], env: { FIXTURE_FLAG: "${user_config.flag}", FIXTURE_TOKEN: "${user_config.token}" } } } });
     /** @type {any} */
     const sources = { entry: (/** @type {string} */ _id, /** @type {string} */ name) => ({ market: { id: "claude/acme", name: "acme", title: "Acme" }, entry: { name, title: name, description: "", version: "", category: "", author: "", homepage: "", source: { kind: "path", path: src } } }) };
     plugins = createPlugins({ dataDir, sources });
@@ -279,7 +280,7 @@ describe("the session's Environment, captured beside its MCP servers' connect", 
     mkdirSync(cwd, { recursive: true });
     const f = { log: join(cwd, "mcp.log"), hook: join(cwd, "hook.log") };
     folders.set(cwd, f);
-    const mcp = [{ name: "notes", command: process.execPath, args: [MCP_FIXTURE], env: { MCP_FIXTURE_LOG: f.log }, load: "core" }];
+    const mcp = [{ name: "notes", command: NODE, args: [MCP_FIXTURE], env: { MCP_FIXTURE_LOG: f.log }, load: "core" }];
     const r = await shim.api("/api/sessions", { method: "POST", body: { cwd, model: "agent/brain-model", preset: "plain", settings: { plugins: { mcp }, ...settings } } });
     assert.equal(r.status, 200, await r.clone().text());
     const id = String((await r.json()).id);

@@ -22,6 +22,7 @@ import { workerModel } from "../src/core/worker-model.js";
 import { SHIPPED_CARDS } from "../src/services/agent-cards.js";
 import { cardSkillsText } from "../src/app/agent/card-skills.js";
 import { asksLess, derivedFor, resolveSettings, withMetaBacking } from "../src/services/session-settings.js";
+import { NODE } from "./helpers/runtime.js";
 
 const toolUse = (/** @type {string} */ id, /** @type {string} */ name, /** @type {any} */ input) => ({ type: "tool_use", id, name, input });
 const reply = (/** @type {any[]} */ blocks, stop = "end_turn") => anthropicReply("", { model: "brain-a", stop, blocks, usage: { input_tokens: 30, output_tokens: 7 } });
@@ -41,7 +42,7 @@ const programNamed = (root, name) => {
     writeFileSync(join(dir, `${name}.cmd`), `@"%~dp0\\node.exe" "%dp0%\\fake-acp-agent.mjs" %*\r\n`);
     return join(dir, `${name}.cmd`);
   }
-  writeFileSync(join(dir, name), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_ACP_AGENT}" "$@"\n`);
+  writeFileSync(join(dir, name), `#!/bin/sh\nexec "${NODE}" "${FAKE_ACP_AGENT}" "$@"\n`);
   chmodSync(join(dir, name), 0o755);
   return join(dir, name);
 };
@@ -852,7 +853,7 @@ describe("Orchestrator runtime end-to-end on ACP coding agent", () => {
   test("an orchestrator that goes without MCP refuses the chat's servers before a call, never the agent's own", async () => {
     const mk = await shim.api("/api/agents", { method: "POST", body: { meta: true, tag: "quiet-acp", name: "Quiet", goodFor: "leads with no MCP", thinks: "Lead.", may: "edit", toolsOff: ["mcp"] } });
     assert.equal(mk.status, 200, await mk.clone().text());
-    const files = { name: "files", command: process.execPath, args: [join(import.meta.dirname, "fixtures", "mcp-server.mjs")] };
+    const files = { name: "files", command: NODE, args: [join(import.meta.dirname, "fixtures", "mcp-server.mjs")] };
     const made = await shim.api("/api/sessions", { method: "POST", body: { cwd: projDir, model: "cc/sonnet", preset: "plain", settings: { model: { meta: "quiet-acp" }, plugins: { mcp: [files] } } } });
     assert.equal(made.status, 200, await made.clone().text());
     const { id } = await made.json();

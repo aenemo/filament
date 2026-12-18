@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { createApp } from "../src/server.js";
 import { defaultConfig } from "../src/config.js";
 import { MemoryService } from "../src/memory-service.js";
+import { NODE } from "./helpers/runtime.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FAKE_SIDECAR = join(here, "fixtures", "fake-sidecar.mjs");
@@ -37,7 +38,7 @@ describe("Phase 2B: Filament's own texts stay out of the model's context", () =>
       memories: [{ id: "m1", content: "The user writes TypeScript with tabs.", fixedScore: 0.9, importance: 0.9, source: "preference", scope: "global", veracity: "stated", timestamp: "2026-09-10T10:00:00" }],
       canonical: [], seq: 2,
     }));
-    process.env.FILAMENT_MEMORY_SIDECAR = JSON.stringify({ command: process.execPath, args: [FAKE_SIDECAR], env: { FAKE_SIDECAR_STATE: stateFile, FAKE_SIDECAR_RECALL_ALL: "1" } });
+    process.env.FILAMENT_MEMORY_SIDECAR = JSON.stringify({ command: NODE, args: [FAKE_SIDECAR], env: { FAKE_SIDECAR_STATE: stateFile, FAKE_SIDECAR_RECALL_ALL: "1" } });
     const cfg = defaultConfig();
     cfg.server.port = 0; cfg.server.loopbackTrust = "legacy";
     cfg.server.inboundKeys = ["k"];

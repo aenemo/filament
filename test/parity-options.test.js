@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { AGENTS, PARTS, unknownNames } from "../src/core/parity/harness.js";
 import { removeDirs } from "./helpers/wait.js";
 import { scratchDir } from "./helpers/scratch.js";
+import { NODE } from "./helpers/runtime.js";
 
 const SCRIPT = fileURLToPath(new URL("../scripts/parity.mjs", import.meta.url));
 const top = scratchDir("filament-parity-options-");
@@ -20,7 +21,7 @@ const AGENT_IDS = AGENTS.map((a) => a.id).join(", ");
 
 /** parity.mjs run with `args`: its exit code and what it said. @param {string[]} args */
 const parity = (args) => {
-  const r = spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8", timeout: 60_000 });
+  const r = spawnSync(NODE, [SCRIPT, ...args], { encoding: "utf8", timeout: 60_000 });
   return { code: r.status, out: `${r.stdout}${r.stderr}` };
 };
 

@@ -14,6 +14,7 @@ import { createHeldAsks, NOBODY_TO_ASK } from "../src/app/agent/held-asks.js";
 import { createAgentTools } from "../src/app/agent-tools.js";
 import { createAgentTurns } from "../src/app/agent-inbox.js";
 import { agentContext } from "../src/app/agent-context.js";
+import { NODE } from "./helpers/runtime.js";
 
 /** A question's answer once its test gives it, and the forms it was asked with. */
 const asker = () => {
@@ -185,7 +186,7 @@ describe("Filament's ask through the app, to an agent served it (SS-08)", () => 
       writeFileSync(join(at, `${name}.cmd`), `@"%~dp0\\node.exe" "%dp0%\\fake-acp-agent.mjs" %*\r\n`);
       return join(at, `${name}.cmd`);
     }
-    writeFileSync(join(at, name), `#!/bin/sh\nexec "${process.execPath}" "${join(FIXTURES, "fake-acp-agent.mjs")}" "$@"\n`);
+    writeFileSync(join(at, name), `#!/bin/sh\nexec "${NODE}" "${join(FIXTURES, "fake-acp-agent.mjs")}" "$@"\n`);
     chmodSync(join(at, name), 0o755);
     return join(at, name);
   };
@@ -200,7 +201,7 @@ describe("Filament's ask through the app, to an agent served it (SS-08)", () => 
           { id: "copilot", name: "Copilot CLI", type: "acp", acp: { command: programNamed("copilot", "copilot"), args: [], env, cwdDefault: projDir, permissions: "allow-all", hints: false } },
           // The agent's own clock on a call, played fast: its first call of ask ends before the person answers.
           { id: "clocked", name: "Copilot CLI", type: "acp", acp: { command: programNamed("clocked", "copilot"), args: [], env: { ...env, FAKE_ACP_MCP_GATE: gate, FAKE_CALL_CLOCK: JSON.stringify({ silentMs: 60_000, progressMs: 60_000, scale: 0.02 }) }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
-          { id: "plain", name: "plain", type: "acp", acp: { command: process.execPath, args: [join(FIXTURES, "fake-acp-agent.mjs")], env, cwdDefault: projDir, permissions: "allow-all", hints: false } },
+          { id: "plain", name: "plain", type: "acp", acp: { command: NODE, args: [join(FIXTURES, "fake-acp-agent.mjs")], env, cwdDefault: projDir, permissions: "allow-all", hints: false } },
         ];
         cfg.routes = ["copilot", "clocked", "plain"].map((id) => ({ match: `${id}/*`, upstream: id, upstreamModel: "{1}", enabled: true }));
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };

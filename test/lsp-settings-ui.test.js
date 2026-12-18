@@ -21,6 +21,7 @@ import { renderLanguageServers, SEARCH_ROWS } from "../src/ui/harness/settings/l
 import { PAGE_ROWS, SECTIONS } from "../src/ui/harness/settings/page.js";
 import { findHits, staticHits } from "../src/ui/harness/settings/search.js";
 import { settingChangeWords, settingsRowWords } from "../src/ui/harness/lib/labels.js";
+import { NODE } from "./helpers/runtime.js";
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 /** @type {string[]} */
@@ -77,7 +78,7 @@ async function ask(a, path) {
 }
 
 /** A plugin's server as app/plugins.js fills one: its values in its arguments and environment. */
-const ACME = Object.freeze({ name: "acme-ls", command: process.execPath, args: ["--token", "s3cret"], env: { ACME_TOKEN: "s3cret" }, languages: { ".acme": "acme" }, plugin: "acme@market" });
+const ACME = Object.freeze({ name: "acme-ls", command: NODE, args: ["--token", "s3cret"], env: { ACME_TOKEN: "s3cret" }, languages: { ".acme": "acme" }, plugin: "acme@market" });
 
 /**
  * Your defaults and one project's layer (`lsp.servers` of each), the admin context the route reads them through, and a
@@ -259,7 +260,7 @@ describe("what Filament says of a place's servers (GET /api/lsp/servers)", () =>
     const dir = fresh("route");
     onPath(t, dir, { pyright: false });
     const srv = server({
-      yours: [{ name: "pyright", enabled: false }, { name: "mine", command: process.execPath, args: ["--stdio"], extensionToLanguage: { ".mine": "mine" } }, { name: "gone", command: join(dir, "no-such-ls.exe"), extensionToLanguage: { ".gone": "gone" }, enabled: false }],
+      yours: [{ name: "pyright", enabled: false }, { name: "mine", command: NODE, args: ["--stdio"], extensionToLanguage: { ".mine": "mine" } }, { name: "gone", command: join(dir, "no-such-ls.exe"), extensionToLanguage: { ".gone": "gone" }, enabled: false }],
       plugins: [ACME],
       cwd: dir,
     });
@@ -270,8 +271,8 @@ describe("what Filament says of a place's servers (GET /api/lsp/servers)", () =>
       ["typescript", "filament", true, false], ["pyright", "filament", false, false], ["pylsp", "filament", true, false],
       ["gopls", "filament", true, false], ["rust-analyzer", "filament", true, false], ["clangd", "filament", true, false],
     ]);
-    assert.deepEqual(r.body.servers[0], { name: "mine", from: "yours", command: process.execPath, args: ["--stdio"], files: [".mine"], on: true, found: true });
-    assert.deepEqual(r.body.servers[2], { name: "acme-ls", from: "plugin", plugin: "acme@market", command: process.execPath, files: [".acme"], on: true, found: true });
+    assert.deepEqual(r.body.servers[0], { name: "mine", from: "yours", command: NODE, args: ["--stdio"], files: [".mine"], on: true, found: true });
+    assert.deepEqual(r.body.servers[2], { name: "acme-ls", from: "plugin", plugin: "acme@market", command: NODE, files: [".acme"], on: true, found: true });
     assert.doesNotMatch(r.text, /s3cret/, "a plugin's values stay unsaid");
     assert.deepEqual(r.body.servers[3], { name: "typescript", from: "filament", command: "typescript-language-server", args: ["--stdio"], files: [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"], on: true, found: false, install: "npm install -g typescript-language-server typescript" });
     assert.deepEqual(srv.where, [{ project: null, cwd: "" }], "your defaults' plugins, in no folder");
@@ -302,7 +303,7 @@ describe("Settings › Language servers", () => {
     const said = rows(body);
     assert.equal(said.typescript, "typescript|Filament's|typescript-language-server --stdio| · .ts .tsx .mts .cts .js .jsx .mjs .cjs|✗ Not installed on this computer|: |npm install -g typescript-language-server typescript");
     assert.equal(said.pyright, "pyright|Filament's|pyright-langserver --stdio| · .py .pyi|✓ Installed on this computer");
-    assert.equal(said["acme-ls"], `acme-ls|Plugin acme|${process.execPath}| · .acme|✓ Installed on this computer`, "a plugin's program, nothing of its values");
+    assert.equal(said["acme-ls"], `acme-ls|Plugin acme|${NODE}| · .acme|✓ Installed on this computer`, "a plugin's program, nothing of its values");
     assert.equal(said.clangd, "clangd|Filament's|clangd| · .c .h .cpp .cc .cxx .hpp .hh .hxx|✗ Not installed on this computer|: |clangd from LLVM, or your package manager's");
     assert.deepEqual(names(body).map((n) => labelled(body, n).attrs["aria-checked"]), ["true", "true", "true", "true", "true", "true", "true"]);
     await press(labelled(body, "pyright"));
@@ -361,24 +362,24 @@ describe("Settings › Language servers", () => {
     assert.deepEqual(srv.writes().at(-1), ["/defaults/settings", "PATCH", { unset: ["lsp.servers"] }]);
     assert.ok(!names(body).includes("zls"));
     // Named as one of Filament's own: yours takes its place, with its arguments.
-    type({ "Its name": "typescript", "The program it runs": process.execPath, "Its arguments": "lsp  --quiet", "The files it serves": ".ts typescript" });
+    type({ "Its name": "typescript", "The program it runs": NODE, "Its arguments": "lsp  --quiet", "The files it serves": ".ts typescript" });
     await press(button(body, "Add"));
-    assert.deepEqual(srv.own.all["lsp.servers"], [{ name: "typescript", command: process.execPath, args: ["lsp", "--quiet"], extensionToLanguage: { ".ts": "typescript" } }]);
+    assert.deepEqual(srv.own.all["lsp.servers"], [{ name: "typescript", command: NODE, args: ["lsp", "--quiet"], extensionToLanguage: { ".ts": "typescript" } }]);
     assert.deepEqual(names(body), ["typescript", "pyright", "pylsp", "gopls", "rust-analyzer", "clangd"]);
-    assert.equal(rows(body).typescript, `typescript|Yours|All chats|${process.execPath} lsp --quiet| · .ts|✓ Installed on this computer`);
+    assert.equal(rows(body).typescript, `typescript|Yours|All chats|${NODE} lsp --quiet| · .ts|✓ Installed on this computer`);
   });
 
   // (fails before: yes)
   test("under a project: all chats' switches and servers said as theirs, without a remove; a switch here written to the project, none where it would say what all chats say; its servers read for the project", async (t) => {
     const dir = fresh("project");
     onPath(t, dir);
-    const srv = server({ yours: [{ name: "pyright", enabled: false }, { name: "mine", command: process.execPath, extensionToLanguage: { ".mine": "mine" } }], plugins: [ACME], cwd: dir });
+    const srv = server({ yours: [{ name: "pyright", enabled: false }, { name: "mine", command: NODE, extensionToLanguage: { ".mine": "mine" } }], plugins: [ACME], cwd: dir });
     const { body, toasts } = await mount(srv, { project: true });
     assert.match(textOf(body), /\|filament ▾\|Chats in filament take these over yours; its servers add to yours\./);
     assert.ok(srv.calls.some(([path]) => path === "/lsp/servers?project=p1"), "read for the project");
     assert.deepEqual(srv.where.at(-1), { project: "p1", cwd: dir });
     assert.deepEqual(names(body), ["mine", "acme-ls", "typescript", "pyright", "pylsp", "gopls", "rust-analyzer", "clangd"]);
-    assert.equal(rows(body).mine, `mine|Yours|All chats|${process.execPath}| · .mine|✓ Installed on this computer`);
+    assert.equal(rows(body).mine, `mine|Yours|All chats|${NODE}| · .mine|✓ Installed on this computer`);
     assert.equal(rows(body).pyright, "pyright|Filament's|All chats|pyright-langserver --stdio| · .py .pyi|✓ Installed on this computer");
     assert.equal(find(body, (x) => x.attrs?.["aria-label"] === "Remove mine").length, 0, "all chats' server: removed under All chats");
     assert.equal(labelled(body, "pyright").attrs["aria-checked"], "false");
@@ -392,7 +393,7 @@ describe("Settings › Language servers", () => {
     await press(labelled(body, "mine"));
     await press(labelled(body, "acme-ls"));
     assert.deepEqual(srv.own.p1["lsp.servers"], [{ name: "mine", enabled: false }, { name: "acme-ls", enabled: false }], "all chats' server and a plugin's, switched off for the project alone");
-    assert.deepEqual(srv.own.all["lsp.servers"], [{ name: "pyright", enabled: false }, { name: "mine", command: process.execPath, extensionToLanguage: { ".mine": "mine" } }], "yours untouched");
+    assert.deepEqual(srv.own.all["lsp.servers"], [{ name: "pyright", enabled: false }, { name: "mine", command: NODE, extensionToLanguage: { ".mine": "mine" } }], "yours untouched");
     assert.deepEqual(["mine", "acme-ls"].map((x) => labelled(body, x).attrs["aria-checked"]), ["false", "false"]);
   });
 

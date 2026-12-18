@@ -13,6 +13,7 @@ import { claudePluginsOn } from "../src/adapters/agents/acp/toolset.js";
 import { agentOwnPlugins, ownPluginsOf, readsOwnPlugins, samePlugins, withoutPlugins } from "../src/app/agent-plugins.js";
 import { FAKE_ACP_AGENT, startApp, copyFakeAcp } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const HOOK = fileURLToPath(new URL("./fixtures/claude-hook.mjs", import.meta.url));
 /** @type {string[]} */
@@ -153,7 +154,7 @@ function fakeClaude(dir) {
     copyFakeAcp(dir);
     writeFileSync(join(dir, "claude-agent-acp.cmd"), `@"%~dp0\\node.exe" "%dp0%\\fake-acp-agent.mjs" %*\r\n`);
   } else {
-    writeFileSync(join(dir, "claude-agent-acp"), `#!/bin/sh\nexec "${process.execPath}" "${FAKE_ACP_AGENT}" "$@"\n`);
+    writeFileSync(join(dir, "claude-agent-acp"), `#!/bin/sh\nexec "${NODE}" "${FAKE_ACP_AGENT}" "$@"\n`);
     chmodSync(join(dir, "claude-agent-acp"), 0o755);
   }
   return join(dir, win ? "claude-agent-acp.cmd" : "claude-agent-acp");
@@ -190,9 +191,9 @@ test("Codex lists and calls just the healthy sibling and gets one warning per un
   const { dir, start } = localMarket(t);
   put(join(dir, ".claude-plugin", "marketplace.json"), { name: "acme", plugins: [{ name: "suite", source: "./suite" }] });
   put(join(dir, "suite", ".codex-plugin", "plugin.json"), { name: "suite", version: "1.0.0", mcpServers: {
-    healthy: { command: process.execPath, args: ["${PLUGIN_ROOT}/helper.mjs"] },
+    healthy: { command: NODE, args: ["${PLUGIN_ROOT}/helper.mjs"] },
     disabled: { command: "node", enabled: false },
-    desktop: { command: process.execPath, env_vars: ["CODEX_APP_TOOLS_PIPE_PATH"] },
+    desktop: { command: NODE, env_vars: ["CODEX_APP_TOOLS_PIPE_PATH"] },
     absent: { command: "./bin/missing.cmd" },
   } });
   copyFileSync(join(dirname(HOOK), "mcp-server.mjs"), join(dir, "suite", "helper.mjs"));
@@ -201,7 +202,7 @@ test("Codex lists and calls just the healthy sibling and gets one warning per un
   const calls = join(work, "calls.jsonl");
   const shim = await start({
     configure: (cfg) => {
-      cfg.upstreams = [{ id: "codex", name: "Codex", type: "codex", acp: { home: fresh("codex"), command: process.execPath, args: [join(dirname(HOOK), "fake-codex-app-server.mjs")],
+      cfg.upstreams = [{ id: "codex", name: "Codex", type: "codex", acp: { home: fresh("codex"), command: NODE, args: [join(dirname(HOOK), "fake-codex-app-server.mjs")],
         env: { FAKE_CODEX_SERVED: "1", FAKE_CODEX_SEEN: seen, FAKE_CODEX_CALLS: calls }, cwdDefault: work, permissions: "allow-all" } }];
       cfg.routes = [{ match: "codex/*", upstream: "codex", upstreamModel: "{1}", enabled: true }];
       cfg.agentLoop = { enabled: true, permissions: "edit", roots: [work], readerModel: "" };

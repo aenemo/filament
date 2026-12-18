@@ -20,6 +20,7 @@ import { commandLine } from "../src/core/catalogues.js";
 import { recordSource } from "../src/services/records.js";
 import { isMemoryRecord } from "../src/services/daily-usage.js";
 import { ownAgentCall } from "../src/core/turn-facts.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = join(FIXTURES, "fake-codex-app-server.mjs");
 /**
@@ -86,13 +87,13 @@ describe("Codex through the app", () => {
       configure: (cfg) => {
         cfg.rules.resilience.failover = true; // the backups below are tried: off until switched on (the owner's of 11-09)
         cfg.upstreams = [
-          { id: "codex", name: "Codex", type: "codex", acp: { command: process.execPath, args: [FAKE], env: { FAKE_CODEX_CALLS: calls }, cwdDefault: projDir, permissions: "allow-all" } },
+          { id: "codex", name: "Codex", type: "codex", acp: { command: NODE, args: [FAKE], env: { FAKE_CODEX_CALLS: calls }, cwdDefault: projDir, permissions: "allow-all" } },
           // A Codex whose every turn fails after a model call that said nothing: the route below backs it with the other.
-          { id: "codexq", name: "Codex quiet", type: "codex", acp: { command: process.execPath, args: [FAKE], env: { FAKE_CODEX_FAIL_QUIET: "1" }, cwdDefault: projDir, permissions: "allow-all" } },
+          { id: "codexq", name: "Codex quiet", type: "codex", acp: { command: NODE, args: [FAKE], env: { FAKE_CODEX_FAIL_QUIET: "1" }, cwdDefault: projDir, permissions: "allow-all" } },
           // A Codex whose own sandbox is not set up: a thread asked to write in its folder opens read-only.
-          { id: "codexro", name: "Codex read-only", type: "codex", acp: { command: process.execPath, args: [FAKE], env: { FAKE_CODEX_READONLY: "1" }, cwdDefault: projDir, permissions: "allow-all" } },
+          { id: "codexro", name: "Codex read-only", type: "codex", acp: { command: NODE, args: [FAKE], env: { FAKE_CODEX_READONLY: "1" }, cwdDefault: projDir, permissions: "allow-all" } },
           // The same, one for each kind of request whose failed attempt names its lineage: each meets its limit once.
-          ...["sub", "fork", "mem"].map((k) => ({ id: `codexq-${k}`, name: `Codex quiet ${k}`, type: "codex", acp: { command: process.execPath, args: [FAKE], env: { FAKE_CODEX_FAIL_QUIET: "1" }, cwdDefault: projDir, permissions: "allow-all" } })),
+          ...["sub", "fork", "mem"].map((k) => ({ id: `codexq-${k}`, name: `Codex quiet ${k}`, type: "codex", acp: { command: NODE, args: [FAKE], env: { FAKE_CODEX_FAIL_QUIET: "1" }, cwdDefault: projDir, permissions: "allow-all" } })),
         ];
         cfg.routes = [
           { match: "codex/*", upstream: "codex", upstreamModel: "{1}", enabled: true },
@@ -347,7 +348,7 @@ describe("Codex that cannot start", () => {
     // (fails before: yes — the list said 0 models and nothing more: the refresh dropped Codex's words, AC2's drive)
     const shim = await startApp({
       configure: (cfg) => {
-        cfg.upstreams = [{ id: "codex", name: "Codex", type: "codex", acp: { command: process.execPath, args: [FAKE], env: { FAKE_CODEX_START_FAIL: "1" }, permissions: "allow-all" } }];
+        cfg.upstreams = [{ id: "codex", name: "Codex", type: "codex", acp: { command: NODE, args: [FAKE], env: { FAKE_CODEX_START_FAIL: "1" }, permissions: "allow-all" } }];
         cfg.routes = [{ match: "codex/*", upstream: "codex", upstreamModel: "{1}", enabled: true }];
       },
     });
@@ -384,7 +385,7 @@ describe("Filament doctor: a Codex upstream", () => {
       cfg.memory.enabled = false;
       cfg.observability.logFile = "";
       /** @param {string} id @param {Record<string, string>} [env] */
-      const up = (id, env = {}) => ({ id, name: id, type: "codex", acp: { command: process.execPath, args: [FAKE], env, permissions: "allow-all" } });
+      const up = (id, env = {}) => ({ id, name: id, type: "codex", acp: { command: NODE, args: [FAKE], env, permissions: "allow-all" } });
       cfg.upstreams = [up("cx-in"), up("cx-out", { FAKE_CODEX_SIGNED_OUT: "1" }), { id: "cx-none", name: "cx-none", type: "codex", acp: { command: "codex-not-installed-here" } }];
       cfg.routes = cfg.upstreams.map((u) => ({ match: `${u.id}/*`, upstream: u.id, upstreamModel: "{1}", enabled: true }));
       writeFileSync(join(dataDir, "config.json"), JSON.stringify(cfg));
@@ -396,7 +397,7 @@ describe("Filament doctor: a Codex upstream", () => {
       assert.deepEqual(signedIn.slice(1, 3).map((/** @type {any} */ i) => [i.level, i.what]), [["ok", "signed in: ChatGPT Plus (dev@example.com)"], ["ok", "2 models"]]);
       assert.match(signedIn[2].detail, /efforts low\/medium\/high\/xhigh/);
       const out = items("cx-out").find((/** @type {any} */ i) => i.what === "not signed in");
-      const login = commandLine([process.execPath, FAKE, "login"], {}, process.platform);
+      const login = commandLine([NODE, FAKE, "login"], {}, process.platform);
       assert.deepEqual([out?.level, out?.fix], ["fail", `Sign in under Settings → Coding agents in Filament's harness, or run \`${login}\` in a terminal`]);
       const none = items("cx-none");
       assert.deepEqual([none[0].level, none[0].what], ["fail", "command not found: codex-not-installed-here"]);

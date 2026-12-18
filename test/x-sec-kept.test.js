@@ -24,6 +24,7 @@ import { runLsp } from "../src/app/agent/lsp-tool.js";
 import { createLspPool } from "../src/adapters/lsp/pool.js";
 import { fileURLToPath } from "node:url";
 import { removeDirs } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const BASH = ["git-bash", "bash", "sh"].includes(SHELL.kind);
 /** The PATH a command is read with: the system's own folders, none relative to the folder it runs in. */
@@ -283,7 +284,7 @@ test("the loop's lsp in another machine's agents' chat: a file in .git or a cred
   writeFileSync(join(dir, "util.js"), "function helper() {}\n");
   writeFileSync(join(dir, ".ssh", "keys.js"), `function helper() { return "${TOKEN}"; }\n`);
   symlinkSync(join(dir, ".ssh"), join(dir, "keys"), process.platform === "win32" ? "junction" : "dir");
-  const entry = { name: "fake", from: "yours", on: true, spec: { name: "fake", command: process.execPath, args: [fileURLToPath(new URL("./fixtures/fake-lsp.mjs", import.meta.url))], env: {}, languages: { ".js": "javascript" } } };
+  const entry = { name: "fake", from: "yours", on: true, spec: { name: "fake", command: NODE, args: [fileURLToPath(new URL("./fixtures/fake-lsp.mjs", import.meta.url))], env: {}, languages: { ".js": "javascript" } } };
   const pool = createLspPool();
   try {
     /** @param {any} input @param {boolean} theirs */

@@ -13,10 +13,11 @@ import { fileURLToPath } from "node:url";
 import { removeDirs, until } from "./helpers/wait.js";
 import { FAKE_ACP_AGENT, startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { tellLater } from "../src/adapters/tools/hands.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url));
 /** The chat's server, with no clock of its own: its `slow` answers after `ms`. */
-const STAND = { name: "stand", command: process.execPath, args: [FIXTURE], load: "core" };
+const STAND = { name: "stand", command: NODE, args: [FIXTURE], load: "core" };
 /** @param {string} file @returns {any[]} */
 const linesOf = (file) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
 /** The turn's clock on a silent call, as this test's app keeps it. */
@@ -53,7 +54,7 @@ describe("an MCP call in a turn nobody watches", () => {
       configure: (cfg) => {
         cfg.upstreams = [
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
-          { id: "coder", name: "coder", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_SEEN: seen, FAKE_ACP_MCP_CAPS: "http", FILAMENT_AGENT_ONLY: "1" }, cwdDefault: root, permissions: "allow-all", hints: false } },
+          { id: "coder", name: "coder", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_SEEN: seen, FAKE_ACP_MCP_CAPS: "http", FILAMENT_AGENT_ONLY: "1" }, cwdDefault: root, permissions: "allow-all", hints: false } },
         ];
         cfg.routes = [
           { match: "brain-*", upstream: "m", upstreamModel: "{model}", enabled: true },

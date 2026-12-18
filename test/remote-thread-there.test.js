@@ -21,6 +21,7 @@ import { BRIEF_END, BRIEF_HEAD, briefBlock } from "../src/core/threads.js";
 import { LEAD_KEEPS_MAX, LEAD_PATTERN_MAX, flatten, keepsProblem, resolveSettings, threadKeepsOf, validateLayer } from "../src/services/session-settings.js";
 import { globToRegExp, readRules, ruleFor, rulesFrom } from "../src/app/agent/rules.js";
 import { keptOut } from "../src/core/read-rules.js";
+import { NODE } from "./helpers/runtime.js";
 
 const JSON_TYPE = { "content-type": "application/json" };
 /** Filament's own loop on the model. */
@@ -291,11 +292,11 @@ describe("a thread from another machine, on the machine it runs on", () => {
         configure: (cfg) => {
           cfg.upstreams = [{ id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true }];
           cfg.routes = [{ match: "m-*", upstream: "m", upstreamModel: "{model}", enabled: true }];
-          cfg.upstreams.push({ id: "coder", name: "coder", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], cwdDefault: project } });
+          cfg.upstreams.push({ id: "coder", name: "coder", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], cwdDefault: project } });
           cfg.routes.push({ match: "coder/*", upstream: "coder", upstreamModel: "{1}", enabled: true });
           for (const id of ["cx", "cx-staff"]) {
             cfg.upstreams.push({ id, name: id, type: "codex", enabled: true, acp: {
-              command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], cwdDefault: project,
+              command: NODE, args: [join(FIXTURES, "fake-codex-app-server.mjs")], cwdDefault: project,
               ...(id === "cx-staff" ? { account: "Staff", home: staff } : {}),
               env: { FAKE_CODEX_HISTORY: personal, FAKE_CODEX_TEST_HOME: staff },
             } });

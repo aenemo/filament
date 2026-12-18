@@ -14,6 +14,7 @@ import { flatten, resolveSettings } from "../src/services/session-settings.js";
 import { NAME_CHARS, NAME_MAX, NAME_PROMPT, NAME_TRIES, FIRST_TURNS, cleanName, createChatNamer, nameInput } from "../src/app/chat-namer.js";
 import { sessionStartBody } from "../src/ui/harness/session-start.js";
 import { startApp, fakeUpstream, anthropicReply, anthropicStream, FAKE_ACP_AGENT } from "./helpers/app.js";
+import { NODE } from "./helpers/runtime.js";
 
 const HOOK = `node "${fileURLToPath(new URL("./fixtures/hook.mjs", import.meta.url))}"`;
 
@@ -342,7 +343,7 @@ describe("end to end: a chat named by the side model", () => {
       configure: (cfg) => {
         cfg.upstreams = [
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true },
-          { id: "ag", name: "ag", type: "acp", enabled: true, acp: { command: process.execPath, args: [FAKE_ACP_AGENT], cwdDefault: root, permissions: "allow-all", hints: false } },
+          { id: "ag", name: "ag", type: "acp", enabled: true, acp: { command: NODE, args: [FAKE_ACP_AGENT], cwdDefault: root, permissions: "allow-all", hints: false } },
         ];
         cfg.routes = [{ match: "brain-*", upstream: "m", upstreamModel: "{model}", enabled: true }, { match: "ag/*", upstream: "ag", upstreamModel: "{1}", enabled: true }];
       },

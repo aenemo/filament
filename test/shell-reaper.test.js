@@ -16,7 +16,7 @@ import { windowsTable } from "../src/adapters/tools/proc-tree.js";
 import { scratchDir } from "./helpers/scratch.js";
 import { until } from "./helpers/wait.js";
 import { processesNow, runningWith } from "./helpers/processes.js";
-import { IN_THE_APP, ON_NODE } from "./helpers/runtime.js";
+import { IN_THE_APP, ON_NODE, SELF, selfEnv } from "./helpers/runtime.js";
 
 const SHELL_URL = new URL("../src/adapters/tools/shell.js", import.meta.url).href;
 const REAPER_URL = new URL("../src/adapters/tools/shell-reaper.js", import.meta.url).href;
@@ -66,7 +66,7 @@ await run();
 await run();
 await new Promise((r) => setTimeout(r, 1000));
 console.log(JSON.stringify(heard));`;
-    const out = execFileSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", windowsHide: true, timeout: 60_000 });
+    const out = execFileSync(SELF, ["--input-type=module", "-e", code], { env: selfEnv(), encoding: "utf8", windowsHide: true, timeout: 60_000 });
     const heard = JSON.parse(out.trim().split("\n").pop() || "[]");
     assert.equal(heard.length, 1, out);
     assert.equal(heard[0].level, "warn");
@@ -114,7 +114,7 @@ listWithWatcher({ key: "group-77", group: 77, at: 2 });
 earlier.done();
 await flushWatcher();
 process.exit(0);`;
-    execFileSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", windowsHide: true, timeout: 60_000 });
+    execFileSync(SELF, ["--input-type=module", "-e", code], { env: selfEnv(), encoding: "utf8", windowsHide: true, timeout: 60_000 });
     await until(() => toldIn(log).some((l) => l.startsWith("drop ")), "the watcher to have been told the drop", { timeoutMs: 20_000 });
     // As the watcher keeps its list (shell-reaper.js): an add sets its key, a drop deletes it.
     const listed = new Set();
@@ -157,7 +157,7 @@ skew += 61000;
 c.done();
 await ends(3);
 process.exit(0);`;
-    execFileSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", windowsHide: true, timeout: 90_000 });
+    execFileSync(SELF, ["--input-type=module", "-e", code], { env: selfEnv(), encoding: "utf8", windowsHide: true, timeout: 90_000 });
     assert.deepEqual(toldIn(log), ["start", "add a#1", "start", "add c#2", "start", "add d#3"]);
   });
 });
@@ -220,7 +220,7 @@ startCommand(POWERSHELL, "& '" + process.execPath + "' -e 'setTimeout(() => {}, 
 console.log("started");
 ${stops === null ? "" : `process.stdin.once("data", async () => { void bash.stop(); ${stops ? `setTimeout(() => process.exit(0), ${stops});` : "await flushWatcher(); process.exit(0);"} });`}
 setInterval(() => {}, 1000);`;
-  const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+  const child = spawn(SELF, ["--input-type=module", "-e", code], { env: selfEnv(), stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
   await new Promise((done, fail) => {
     createInterface({ input: /** @type {any} */ (child.stdout) }).once("line", done);
     child.once("exit", (c) => fail(new Error(`it ended (${c}) before it started its commands`)));
@@ -285,7 +285,7 @@ await Promise.all(cmds.map((c) => c.stop()));
 await flushWatcher();
 console.log(process.pid);
 process.exit(0);`;
-    const pid = Number(execFileSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", windowsHide: true, timeout: 60_000 }).trim());
+    const pid = Number(execFileSync(SELF, ["--input-type=module", "-e", code], { env: selfEnv(), encoding: "utf8", windowsHide: true, timeout: 60_000 }).trim());
     // Its watcher, a child of a process gone, ends at its stdin's end: with something listed, only after looking for it.
     const watchers = async () => (await processesNow()).filter((p) => p.ppid === pid && p.commandLine?.includes("shell-reaper.js")).length;
     await until(async () => (await watchers()) === 0, "its watcher to end", { timeoutMs: 60_000 });
@@ -328,7 +328,7 @@ delete env.BASH_ENV;
 startCommand(SHELL, "sleep ${m}", { cwd: ${JSON.stringify(dir)}, env });
 console.log("started");
 setInterval(() => {}, 1000);`;
-    const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true, env: { ...process.env, BASH_ENV: bashEnv } });
+    const child = spawn(SELF, ["--input-type=module", "-e", code], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true, env: selfEnv({ ...process.env, BASH_ENV: bashEnv }) });
     /** Rows of Windows' table now. */
     const rows = async () => {
       const t = await windowsTable({ waitMs: 30_000 });
@@ -420,7 +420,7 @@ await import(${JSON.stringify(REAPER_URL)});
 keepEnding(new Promise((r) => setTimeout(r, 3000)).then(() => writeFileSync(${JSON.stringify(done)}, "")));
 keepEnding(new Promise(() => {}));
 console.log("watching");`;
-    const child = spawn(process.execPath, ["--input-type=module", "-e", code], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+    const child = spawn(SELF, ["--input-type=module", "-e", code], { env: selfEnv(), stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
     /** @type {ReturnType<typeof setTimeout> | undefined} */
     let timer;
     try {

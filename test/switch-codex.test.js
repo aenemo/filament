@@ -19,6 +19,7 @@ import { readEvents, removeDirs, until } from "./helpers/wait.js";
 import { agentFollowsInTurn } from "../src/core/catalogues.js";
 import { switchedInTurnLine } from "../src/app/sessions/switch-question.js";
 import { runShow } from "../src/cli/set.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE_CODEX = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-codex-app-server.mjs");
 
@@ -40,7 +41,7 @@ describe("Codex follows a change of the chat's model or effort inside its runnin
       memory: true,
       keep: true,
       configure: (cfg) => {
-        cfg.upstreams = [{ id: "codex", name: "Codex", type: "codex", acp: { command: process.execPath, args: [FAKE_CODEX], env: { FAKE_CODEX_CALLS: calls, FAKE_CODEX_TICK_DIR: ticks, FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_TIERS: "switch", FAKE_CODEX_THREAD_TIER: "priority" }, cwdDefault: projDir, permissions: "allow-all" } }];
+        cfg.upstreams = [{ id: "codex", name: "Codex", type: "codex", acp: { command: NODE, args: [FAKE_CODEX], env: { FAKE_CODEX_CALLS: calls, FAKE_CODEX_TICK_DIR: ticks, FAKE_CODEX_VERSION: "0.177.1", FAKE_CODEX_TIERS: "switch", FAKE_CODEX_THREAD_TIER: "priority" }, cwdDefault: projDir, permissions: "allow-all" } }];
         cfg.routes = [{ match: "codex/*", upstream: "codex", upstreamModel: "{1}", enabled: true }];
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
         cfg.memory.engine = { ...(cfg.memory.engine || {}), autoInstall: false };

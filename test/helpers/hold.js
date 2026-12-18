@@ -4,6 +4,7 @@
 // its working directory. It ends when the test says, `ms` after: a removal that starts while it holds and is never tried
 // again fails, and one that is tried again until it lets go succeeds.
 import { spawn } from "node:child_process";
+import { NODE } from "./runtime.js";
 
 /** The holder's own code: it opens what it is given, says so, and ends `ms` after it is told. */
 const HOLDER = [
@@ -21,7 +22,7 @@ const HOLDER = [
  * @param {{ file?: string, folder?: string }} o
  */
 export async function holdFiles({ file = "", folder = "" }) {
-  const child = spawn(process.execPath, ["--no-warnings", "-e", HOLDER, file, folder], { stdio: ["ignore", "ignore", "pipe", "ipc"], windowsHide: true });
+  const child = spawn(NODE, ["--no-warnings", "-e", HOLDER, file, folder], { stdio: ["ignore", "ignore", "pipe", "ipc"], windowsHide: true });
   let said = "";
   child.stderr?.on("data", (d) => (said += d));
   /** @type {Promise<void>} */

@@ -32,6 +32,7 @@ import { selfSigned } from "../src/core/x509.js";
 import { startApp } from "./helpers/app.js";
 import { runningWith } from "./helpers/processes.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "helpers", "fake-chrome.mjs");
 const OWN = "http://127.0.0.1:20300/";
@@ -63,7 +64,7 @@ const fakeSpawn =
   (log, starts = [], procs = []) =>
   (/** @type {string} */ command, /** @type {string[]} */ args, /** @type {any} */ o) => {
     starts.push({ command, args: [...args] });
-    const p = nodeSpawn(process.execPath, [FAKE, ...args], { ...o, env: { ...process.env, FAKE_CHROME_LOG: log, FAKE_CHROME_OWN: OWN } });
+    const p = nodeSpawn(NODE, [FAKE, ...args], { ...o, env: { ...process.env, FAKE_CHROME_LOG: log, FAKE_CHROME_OWN: OWN } });
     procs.push(p);
     return p;
   };

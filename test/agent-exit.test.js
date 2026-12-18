@@ -16,6 +16,7 @@ import { RpcProcess } from "../src/adapters/agents/agent-process.js";
 import { CodexBridge } from "../src/adapters/agents/codex/bridge.js";
 import { FAKE_ACP_AGENT, FIXTURES } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
+import { NODE } from "./helpers/runtime.js";
 
 const quiet = () => {};
 /** JSON lines of a file, oldest first. @param {string} file */
@@ -62,7 +63,7 @@ describe("an agent that exits", () => {
   test("an ACP turn whose agent exits keeps what the agent wrote before it: its edit, its words, its stderr", async () => {
     const b = new AcpBridge(/** @type {any} */ ({ log: quiet }));
     const gate = join(dir, "acp-gate");
-    const upstream = { id: "exit-acp", name: "exit-acp", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_EXIT_GATE: gate }, cwdDefault: dir, permissions: "allow-all" } };
+    const upstream = { id: "exit-acp", name: "exit-acp", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_EXIT_GATE: gate }, cwdDefault: dir, permissions: "allow-all" } };
     const turn = heard();
     /** @type {any} */
     let facts = null;
@@ -95,7 +96,7 @@ describe("an agent that exits", () => {
   // holds them so on Windows: the agent here is a stand-in that says it exited and never that its pipes closed)
   test("an agent whose pipes stay open once it has exited fails its requests within a moment", async () => {
     const child = Object.assign(new EventEmitter(), { pid: 0, stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: () => true });
-    const p = new RpcProcess({ command: process.execPath, name: "held" });
+    const p = new RpcProcess({ command: NODE, name: "held" });
     const cp = /** @type {any} */ (childProcess);
     const real = cp.spawn;
     cp.spawn = () => child;
@@ -125,7 +126,7 @@ describe("an agent that exits", () => {
   // (HarnessV3-FailurePoints §4 B): `ending` is that end)
   test("a wait on an agent's process fails as its requests do once it ends; at once when it has; and lets go when told", async () => {
     const child = Object.assign(new EventEmitter(), { pid: 0, stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: () => true });
-    const p = new RpcProcess({ command: process.execPath, name: "ends" });
+    const p = new RpcProcess({ command: NODE, name: "ends" });
     const cp = /** @type {any} */ (childProcess);
     const real = cp.spawn;
     cp.spawn = () => child;
@@ -152,7 +153,7 @@ describe("an agent that exits", () => {
   test("a Codex turn the app-server ended just before it exited is ended, with its last words", async () => {
     const b = new CodexBridge({ log: quiet });
     const gate = join(dir, "codex-gate");
-    const upstream = { id: "exit-codex", name: "exit-codex", type: "codex", acp: { command: process.execPath, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_EXIT_GATE: gate }, cwdDefault: dir, permissions: "allow-all" } };
+    const upstream = { id: "exit-codex", name: "exit-codex", type: "codex", acp: { command: NODE, args: [join(FIXTURES, "fake-codex-app-server.mjs")], env: { FAKE_CODEX_EXIT_GATE: gate }, cwdDefault: dir, permissions: "allow-all" } };
     const turn = heard();
     try {
       const running = b.run({ upstream, modelId: "gpt-6-astra", format: "anthropic", body: bodyOf("~lastwords"), conversationId: "chat", onEvent: turn.onEvent });
@@ -175,7 +176,7 @@ describe("an agent that exits", () => {
     const gate = join(dir, "shared-gate");
     const calls = join(dir, "shared-calls.jsonl");
     const prompts = join(dir, "shared-prompts.jsonl");
-    const upstream = { id: "shared", name: "shared", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_LOG: prompts, FAKE_ACP_SESSION_CAPS: "close,resume", FAKE_ACP_ALLOW_LOAD: "1" }, cwdDefault: dir, permissions: "allow-all" } };
+    const upstream = { id: "shared", name: "shared", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_LOG: prompts, FAKE_ACP_SESSION_CAPS: "close,resume", FAKE_ACP_ALLOW_LOAD: "1" }, cwdDefault: dir, permissions: "allow-all" } };
     const b = new AcpBridge(/** @type {any} */ ({ log: quiet }));
     /** @param {string} chat @param {string} text @param {AbortSignal | null} [signal] */
     const run = (chat, text, signal = null) => b.run({ upstream, modelId: "fake-a", format: "anthropic", body: bodyOf(text), conversationId: chat, signal, onEvent: () => {} });
@@ -211,7 +212,7 @@ describe("an agent that exits", () => {
   test("a chat waiting to open its lost session again, stopped meanwhile, keeps it lost: its next turn opens it, closed first", async () => {
     const calls = join(dir, "waitlost-calls.jsonl");
     const prompts = join(dir, "waitlost-prompts.jsonl");
-    const upstream = { id: "waitlost", name: "waitlost", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_LOG: prompts, FAKE_ACP_SESSION_CAPS: "close,resume" }, cwdDefault: dir, permissions: "allow-all" } };
+    const upstream = { id: "waitlost", name: "waitlost", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_LOG: prompts, FAKE_ACP_SESSION_CAPS: "close,resume" }, cwdDefault: dir, permissions: "allow-all" } };
     const b = new AcpBridge(/** @type {any} */ ({ log: quiet }));
     /** @param {string} text @param {AbortSignal | null} [signal] @param {(ev: any) => void} [onEvent] */
     const run = (text, signal = null, onEvent = () => {}) => b.run({ upstream, modelId: "fake-a", format: "anthropic", body: bodyOf(text), conversationId: "W", signal, onEvent });
@@ -247,7 +248,7 @@ describe("an agent that exits", () => {
   test("two chats that share a lost session, both waiting to open it again: the first closes and opens it, the other opens it as it stands", async () => {
     const calls = join(dir, "bothwait-calls.jsonl");
     const prompts = join(dir, "bothwait-prompts.jsonl");
-    const upstream = { id: "bothwait", name: "bothwait", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_LOG: prompts, FAKE_ACP_SESSION_CAPS: "close,resume", FAKE_ACP_ALLOW_LOAD: "1" }, cwdDefault: dir, permissions: "allow-all" } };
+    const upstream = { id: "bothwait", name: "bothwait", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_LOG: prompts, FAKE_ACP_SESSION_CAPS: "close,resume", FAKE_ACP_ALLOW_LOAD: "1" }, cwdDefault: dir, permissions: "allow-all" } };
     const b = new AcpBridge(/** @type {any} */ ({ log: quiet }));
     /** @type {Set<string>} */
     const resuming = new Set();
@@ -283,7 +284,7 @@ describe("an agent that exits", () => {
   // session opened it again for itself alone, so the chat it was lost under still read lost and opened it once more)
   test("a session two chats share, lost under one, opened again by the other's summary: open for both, the first going on in it", async () => {
     const calls = join(dir, "sharesum-calls.jsonl");
-    const upstream = { id: "sharesum", name: "sharesum", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_CONFIG: "1", FAKE_ACP_SESSION_CAPS: "close,resume", FAKE_ACP_ALLOW_LOAD: "1" }, cwdDefault: dir, permissions: "allow-all" } };
+    const upstream = { id: "sharesum", name: "sharesum", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_CONFIG: "1", FAKE_ACP_SESSION_CAPS: "close,resume", FAKE_ACP_ALLOW_LOAD: "1" }, cwdDefault: dir, permissions: "allow-all" } };
     const b = new AcpBridge(/** @type {any} */ ({ log: quiet }));
     /** @param {string} chat @param {string} text */
     const run = (chat, text) => b.run({ upstream, modelId: "fake-a", format: "anthropic", body: bodyOf(text), conversationId: chat, signal: null, onEvent: () => {} });
@@ -313,7 +314,7 @@ describe("an agent that exits", () => {
   // so what its next turn found was the probe's session or one it kept the probe's way)
   test("a chat attaching its own lost session attaches nothing: its next turn opens it, closed first", async () => {
     const calls = join(dir, "selfattach-calls.jsonl");
-    const upstream = { id: "selfattach", name: "selfattach", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_SESSION_CAPS: "close,resume", FAKE_ACP_ALLOW_LOAD: "1" }, cwdDefault: dir, permissions: "allow-all" } };
+    const upstream = { id: "selfattach", name: "selfattach", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_SESSION_CAPS: "close,resume", FAKE_ACP_ALLOW_LOAD: "1" }, cwdDefault: dir, permissions: "allow-all" } };
     const b = new AcpBridge(/** @type {any} */ ({ log: quiet }));
     /** @param {string} text */
     const run = (text) => b.run({ upstream, modelId: "fake-a", format: "anthropic", body: bodyOf(text), conversationId: "S", signal: null, onEvent: () => {} });
@@ -340,7 +341,7 @@ describe("an agent that exits", () => {
   // session it holds live had it probed and its record replaced, the process it is open in no longer named)
   test("a chat attaching the session it holds live attaches nothing: the session as it was, its next turn on in it", async () => {
     const calls = join(dir, "liveattach-calls.jsonl");
-    const upstream = { id: "liveattach", name: "liveattach", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_SESSION_CAPS: "close,resume", FAKE_ACP_ALLOW_LOAD: "1" }, cwdDefault: dir, permissions: "allow-all" } };
+    const upstream = { id: "liveattach", name: "liveattach", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_SESSION_CAPS: "close,resume", FAKE_ACP_ALLOW_LOAD: "1" }, cwdDefault: dir, permissions: "allow-all" } };
     const b = new AcpBridge(/** @type {any} */ ({ log: quiet }));
     /** @param {string} text */
     const run = (text) => b.run({ upstream, modelId: "fake-a", format: "anthropic", body: bodyOf(text), conversationId: "L", signal: null, onEvent: () => {} });
@@ -364,7 +365,7 @@ describe("an agent that exits", () => {
   // its next turn goes on in it by its id)
   test("a chat attaching the session it holds, which its agent does not list, by its id or the id's start attaches nothing: its next turn goes on in it", async () => {
     const calls = join(dir, "unlisted-calls.jsonl");
-    const upstream = { id: "unlisted", name: "unlisted", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_SESSION_CAPS: "close,resume", FAKE_ACP_ALLOW_LOAD: "1" }, cwdDefault: dir, permissions: "allow-all" } };
+    const upstream = { id: "unlisted", name: "unlisted", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_SESSION_CAPS: "close,resume", FAKE_ACP_ALLOW_LOAD: "1" }, cwdDefault: dir, permissions: "allow-all" } };
     const b = new AcpBridge(/** @type {any} */ ({ log: quiet }));
     /** @param {string} chat @param {string} text */
     const run = (chat, text) => b.run({ upstream, modelId: "fake-a", format: "anthropic", body: bodyOf(text), conversationId: chat, signal: null, onEvent: () => {} });
@@ -394,7 +395,7 @@ describe("an agent that exits", () => {
   test("a chat attaching the session whose force-stopped turn its agent has not ended attaches nothing: its next turn lets it go and starts a new one, the other chat that shares it keeping it", async () => {
     const calls = join(dir, "unendedattach-calls.jsonl");
     const prompts = join(dir, "unendedattach-prompts.jsonl");
-    const upstream = { id: "unendedattach", name: "unendedattach", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_LOG: prompts, FAKE_ACP_SESSION_CAPS: "close,resume", FAKE_ACP_ALLOW_LOAD: "1" }, cwdDefault: dir, permissions: "allow-all" } };
+    const upstream = { id: "unendedattach", name: "unendedattach", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_LOG: prompts, FAKE_ACP_SESSION_CAPS: "close,resume", FAKE_ACP_ALLOW_LOAD: "1" }, cwdDefault: dir, permissions: "allow-all" } };
     const b = new AcpBridge(/** @type {any} */ ({ log: quiet }));
     /** @param {string} chat @param {string} text @param {AbortSignal | null} [force] */
     const run = (chat, text, force = null) => b.run({ upstream, modelId: "fake-a", format: "anthropic", body: bodyOf(text), conversationId: chat, signal: null, force, onEvent: () => {} });
@@ -431,7 +432,7 @@ describe("an agent that exits", () => {
   // first, the probe must not open it for the chats it was lost under, whose next turns would go on in it so)
   test("a lost session two chats share, attached meanwhile by a third: the probe, closing it first, opens it for neither; the next turn opens it, closed first", async () => {
     const calls = join(dir, "probe-calls.jsonl");
-    const upstream = { id: "probe", name: "probe", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_SESSION_CAPS: "close,resume", FAKE_ACP_ALLOW_LOAD: "1" }, cwdDefault: dir, permissions: "allow-all" } };
+    const upstream = { id: "probe", name: "probe", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_SESSION_CAPS: "close,resume", FAKE_ACP_ALLOW_LOAD: "1" }, cwdDefault: dir, permissions: "allow-all" } };
     const b = new AcpBridge(/** @type {any} */ ({ log: quiet }));
     /** @param {string} chat @param {string} text */
     const run = (chat, text) => b.run({ upstream, modelId: "fake-a", format: "anthropic", body: bodyOf(text), conversationId: chat, signal: null, onEvent: () => {} });
@@ -460,7 +461,7 @@ describe("an agent that exits", () => {
   // (fails before: yes — the Hunter's of 10-31: a session lost under a turn kept the tasks its agent ran, which ended
   // with it, so the chat showed them at work for good and could not move)
   test("a session the agent lost under a turn takes its tasks with it: the chat that showed them hears they ended", async () => {
-    const upstream = { id: "losttasks", name: "losttasks", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_SESSION_CAPS: "close,resume", FAKE_ACP_WAKE_GATE: join(dir, "never-ends") }, cwdDefault: dir, permissions: "allow-all" } };
+    const upstream = { id: "losttasks", name: "losttasks", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_SESSION_CAPS: "close,resume", FAKE_ACP_WAKE_GATE: join(dir, "never-ends") }, cwdDefault: dir, permissions: "allow-all" } };
     const b = new AcpBridge(/** @type {any} */ ({ log: quiet }));
     /** @type {string[][]} */
     const said = [];
@@ -481,7 +482,7 @@ describe("an agent that exits", () => {
   // next turn closed and opened it once more, saying the agent had lost it under the last turn)
   test("a lost session opened again outside a turn, for a summary, is no longer lost: the next turn goes on in it", async () => {
     const calls = join(dir, "openagain-calls.jsonl");
-    const upstream = { id: "openagain", name: "openagain", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_CONFIG: "1", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: dir, permissions: "allow-all" } };
+    const upstream = { id: "openagain", name: "openagain", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_CONFIG: "1", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: dir, permissions: "allow-all" } };
     const b = new AcpBridge(/** @type {any} */ ({ log: quiet }));
     /** @param {string} text */
     const run = (text) => b.run({ upstream, modelId: "fake-a", format: "anthropic", body: bodyOf(text), conversationId: "R", signal: null, onEvent: () => {} });
@@ -503,7 +504,7 @@ describe("an agent that exits", () => {
   // a summary was prompted as it stood by the chat's next turn, which failed "Session not found" first)
   test("a session the agent lost under a summary is lost for the chat: its next turn opens it again, closed first", async () => {
     const calls = join(dir, "lostsummary-calls.jsonl");
-    const upstream = { id: "lostsum", name: "lostsum", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_CONFIG: "1", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: dir, permissions: "allow-all" } };
+    const upstream = { id: "lostsum", name: "lostsum", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_CONFIG: "1", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: dir, permissions: "allow-all" } };
     const b = new AcpBridge(/** @type {any} */ ({ log: quiet }));
     /** @param {string} text */
     const run = (text) => b.run({ upstream, modelId: "fake-a", format: "anthropic", body: bodyOf(text), conversationId: "S", signal: null, onEvent: () => {} });
@@ -523,7 +524,7 @@ describe("an agent that exits", () => {
   // was forked from lost, so the chat's next turn closed a session that lived and opened it again)
   test("a fork lost under the summary written in it is the fork's alone: the chat's next turn goes on in its session", async () => {
     const calls = join(dir, "lostfork-calls.jsonl");
-    const upstream = { id: "lostfork", name: "lostfork", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_CONFIG: "1", FAKE_ACP_SESSION_CAPS: "resume,close,fork" }, cwdDefault: dir, permissions: "allow-all" } };
+    const upstream = { id: "lostfork", name: "lostfork", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_CONFIG: "1", FAKE_ACP_SESSION_CAPS: "resume,close,fork" }, cwdDefault: dir, permissions: "allow-all" } };
     const b = new AcpBridge(/** @type {any} */ ({ log: quiet }));
     /** @param {string} text */
     const run = (text) => b.run({ upstream, modelId: "fake-a", format: "anthropic", body: bodyOf(text), conversationId: "F", signal: null, onEvent: () => {} });
@@ -547,7 +548,7 @@ describe("an agent that exits", () => {
   // still up, was said to be open as it stood, so Compact now's card said "In its live session" though the compaction
   // opens it first)
   test("a session lost under a turn, its agent's process up, is one a summary or a compaction opens first, where its agent opens one again; opened again, it is open as it stands", async () => {
-    const upstream = { id: "lostclosed", name: "lostclosed", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CONFIG: "1", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: dir, permissions: "allow-all" } };
+    const upstream = { id: "lostclosed", name: "lostclosed", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CONFIG: "1", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: dir, permissions: "allow-all" } };
     const b = new AcpBridge(/** @type {any} */ ({ log: quiet }));
     const where = { upstream, conversationId: "P" };
     /** @param {string} text */
@@ -563,7 +564,7 @@ describe("an agent that exits", () => {
       b.shutdown();
     }
     // (fails before: yes — the review's: the lost session was said to be opened first by an agent that opens none)
-    const none = { id: "lostnone", name: "lostnone", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CONFIG: "1", FAKE_ACP_NO_LOAD: "1" }, cwdDefault: dir, permissions: "allow-all" } };
+    const none = { id: "lostnone", name: "lostnone", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CONFIG: "1", FAKE_ACP_NO_LOAD: "1" }, cwdDefault: dir, permissions: "allow-all" } };
     const c = new AcpBridge(/** @type {any} */ ({ log: quiet }));
     try {
       await c.run({ upstream: none, modelId: "fake-a", format: "anthropic", body: bodyOf("n one"), conversationId: "N", signal: null, onEvent: () => {} });
@@ -580,7 +581,7 @@ describe("an agent that exits", () => {
   test("words queued at the agent, lost with the session before it took them: the session is lost for the chat, and its next turn opens it again, closed first", async () => {
     const gate = mkdtempSync(join(dir, "queued-lose-"));
     const calls = join(dir, "queuedlose-calls.jsonl");
-    const upstream = { id: "queuedlose", name: "queuedlose", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_CALLS: calls, FAKE_ACP_QUEUE_GATE: gate, FAKE_ACP_SESSION_CAPS: "close,resume" }, cwdDefault: dir, permissions: "allow-all" } };
+    const upstream = { id: "queuedlose", name: "queuedlose", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_CALLS: calls, FAKE_ACP_QUEUE_GATE: gate, FAKE_ACP_SESSION_CAPS: "close,resume" }, cwdDefault: dir, permissions: "allow-all" } };
     const b = new AcpBridge(/** @type {any} */ ({ log: quiet }));
     /** @param {string} text @param {(ev: any) => void} [onEvent] */
     const run = (text, onEvent = () => {}) => b.run({ upstream, modelId: "fake-a", format: "anthropic", body: bodyOf(text), conversationId: "L", signal: null, onEvent });
@@ -614,7 +615,7 @@ describe("an agent that exits", () => {
   // process still up, went to the session as it stood and failed; and one opened again so was not closed first)
   test("a summary asked for a session lost under a turn opens it again first, closed first, though the agent's process lives", async () => {
     const calls = join(dir, "sumafterlost-calls.jsonl");
-    const upstream = { id: "sumafterlost", name: "sumafterlost", type: "acp", acp: { command: process.execPath, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_CONFIG: "1", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: dir, permissions: "allow-all" } };
+    const upstream = { id: "sumafterlost", name: "sumafterlost", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: calls, FAKE_ACP_CONFIG: "1", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: dir, permissions: "allow-all" } };
     const b = new AcpBridge(/** @type {any} */ ({ log: quiet }));
     /** @param {string} text */
     const run = (text) => b.run({ upstream, modelId: "fake-a", format: "anthropic", body: bodyOf(text), conversationId: "Q", signal: null, onEvent: () => {} });
