@@ -112,6 +112,7 @@ import { defaultConfig } from "../src/config.js";
 import { watchDispatches } from "./helpers/dispatch.js";
 import { anthropicStream, fakeUpstream, parseSse, startApp } from "./helpers/app.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 let fake, fakePort, app, shimPort, dataDir, seen = [];
 let fakeMode = "stream"; // "stream" | "json" | "fail-once" | "error"
@@ -172,7 +173,7 @@ before(async () => {
   app = createApp({ dataDir, overrides: { port: 0 } });
   const info = await app.start(); shimPort = info.port;
 });
-after(async () => { await app.stop(); fake.close(); removeTreeSync(dataDir); });
+after(async () => { await app.stop(); fake.close(); await removeDirs(dataDir); });
 
 const call = (path, body, headers = {}) => fetch(`http://127.0.0.1:${shimPort}${path}`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer test-key", ...headers }, body: JSON.stringify(body) });
 const agentBody = { model: "claude-fable-5-1-xhigh", max_tokens: 500, stream: true, thinking: { type: "enabled", budget_tokens: 32000 }, messages: [{ role: "user", content: "hi" }] };
@@ -475,7 +476,7 @@ test("POST /api/shutdown { ifIdle } stops only while nothing is in flight; a sto
     }
     slow.closeAllConnections();
     await new Promise((res) => slow.close(() => res(undefined)));
-    removeTreeSync(dir);
+    await removeDirs(dir);
   });
   const flowing = fetch(`${base}/v1/messages`, { method: "POST", headers: { ...H, "anthropic-version": "2023-06-01" }, body: JSON.stringify({ model: "slow-1", max_tokens: 16, messages: [{ role: "user", content: "hi" }] }) });
   for (let i = 0; i < 100 && !release; i++) await new Promise((res) => setTimeout(res, 20));

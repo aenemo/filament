@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { SessionTurns } from "../src/services/session-turns.js";
 import { queueText, createWaitingQueue, waitingStore, waitingOwes } from "../src/ui/harness/waiting.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
-import { gate, until, upstreamControls } from "./helpers/wait.js";
+import { gate, until, upstreamControls, removeDirs } from "./helpers/wait.js";
 import { mockTimers } from "./helpers/clock.js";
 import { chainKeyForConversationId } from "../src/services/memory/brain.js";
 import { MemoryService } from "../src/memory-service.js";
@@ -311,7 +311,7 @@ describe("an outside client's requests take no lock; a harness turn holds its ch
     await shim.stop();
     await up.close();
     for (const dir of [shim.dataDir, root]) {
-      try { removeTreeSync(dir); } catch {}
+      try { await removeDirs(dir); } catch {}
     }
   });
   const chainOf = (/** @type {string} */ sid) => /** @type {any} */ (shim.app.memory).archive.chainIdForKey(chainKeyForConversationId(sid));

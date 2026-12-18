@@ -15,6 +15,7 @@ import { usableWindow } from "../src/app/sessions/compaction.js";
 import { estimateTokens } from "../src/core/tokens.js";
 import { PROMPT } from "../src/app/agent/prompt.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const AGENTS = "Always run the tests before you say a change is done.\nNever push to main.\n".repeat(6);
 
@@ -47,7 +48,7 @@ describe("the board's answer: POST /api/sessions/draft-start", () => {
     await shim.stop();
     await up.close();
     for (const dir of [shim.dataDir, root]) {
-      try { removeTreeSync(dir); } catch {}
+      try { await removeDirs(dir); } catch {}
     }
   });
   /** @param {any} body */

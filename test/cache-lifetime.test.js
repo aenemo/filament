@@ -6,8 +6,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { estimateBodyTokens, estimateTokens } from "../src/core/tokens.js";
 import { fakeUpstream, anthropicReply, startApp } from "./helpers/app.js";
-import { gate, until } from "./helpers/wait.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { gate, until, removeDirs } from "./helpers/wait.js";
 
 const hour = (/** @type {any} */ call) => {
   const marks = JSON.stringify(call.body).match(/"cache_control":\{[^}]*\}/g) || [];
@@ -30,7 +29,7 @@ async function lifetimeApp(t, reply) {
     finally {
       globalThis.fetch = real;
       await up.close();
-      removeTreeSync(cwd);
+      await removeDirs(cwd);
     }
   });
   globalThis.fetch = (input, init) => {

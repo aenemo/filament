@@ -18,7 +18,7 @@ import { UsageStore, recordSource, headersAreInternal, recordInScope, TRAFFIC_SO
 import { isMemoryRecord } from "../src/daily.js";
 import { houseAuth } from "../src/services/house.js";
 import { uiSrc } from "./helpers/ui-src.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 let app, fake, port, fakePort, dataDir;
 
@@ -40,7 +40,7 @@ before(async () => {
   app = createApp({ dataDir, overrides: { port: 0 } });
   port = (await app.start()).port;
 });
-after(async () => { await app.stop(); fake.close(); removeTreeSync(dataDir); });
+after(async () => { await app.stop(); fake.close(); await removeDirs(dataDir); });
 
 const H = { "content-type": "application/json", "x-api-key": "k" };
 const send = (extra = {}) => fetch(`http://127.0.0.1:${port}/v1/messages`, {

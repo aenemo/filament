@@ -13,10 +13,9 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeUpstream, anthropicReply, startApp } from "./helpers/app.js";
-import { until } from "./helpers/wait.js";
+import { until, removeDirs } from "./helpers/wait.js";
 import { estimateTokens } from "../src/core/tokens.js";
 import { projectIdOf } from "../src/core/project-id.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const CHILD = "You are a sub-agent run by Filament";
 /** The ask a fork of a whole conversation ends with (compactor.js `FORK_SUMMARY_INSTRUCTION`). */
@@ -238,7 +237,7 @@ after(async () => {
   await up.close();
   for (const dir of [shim.dataDir, folder])
     try {
-      removeTreeSync(dir);
+      await removeDirs(dir);
     } catch {}
 });
 

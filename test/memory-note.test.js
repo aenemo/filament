@@ -7,14 +7,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MemoryBrain } from "../src/services/memory/brain.js";
 import { Archive } from "../src/services/memory/archive.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const dir = mkdtempSync(join(tmpdir(), "memory-note-"));
 /** @type {any[]} */
 const opened = [];
-after(() => {
+after(async () => {
   for (const a of opened) a.close();
-  removeTreeSync(dir);
+  await removeDirs(dir);
 });
 
 /** Three earlier chats in one folder, each with a long summary, and a new one; a user's rule, so the briefing has a line. */

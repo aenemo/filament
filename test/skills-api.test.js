@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSkillPlaces } from "../src/app/skill-places.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 describe("where a skill is on (places)", () => {
   /** Your defaults, a project "Work" (a Space of yours) that shows "api", and a chat of api, each written by its writer.
@@ -166,7 +166,7 @@ describe("Library › Skills through Filament", () => {
     await up.close();
     for (const dir of [shim.dataDir, root])
       try {
-        removeTreeSync(dir);
+        await removeDirs(dir);
       } catch {}
   });
 

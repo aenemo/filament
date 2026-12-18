@@ -24,7 +24,7 @@ import { ledgerEntry } from "../src/app/finish.js";
 import { usageOf } from "../src/services/spend.js";
 import { churnLegOf } from "../src/services/cache-churn.js";
 import { MemoryService } from "../src/memory-service.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const { promptOf, saysCache, seenPrompt, cacheSaid, cacheTouched, hitOf, carriedOf, seenWith } = server;
 
@@ -217,7 +217,7 @@ describe("the session's ledger, as the archive keeps it", () => {
     await svc?.store?.stop?.();
     svc?.stop();
     for (let i = 0; i < 10; i++) {
-      try { removeTreeSync(dir); break; } catch { await new Promise((r) => setTimeout(r, 200)); }
+      try { await removeDirs(dir); break; } catch { await new Promise((r) => setTimeout(r, 200)); }
     }
   });
   /** @param {string} key */

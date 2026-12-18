@@ -18,14 +18,14 @@ import { chatKeyOf } from "../src/adapters/agents/chat-servers.js";
 import { readBody } from "../src/http/guards.js";
 import { startOAuthMcp, pressAllow } from "./helpers/oauth-mcp-fake.js";
 import { startApp } from "./helpers/app.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const root = mkdtempSync(join(tmpdir(), "filament-connector-"));
 /** @type {{ close: () => Promise<unknown> }[]} */
 const open = [];
 after(async () => {
   await Promise.all(open.map((x) => x.close()));
-  removeTreeSync(root);
+  await removeDirs(root);
 });
 let dirs = 0;
 /** Every token the fake hands out, as they look. */

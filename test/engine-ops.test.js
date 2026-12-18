@@ -20,6 +20,7 @@ import { createApp } from "../src/server.js";
 import { defaultConfig } from "../src/config.js";
 import { NODE } from "./helpers/runtime.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-sidecar.mjs", import.meta.url));
 
@@ -273,7 +274,7 @@ before(async () => {
   app = createApp({ dataDir, overrides: { port: 0 } });
   port = (await app.start()).port;
 });
-after(async () => { await app.stop(); removeTreeSync(dataDir); });
+after(async () => { await app.stop(); await removeDirs(dataDir); });
 
 test("the server injects the engine recorder, and calling it lands as an `engine` operation", async () => {
   assert.equal(typeof app.memory.onEngineOp, "function", "the memory service was given a recorder for engine events");

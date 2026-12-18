@@ -6,13 +6,13 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { Archive, textOfMessage, messageKind, ftsExpression, SCHEMA_VERSION } from "../src/archive.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-archive-")); let seq = 0; const opened = [];
 // A ticking clock makes ordering deterministic; every archive is closed before the temp dir goes (Windows holds open files).
 let clock = 1_757_900_000_000; const now = () => (clock += 1000);
 const open = (opts = {}) => { const a = new Archive({ file: opts.file || join(dir, `a${++seq}.db`), now, ...opts }); opened.push(a); return a; };
-after(() => { for (const a of opened) a.close(); removeTreeSync(dir); });
+after(async () => { for (const a of opened) a.close(); await removeDirs(dir); });
 
 const user = (text) => ({ role: "user", content: [{ type: "text", text }] });
 const final = (text) => ({ role: "assistant", content: [{ type: "text", text }] });

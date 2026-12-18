@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { createApp } from "../src/server.js";
 import { defaultConfig } from "../src/config.js";
 import { NODE } from "./helpers/runtime.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 let fake, app, port, dataDir, hits;
 const LAST_CHUNK_DELAY = 250; // the reply starts immediately and finishes late: TTFT << total, by construction
@@ -95,7 +95,7 @@ before(async () => {
   writeFileSync(join(dataDir, "config.json"), JSON.stringify(cfg));
   app = createApp({ dataDir, overrides: { port: 0 } }); port = (await app.start()).port;
 });
-after(async () => { await app.stop(); fake.close(); for (let i = 0; i < 10; i++) { try { removeTreeSync(dataDir); break; } catch { await new Promise((r) => setTimeout(r, 150)); } } });
+after(async () => { await app.stop(); fake.close(); for (let i = 0; i < 10; i++) { try { await removeDirs(dataDir); break; } catch { await new Promise((r) => setTimeout(r, 150)); } } });
 
 const H = { "content-type": "application/json", "x-api-key": "k" };
 const chat = (body, path = "/v1/messages") => fetch(`http://127.0.0.1:${port}${path}`, { method: "POST", headers: H, body: JSON.stringify(body) });

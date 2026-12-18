@@ -11,14 +11,14 @@ import { DID, OUTCOME_DAYS, addSpent, callSpend, callsIn, callsOf, countCalls, d
 import { endedParts, spanWords, usdWords } from "../src/ui/lib/outcomes.js";
 import { Archive, SCHEMA_VERSION } from "../src/services/memory/archive.js";
 import { adminCall, world } from "./fixtures/memory-world.mjs";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-outcomes-"));
 /** @type {Archive[]} */
 const opened = [];
-after(() => {
+after(async () => {
   for (const a of opened) a.close();
-  removeTreeSync(dir);
+  await removeDirs(dir);
 });
 const DAY = 86_400_000;
 const counts = (/** @type {any} */ o = {}) => ({ tests: 0, edited: 0, ran: 0, delegated: 0, read: 0, other: 0, ...o });

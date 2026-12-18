@@ -12,6 +12,7 @@ import { cloneOf, remoteKey, remoteOf, withoutCredentials } from "../src/adapter
 import { SHELL, POWERSHELL } from "../src/adapters/tools/shell.js";
 import { startApp } from "./helpers/app.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 /** @param {string} cwd @param {string[]} args */
@@ -135,7 +136,7 @@ describe("this machine's facts and its clones of a repository", { skip: !hasGit 
   });
   after(async () => {
     await shim?.stop();
-    removeTreeSync(root);
+    await removeDirs(root);
   });
 
   test("/api/state says this machine's system, architecture, kernel, shells, path separator, CPUs and memory", async () => {

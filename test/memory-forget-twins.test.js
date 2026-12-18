@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { MemoryService } from "../src/memory-service.js";
 import { MemoryEngine } from "../src/memory-engine.js";
 import { NODE } from "./helpers/runtime.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-sidecar.mjs", import.meta.url));
 let dir, svc, cfg, opsLog;
@@ -33,7 +33,7 @@ after(async () => {
   svc.stop();
   for (let i = 0; i < 10; i++) {
     try {
-      removeTreeSync(dir);
+      await removeDirs(dir);
       break;
     } catch {
       await new Promise((r) => setTimeout(r, 200));

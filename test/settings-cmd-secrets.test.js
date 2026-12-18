@@ -13,7 +13,7 @@ import { randomBytes } from "node:crypto";
 import { SECRET_MARK } from "../src/services/mcp-servers.js";
 import { UNREAD_VALUE } from "../src/services/session-settings.js";
 import { startApp, fakeUpstream } from "./helpers/app.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 // Credentials no reply, card, turn, search or model request may ever hold in the clear.
 const TOKEN = `ghp_${randomBytes(12).toString("hex")}`;
@@ -57,7 +57,7 @@ describe("/set, /unset and /settings keep a server's credentials (HS-D8)", () =>
   after(async () => {
     await shim.stop();
     await up.close();
-    removeTreeSync(root);
+    await removeDirs(root);
   });
 
   /** A command typed in the chat: its reply's words and the record it was answered on. @param {string} content */

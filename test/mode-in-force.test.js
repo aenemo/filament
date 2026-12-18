@@ -19,7 +19,7 @@ import { PROMPT } from "../src/app/agent/prompt.js";
 import { READ_ONLY_LIFTED_WORDS, READ_ONLY_WORDS } from "../src/core/mode-words.js";
 import { MODES, switchAnswer, switchWords } from "../src/ui/harness/composer/mode.js";
 import { postTurn, setInboundKey } from "../src/ui/harness/lib/api.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const toolUse = (/** @type {string} */ id, /** @type {string} */ name, /** @type {any} */ input) => ({ type: "tool_use", id, name, input });
 const reply = (/** @type {any[]} */ blocks, stop = "end_turn") => anthropicReply("", { model: "brain-model", stop, blocks, usage: { input_tokens: 30, output_tokens: 7 } });
@@ -282,7 +282,7 @@ describe("the mode in force, end to end on a native session", () => {
     await shim.stop();
     await up.close();
     for (const dir of [shim.dataDir, root]) {
-      try { removeTreeSync(dir); } catch {}
+      try { await removeDirs(dir); } catch {}
     }
   });
   /** @param {any} [settings] */

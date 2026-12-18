@@ -17,6 +17,7 @@ import { parseKnobText, formatKnobText, knobByName } from "../src/services/sessi
 import { startApp, anthropicReply } from "./helpers/app.js";
 import { countedUpstream } from "./helpers/counted-upstream.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 describe("Phase 2B: the value grammar and name matching (D10/D9)", () => {
   test("parseKnobText for every type and edge case; formatKnobText round-trips", () => {
@@ -198,7 +199,7 @@ describe("Phase 2B: the commands through the real pipeline", () => {
     await app.stop();
     up.close();
     for (let i = 0; i < 10; i++) {
-      try { removeTreeSync(dataDir); break; } catch { await new Promise((r) => setTimeout(r, 150)); }
+      try { await removeDirs(dataDir); break; } catch { await new Promise((r) => setTimeout(r, 150)); }
     }
   });
   const chat = (messages, extra = {}) =>

@@ -10,16 +10,16 @@ import { join } from "node:path";
 import { normWords, segmentsOf, segmentCounts, pairsOf, trigramsOf, shortUnspaced, hasUnspaced } from "../src/services/memory/words.js";
 import { keywordsOf, queryOf, usedInReply, identifyingWords, termsOf } from "../src/services/memory/brain.js";
 import { Archive } from "../src/archive.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-words-"));
 /** @type {Archive[]} */
 const opened = [];
 let clock = 1_757_900_000_000;
 const now = () => (clock += 1000);
-after(() => {
+after(async () => {
   for (const a of opened) a.close();
-  removeTreeSync(dir);
+  await removeDirs(dir);
 });
 const open = (/** @type {any} */ opts = {}) => {
   const a = new Archive({ file: join(dir, `a${opened.length}.db`), now, ...opts });

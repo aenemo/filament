@@ -14,8 +14,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeUpstream, anthropicReply, startApp } from "./helpers/app.js";
-import { until } from "./helpers/wait.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { until, removeDirs } from "./helpers/wait.js";
 
 const CHILD = "You are a sub-agent run by Filament";
 const FOLD_ASK = /^\[Filament: (this turn has reached the compaction line|the developer asked to compact this turn now)\./;
@@ -111,7 +110,7 @@ after(async () => {
   await up.close();
   for (const dir of [shim.dataDir, folder])
     try {
-      removeTreeSync(dir);
+      await removeDirs(dir);
     } catch {}
 });
 

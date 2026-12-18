@@ -11,7 +11,7 @@ import { defaultConfig } from "../src/config.js";
 import { flattenMessages, determineCwd, choosePermission, conversationKey, extractAttachments } from "../src/acp.js";
 import { estimateBodyTokens } from "../src/core/tokens.js";
 import { mergeRules, shapeAnthropic, parseModelSuffix } from "../src/rules.js";
-import { until } from "./helpers/wait.js";
+import { until, removeDirs } from "./helpers/wait.js";
 import { keptConversations } from "../src/adapters/agents/acp/sessions.js";
 import { NODE } from "./helpers/runtime.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
@@ -117,7 +117,7 @@ before(async () => {
   writeFileSync(join(dataDir, "config.json"), JSON.stringify(cfg));
   app = createApp({ dataDir, overrides: { port: 0, heartbeatMs: 1000 } }); port = (await app.start()).port;
 });
-after(async () => { await app.stop(); removeTreeSync(dataDir); });
+after(async () => { await app.stop(); await removeDirs(dataDir); });
 
 const H = { "content-type": "application/json", authorization: "Bearer k" };
 const prompts = () => (existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []);

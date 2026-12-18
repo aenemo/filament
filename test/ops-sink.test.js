@@ -17,6 +17,7 @@ import { defaultConfig } from "../src/config.js";
 import { uiSrc } from "./helpers/ui-src.js";
 import { NODE } from "./helpers/runtime.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FAKE_SIDECAR = join(here, "fixtures", "fake-sidecar.mjs");
@@ -66,7 +67,7 @@ after(async () => {
   try { if (app) await app.stop(); } catch {}
   try { up?.close(); } catch {}
   delete process.env.FILAMENT_MEMORY_SIDECAR;
-  for (let i = 0; i < 10; i++) { try { removeTreeSync(dataDir); break; } catch { await new Promise((r) => setTimeout(r, 200)); } }
+  for (let i = 0; i < 10; i++) { try { await removeDirs(dataDir); break; } catch { await new Promise((r) => setTimeout(r, 200)); } }
 });
 
 const jobOps = async () => (await (await fetch(`http://127.0.0.1:${port}/api/ops?limit=200&kinds=job`, { headers: H })).json()).ops;

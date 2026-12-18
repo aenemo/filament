@@ -15,7 +15,7 @@ import { PROMPT } from "../src/app/agent/prompt.js";
 import { COMPACTION_SYSTEM } from "../src/app/sessions/compaction.js";
 import { IDLE_AT_END_MARK, WHERE_ROOM, applyTasks, idleAtEndLine, showText, whereText } from "../src/core/task-graph.js";
 import { RUN_EVENT_FIELDS, RUN_EVENT_TYPE_LIST } from "../src/services/runs.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const toolUse = (/** @type {string} */ id, /** @type {string} */ name, /** @type {any} */ input) => ({ type: "tool_use", id, name, input });
 const reply = (/** @type {any[]} */ blocks, stop = "end_turn") => anthropicReply("", { model: "brain-model", stop, blocks, usage: { input_tokens: 30, output_tokens: 7 } });
@@ -71,7 +71,7 @@ describe("the task graph, end to end on a native session", () => {
     await up.close();
     for (const dir of [shim.dataDir, root]) {
       try {
-        removeTreeSync(dir);
+        await removeDirs(dir);
       } catch {}
     }
   });

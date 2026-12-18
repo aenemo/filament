@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive } from "../src/archive.js";
 import { Sink, importClaudeCode, chatStates, claudeCodeSource } from "../src/memory-import.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-import-sync-"));
 let seq = 0;
@@ -20,13 +20,13 @@ const openArchive = () => {
   opened.push(a);
   return a;
 };
-after(() => {
+after(async () => {
   for (const a of opened) {
     try {
       a.close();
     } catch {}
   }
-  removeTreeSync(dir);
+  await removeDirs(dir);
 });
 
 const T0 = Date.parse("2026-10-01T09:00:00Z");

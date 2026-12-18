@@ -370,7 +370,7 @@ import { UsageStore } from "../src/services/records.js";
 import { localDay } from "../src/services/daily-usage.js";
 import { createFinish } from "../src/app/finish.js";
 import { SessionTurns } from "../src/services/session-turns.js";
-import { upstreamControls, readEvents } from "./helpers/wait.js";
+import { upstreamControls, readEvents, removeDirs } from "./helpers/wait.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
 
 describe("one agent-loop parent against all three sites: the rollup, the spend booking and the fold (FA 3)", () => {
@@ -466,7 +466,7 @@ describe("turn facts through the real pipeline (FA 4, 5, 6, 8, 11, 14, 15, 16)",
     letGo.open();
     await shim.stop();
     await up.close();
-    try { removeTreeSync(shim.dataDir); } catch {}
+    try { await removeDirs(shim.dataDir); } catch {}
   });
 
   const chainOf = (sid) => /** @type {any} */ (shim.app.memory.archive).chainIdForKey(chainKeyForConversationId(sid));
@@ -641,7 +641,7 @@ describe("the review round on the live app: facts at the end on the streaming an
     controls.letGo();
     await shim.stop();
     await up.close();
-    try { removeTreeSync(shim.dataDir); } catch {}
+    try { await removeDirs(shim.dataDir); } catch {}
   });
 
   const chainOf = (sid) => /** @type {any} */ (shim.app.memory.archive).chainIdForKey(chainKeyForConversationId(sid));

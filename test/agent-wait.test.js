@@ -11,12 +11,11 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
-import { until } from "./helpers/wait.js";
+import { until, removeDirs } from "./helpers/wait.js";
 import { plainSleepSeconds, SLEEP_REFUSAL, SLEEP_REFUSAL_REASON, toolSetFor, SUBAGENT_OFF, FORK_REFUSALS } from "../src/app/agent/tools.js";
 import { comeBackLater, comeBackOf, tellLater, takeShellExits } from "../src/adapters/tools/hands.js";
 import { wakeLineFor } from "../src/app/sessions/wake.js";
 import { houseAuth } from "../src/services/house.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const toolUse = (id, name, input) => ({ type: "tool_use", id, name, input });
 const reply = (blocks, stop = "end_turn") => anthropicReply("", { model: "brain-model", stop, blocks, usage: { input_tokens: 30, output_tokens: 7 } });
@@ -96,7 +95,7 @@ describe("waiting for background sub-agents, end to end", () => {
     await shim.stop();
     await up.close();
     for (const dir of [shim.dataDir, root]) {
-      try { removeTreeSync(dir); } catch {}
+      try { await removeDirs(dir); } catch {}
     }
   });
   const session = async () => {

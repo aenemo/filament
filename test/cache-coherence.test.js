@@ -12,7 +12,7 @@ import { MEMORY_TAG, messageHash } from "../src/memory-brain.js";
 import { openaiToAnthropicRequest, anthropicToOpenaiResponse } from "../src/translate.js";
 import { memoryCommand } from "../src/app/commands/mem.js";
 import { NODE } from "./helpers/runtime.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-sidecar.mjs", import.meta.url));
 const CC_UA = { "user-agent": "claude-cli/2.1.258 (external, cli)" };
@@ -33,7 +33,7 @@ before(() => {
   svc.store = new MemoryEngine({ command: NODE, args: [FAKE], env: { FAKE_SIDECAR_STATE: join(dir, "fake-state.json") }, writeConfig: false });
   svc.brain.store = svc.store;
 });
-after(async () => { await svc.store?.stop?.(); svc.stop(); for (let i = 0; i < 10; i++) { try { removeTreeSync(dir); break; } catch { await new Promise((r) => setTimeout(r, 200)); } } });
+after(async () => { await svc.store?.stop?.(); svc.stop(); for (let i = 0; i < 10; i++) { try { await removeDirs(dir); break; } catch { await new Promise((r) => setTimeout(r, 200)); } } });
 
 test("P1.1: a deferred memory-tool result attached to a tool leg is re-attached on every resend", async () => {
   const r1 = req(["please search memory for the tray decision"]);

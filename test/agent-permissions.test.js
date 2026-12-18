@@ -11,7 +11,7 @@ import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { permissionShape, RUNS_A_COMMAND } from "../src/services/memory/permissions.js";
 import { covers, WRAPPERS } from "../src/app/agent/rules.js";
 import { gate } from "../src/app/agent/tools.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const text = (blocks) => (blocks || []).filter((b) => b?.type === "text").map((b) => b.text).join("");
 const toolUse = (id, name, input) => ({ type: "tool_use", id, name, input });
@@ -189,8 +189,8 @@ describe("learned permissions in the agent loop", () => {
   after(async () => {
     await shim.stop();
     await up.close();
-    removeTreeSync(rootA);
-    removeTreeSync(rootB);
+    await removeDirs(rootA);
+    await removeDirs(rootB);
   });
   let n = 0;
   const session = (root) => ({ "x-filament-cwd": root, "x-session-id": `perm-${++n}` });

@@ -12,13 +12,13 @@ import { Archive } from "../src/archive.js";
 import { MemoryBrain } from "../src/services/memory/brain.js";
 import { recall, recallList } from "../src/app/sessions/recall.js";
 import { recallToolDef } from "../src/app/memory-tools.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-recall-list-"));
 const a = /** @type {any} */ (new Archive({ file: join(dir, "a.db") }));
-after(() => {
+after(async () => {
   a.close();
-  removeTreeSync(dir);
+  await removeDirs(dir);
 });
 const ch = a.chainForKey("k1", { cwd: "C:\\filament", client: "claude-code", model: "m" });
 let n = 0;

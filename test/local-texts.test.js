@@ -13,6 +13,7 @@ import { defaultConfig } from "../src/config.js";
 import { MemoryService } from "../src/memory-service.js";
 import { NODE } from "./helpers/runtime.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FAKE_SIDECAR = join(here, "fixtures", "fake-sidecar.mjs");
@@ -56,7 +57,7 @@ describe("Phase 2B: Filament's own texts stay out of the model's context", () =>
     await app.stop();
     up.close();
     for (let i = 0; i < 10; i++) {
-      try { removeTreeSync(dataDir); break; } catch { await new Promise((r) => setTimeout(r, 150)); }
+      try { await removeDirs(dataDir); break; } catch { await new Promise((r) => setTimeout(r, 150)); }
     }
   });
   const chat = (messages, extra = {}) =>

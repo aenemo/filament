@@ -17,6 +17,7 @@ import { WIRED_OP_KINDS, DEFAULT_OP_KINDS } from "../src/ops.js";
 import { createApp } from "../src/server.js";
 import { defaultConfig } from "../src/config.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 // Distinctive strings that must never reach a durable operation: a session title and a project name are user-authored.
 const TITLE = "The login crash investigation notes";
@@ -214,7 +215,7 @@ before(async () => {
   writeFileSync(join(srvDir, "config.json"), JSON.stringify(cfg));
   app = createApp({ dataDir: srvDir, overrides: { port: 0 } }); port = (await app.start()).port;
 });
-after(async () => { await app.stop(); removeTreeSync(srvDir); });
+after(async () => { await app.stop(); await removeDirs(srvDir); });
 
 test("the server injects the archive recorder, and calling it lands as an `archive` operation", async () => {
   assert.equal(typeof app.memory.onArchiveOp, "function", "the memory service was given a recorder for archive operations");

@@ -22,7 +22,7 @@ import { FRAME_SCRIPT, frameDoc, htmlFile, svgFile } from "../src/ui/harness/lib
 import { alignEvents } from "../src/ui/harness/lib/labels.js";
 import { roundRows } from "../src/ui/harness/conversation/tools/render.js";
 import { stubDocument } from "./helpers/dom-stub.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-visual-imports-"));
 /** @type {Archive[]} */
@@ -33,13 +33,13 @@ const openArchive = (caps = {}) => {
   opened.push(a);
   return a;
 };
-after(() => {
+after(async () => {
   for (const a of opened) {
     try {
       a.close();
     } catch {}
   }
-  removeTreeSync(dir);
+  await removeDirs(dir);
 });
 
 const T0 = Date.parse("2026-10-01T09:00:00Z");

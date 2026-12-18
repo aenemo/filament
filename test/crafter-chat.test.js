@@ -15,6 +15,7 @@ import { noteFromMemory } from "../src/app/skill-from-memory.js";
 import { craftOf } from "../src/ui/harness/lib/craft.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 /** @param {string} id @param {string} name @param {any} input */
 const toolUse = (id, name, input) => ({ type: "tool_use", id, name, input });
@@ -114,7 +115,7 @@ describe("a crafter chat through Filament", () => {
     await up.close();
     for (const d of [shim.dataDir, root])
       try {
-        removeTreeSync(d);
+        await removeDirs(d);
       } catch {}
   });
 

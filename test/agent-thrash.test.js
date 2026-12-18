@@ -16,7 +16,7 @@ import { defaultConfig } from "../src/config.js";
 import { thrashWords, classifyFailure } from "../src/adapters/agents/acp/failures.js";
 import { houseAuth } from "../src/services/house.js";
 import { NODE } from "./helpers/runtime.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-acp-agent.mjs");
 const SAID = "Autocompact is thrashing: the context refilled to the limit within 3 turns of the previous compact, 3 times in a row. A file being read or a tool output is likely too large for the context window. Try reading in smaller chunks, or use /clear to start fresh.";
@@ -69,7 +69,7 @@ describe("a coding agent's compaction that keeps refilling, through the app", ()
   });
   after(async () => {
     await app.stop();
-    removeTreeSync(dataDir);
+    await removeDirs(dataDir);
   });
 
   test("the turn's failure says the line it was handed, and the agent's words go under it", async () => {

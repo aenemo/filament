@@ -15,6 +15,7 @@ import { loadSkills, skillsSections, skillAnswer, triggeredSkills, withCalled, c
 import { createSkillStore } from "../src/app/skill-store.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 /** @param {string} dir @param {string} name @param {string} description @param {string} [body] @param {string} [extra] */
 const skillAt = (dir, name, description, body = `Do ${name}.`, extra = "") => {
@@ -194,7 +195,7 @@ describe("skills on demand through Filament", () => {
     await up.close();
     for (const d of [shim.dataDir, root])
       try {
-        removeTreeSync(d);
+        await removeDirs(d);
       } catch {}
   });
 

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { Archive } from "../src/services/memory/archive.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-archive-counts-"));
 let seq = 0;
@@ -25,7 +25,7 @@ after(async () => {
   for (const a of opened) a.close();
   // A count a close stopped ends within its slice; its connection goes with it, and only then can the folder go.
   await Promise.all(opened.map((a) => a.messagesCounted()));
-  removeTreeSync(dir);
+  await removeDirs(dir);
 });
 const fileOf = () => join(dir, `a${++seq}.db`);
 const say = (/** @type {string} */ text) => ({ role: "user", content: [{ type: "text", text }] });

@@ -8,12 +8,12 @@ import { DatabaseSync } from "node:sqlite";
 import { Archive } from "../src/archive.js";
 import { importClaudeCode, importMnemosyneDb, wslBackup, detectSources, parseClaudeCodeSession, listClaudeCodeFiles, claudeCodeChats, CONTINUATION_PREFIX } from "../src/memory-import.js";
 import { copyWindow } from "../src/app/sessions/compaction.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 // Everything synthetic, in a temp dir; every database is closed before the dir goes (Windows holds open files).
 const dir = mkdtempSync(join(tmpdir(), "filament-import-")); let seq = 0; const opened = [];
 const openArchive = () => { const a = new Archive({ file: join(dir, `a${++seq}.db`) }); opened.push(a); return a; };
-after(() => { for (const a of opened) { try { a.close(); } catch {} } removeTreeSync(dir); });
+after(async () => { for (const a of opened) { try { a.close(); } catch {} } await removeDirs(dir); });
 
 // ---- Claude Code fixtures ------------------------------------------------------------------------------------------
 const T0 = Date.parse("2026-09-01T10:00:00Z"); const ts = (i) => new Date(T0 + i * 60_000).toISOString();

@@ -20,6 +20,7 @@ import { diffView } from "../src/ui/harness/lib/ui.js";
 import { pauseOf } from "../src/ui/harness/lib/labels.js";
 import { askWords } from "../src/ui/harness/lib/agent-words.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const NL = "\n";
 const THIRTY = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`);
@@ -242,7 +243,7 @@ describe("On a session: a page loaded while a write waits", () => {
   after(async () => {
     await shim.stop();
     await up.close();
-    for (const dir of [folder, shim.dataDir]) removeTreeSync(dir);
+    for (const dir of [folder, shim.dataDir]) await removeDirs(dir);
   });
 
   test("the transcript's pause carries the change, against the file as it stands", async () => {

@@ -22,7 +22,7 @@ import { renderTurn } from "../src/app/sessions/shapes.js";
 import { Archive } from "../src/services/memory/archive.js";
 import { KNOBS, globalLayer, resolveSettings, valueProblems } from "../src/services/session-settings.js";
 import { fakeUpstream, anthropicReply, startApp } from "./helpers/app.js";
-import { until } from "./helpers/wait.js";
+import { until, removeDirs } from "./helpers/wait.js";
 import { OWN_CARDS, saveOwnCards } from "./helpers/flow-cards.js";
 import { whoTag } from "../src/ui/harness/lib/side.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
@@ -657,7 +657,7 @@ describe("through the app", () => {
     await up.close();
     for (const dir of [shim.dataDir, folder]) {
       try {
-        removeTreeSync(dir);
+        await removeDirs(dir);
       } catch {}
     }
   });

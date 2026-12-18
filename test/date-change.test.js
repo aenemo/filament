@@ -17,7 +17,7 @@ import { agentOwnContext } from "../src/core/catalogues.js";
 import { clockOf } from "../src/app/agent/environment.js";
 import { startApp, fakeUpstream, anthropicReply, FIXTURES } from "./helpers/app.js";
 import { NODE } from "./helpers/runtime.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const FAKE_ACP = join(FIXTURES, "fake-acp-agent.mjs");
 
@@ -168,7 +168,7 @@ describe("the date changed, end to end on a native session", () => {
     await shim.stop();
     await up.close();
     for (const dir of [shim.dataDir, root]) {
-      try { removeTreeSync(dir); } catch {}
+      try { await removeDirs(dir); } catch {}
     }
   });
   const create = async () => {
@@ -265,7 +265,7 @@ describe("the date changed, on a coding agent whose own program never says it", 
   });
   after(async () => {
     await shim.stop();
-    try { removeTreeSync(root); } catch {}
+    try { await removeDirs(root); } catch {}
   });
   /** The prompt the agent was sent with the person's `words`, whole. @param {string} words */
   const sentWith = (words) => {
@@ -338,7 +338,7 @@ describe("the day by this machine's clock, where no test fixes it", () => {
   });
   after(async () => {
     await shim.stop();
-    try { removeTreeSync(root); } catch {}
+    try { await removeDirs(root); } catch {}
   });
 
   test("a coding agent's turns run, its prompt's environment stating today by this machine's clock, and no note of another day", async () => {
@@ -388,7 +388,7 @@ describe("the date changed, on a chat with memory off", () => {
     await shim.stop();
     await up.close();
     for (const dir of [shim.dataDir, root]) {
-      try { removeTreeSync(dir); } catch {}
+      try { await removeDirs(dir); } catch {}
     }
   });
 

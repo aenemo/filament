@@ -15,7 +15,7 @@ import { withheld } from "../src/app/pipeline/stages/withheld.js";
 import { requestHistory } from "../src/app/agent/request-history.js";
 import { sseToJson } from "../src/core/wire/sse.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const thinkA = { type: "thinking", thinking: "I should look this up first.", signature: "SIG_A_the_first_round" };
 const thinkB = { type: "thinking", thinking: "Found it; now run the command.", signature: "SIG_B_the_second_round" };
@@ -244,7 +244,7 @@ describe("the withheld exchange, through the front door", () => {
     await up.close();
     for (const dir of [shim.dataDir, root]) {
       try {
-        removeTreeSync(dir);
+        await removeDirs(dir);
       } catch {}
     }
   });
@@ -425,7 +425,7 @@ describe("the withheld exchange: BUG-11b, a reply that stopped at the round limi
   after(async () => {
     await shim.stop();
     await up.close();
-    removeTreeSync(root);
+    await removeDirs(root);
   });
   const ask = (/** @type {string} */ sid, /** @type {any[]} */ messages, /** @type {boolean} */ stream) =>
     shim.post("/v1/messages", { model: "m-1", max_tokens: 2048, stream, thinking: { type: "enabled", budget_tokens: 1024 }, messages }, { "x-session-id": sid, "x-filament-cwd": root, "user-agent": "opencode/1.0" });

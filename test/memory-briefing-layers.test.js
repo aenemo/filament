@@ -11,14 +11,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MemoryBrain, RELATED_HEAD, dateOf, signalsOf } from "../src/services/memory/brain.js";
 import { Archive } from "../src/services/memory/archive.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const dir = mkdtempSync(join(tmpdir(), "memory-briefing-layers-"));
 /** @type {any[]} */
 const opened = [];
-after(() => {
+after(async () => {
   for (const a of opened) a.close();
-  removeTreeSync(dir);
+  await removeDirs(dir);
 });
 
 const HOME = join(tmpdir(), "briefing-layers-app");

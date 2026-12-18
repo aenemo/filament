@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 /** The SSE frames of a reply body: `{ event, data }`, the data parsed. @param {string} body */
 const framesOf = (body) =>
@@ -60,7 +60,7 @@ describe("the harness turn's reply carries its run's events", () => {
     await up.close();
     for (const dir of [shim.dataDir, root]) {
       try {
-        removeTreeSync(dir);
+        await removeDirs(dir);
       } catch {}
     }
   });

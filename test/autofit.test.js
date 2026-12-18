@@ -15,11 +15,10 @@ import { detectOverflow } from "../src/core/autofit.js";
 import { clearResults } from "../src/app/sessions/shapes.js";
 import { houseAuth } from "../src/services/house.js";
 import { anthropicReply, startApp, TEST_ENVIRONMENT } from "./helpers/app.js";
-import { until, readEvents } from "./helpers/wait.js";
+import { until, readEvents, removeDirs } from "./helpers/wait.js";
 import { parseAutofitCommand } from "../src/app/commands/parse.js";
 import { COMPACTION_SYSTEM } from "../src/app/sessions/compaction.js";
 import { LEARN_PROMPT } from "../src/services/memory/learn.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** Whether a provider call is the compaction model's summary (its system prompt says so). @param {any} call */
 const isSummaryCall = (call) => JSON.stringify(call.body?.system ?? "").includes(COMPACTION_SYSTEM.slice(0, 40));
@@ -130,7 +129,7 @@ before(async () => {
   writeFileSync(join(dataDir, "config.json"), JSON.stringify(cfg));
   app = createApp({ dataDir, overrides: { port: 0 } }); port = (await app.start()).port;
 });
-after(async () => { await app.stop(); fake.close(); removeTreeSync(dataDir); });
+after(async () => { await app.stop(); fake.close(); await removeDirs(dataDir); });
 
 const post = (body, headers = {}) => fetch(`http://127.0.0.1:${port}/v1/messages`, { method: "POST", headers: { "content-type": "application/json", "x-api-key": "k", ...headers }, body: JSON.stringify(body) });
 const recs = async (n = 5, scope = "") => (await (await fetch(`http://127.0.0.1:${port}/api/requests?limit=${n}${scope}`)).json()).requests;

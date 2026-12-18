@@ -8,8 +8,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
-import { until, readEvents } from "./helpers/wait.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { until, readEvents, removeDirs } from "./helpers/wait.js";
 
 const reply = (/** @type {any[]} */ blocks, stop = "end_turn") =>
   anthropicReply("", { model: "brain-model", stop, blocks, usage: { input_tokens: 30, output_tokens: 7 } });
@@ -36,7 +35,7 @@ describe("a session's spend on the events feed", () => {
   after(async () => {
     await shim.stop();
     await up.close();
-    removeTreeSync(root);
+    await removeDirs(root);
   });
 
   // (fails before: yes — nothing said a booking: the feed carried no spend message, and the page's Spend waited for

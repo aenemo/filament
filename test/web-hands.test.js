@@ -17,6 +17,7 @@ import { toolSetFor, isLoopTool, argSummary } from "../src/app/agent/tools.js";
 import { systemPromptFor, PROMPT, PROMPT_VERSION } from "../src/app/agent/prompt.js";
 import { POWERSHELL } from "../src/adapters/tools/shell.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 /** The powershell hand rides only where there is a PowerShell (Windows): the tool lists below hold its place. */
 const PS = POWERSHELL ? ["powershell"] : [];
@@ -483,7 +484,7 @@ describe("web hands — through the loop", () => {
     await up.close();
     await s.stop();
     for (const dir of [shim.dataDir, root]) {
-      try { removeTreeSync(dir); } catch {}
+      try { await removeDirs(dir); } catch {}
     }
   });
   const create = async (settings) => {

@@ -11,9 +11,8 @@ import { defaultConfig } from "../src/config.js";
 import { createApp } from "../src/server.js";
 import { expandModelNames, selectSdkModel, describeSdkTool, loadCursorSdk, sdkStatus, installCursorSdk } from "../src/cursor-sdk.js";
 import { CursorSdkBridge, mcpToolOf } from "../src/adapters/agents/cursor-sdk.js";
-import { until } from "./helpers/wait.js";
+import { until, removeDirs } from "./helpers/wait.js";
 import { mockTimers } from "./helpers/clock.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FAKE = pathToFileURL(join(here, "fixtures", "fake-cursor-sdk.mjs")).href;
@@ -56,7 +55,7 @@ before(async () => {
   writeFileSync(join(dataDir, "config.json"), JSON.stringify(cfg));
   app = createApp({ dataDir, overrides: { port: 0, cursorSdkLoader: () => import(FAKE), sdkInstallSpawn: fakeNpm } }); port = (await app.start()).port;
 });
-after(async () => { await app.stop(); removeTreeSync(dataDir); });
+after(async () => { await app.stop(); await removeDirs(dataDir); });
 
 const chat = (model, messages, extra = {}, headers = {}) => fetch(`http://127.0.0.1:${port}/v1/chat/completions`, { method: "POST", headers: { ...H, ...headers }, body: JSON.stringify({ model, messages, ...extra }) });
 const sys = () => `Working directory: ${projDir}`;

@@ -13,8 +13,7 @@ import { runAgentTurn, switchedLine } from "../src/app/agent/loop.js";
 import { toolSetFor } from "../src/app/agent/tools.js";
 import { switchWords } from "../src/core/switch-kind.js";
 import { startApp, fakeUpstream, anthropicReply, TEST_ENVIRONMENT } from "./helpers/app.js";
-import { readEvents, until } from "./helpers/wait.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { readEvents, until, removeDirs } from "./helpers/wait.js";
 
 /** What a turn runs on, at a level, speed and tier. @param {string | null} effort @param {boolean} [fast] @param {boolean} [flex] */
 const on = (effort, fast = false, flex = false) => ({ upstream: "m", agent: false, agentKey: null, base: "brain-model", effort, fast, flex, window: null });
@@ -136,7 +135,7 @@ describe("through the app: the effort changed while round one's call is out", ()
   after(async () => {
     await shim.stop();
     await up.close();
-    removeTreeSync(root);
+    await removeDirs(root);
   });
   /** A chat on the loop at `effort`, and its admin path. @param {string} effort */
   const chat = async (effort) => {

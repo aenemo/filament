@@ -20,9 +20,8 @@ import { createSlashPanel } from "../src/ui/harness/composer/slash.js";
 import { deliveredWords, markNamed, unusedEl, useEl, userRow } from "../src/ui/harness/conversation/turn.js";
 import { stubDocument } from "./helpers/dom-stub.js";
 import { fakeUpstream, anthropicReply, startApp } from "./helpers/app.js";
-import { until } from "./helpers/wait.js";
+import { until, removeDirs } from "./helpers/wait.js";
 import { OWN_CARDS, saveOwnCards } from "./helpers/flow-cards.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const store = createAgentCardStore({ dataDir: null });
 // The person's own cards named here, beside the ones that ship (helpers/flow-cards.js).
@@ -316,7 +315,7 @@ describe("through the app", () => {
     await up.close();
     for (const dir of [shim.dataDir, folder]) {
       try {
-        removeTreeSync(dir);
+        await removeDirs(dir);
       } catch {}
     }
   });

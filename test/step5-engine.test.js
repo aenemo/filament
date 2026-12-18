@@ -15,7 +15,7 @@ import { KNOBS, flatten } from "../src/services/session-settings.js";
 import { replyTextOf } from "../src/ui/harness/lib/labels.js";
 import { fakeUpstream, startApp } from "./helpers/app.js";
 import { chainKeyForConversationId } from "../src/services/memory/brain.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 /** @param {any} content */
 const textOfContent = (content) => (typeof content === "string" ? content : (content || []).filter((/** @type {any} */ b) => b?.type === "text").map((/** @type {any} */ b) => b.text).join(""));
@@ -122,7 +122,7 @@ describe("Step 5 on the live app: an outside client's session", () => {
     await up.close();
     for (const dir of [shim.dataDir, root]) {
       try {
-        removeTreeSync(dir);
+        await removeDirs(dir);
       } catch {}
     }
   });

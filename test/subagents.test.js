@@ -23,7 +23,7 @@ import { parseSubagentCommand } from "../src/app/commands/parse.js";
 import { DEFAULT_OUTPUT_TOKENS } from "../src/core/tokens.js";
 import { POWERSHELL } from "../src/adapters/tools/shell.js";
 import { fakeUpstream, anthropicReply, startApp } from "./helpers/app.js";
-import { until, readEvents } from "./helpers/wait.js";
+import { until, readEvents, removeDirs } from "./helpers/wait.js";
 import { SUBAGENT_VIEWS } from "../src/services/session-settings.js";
 import { SHIPPED_CARDS, shippedCard } from "../src/services/agent-cards.js";
 import { cardSkillsText } from "../src/app/agent/card-skills.js";
@@ -1851,7 +1851,7 @@ after(async () => {
   await up.close();
   for (const dir of [shim.dataDir, folder]) {
     try {
-      removeTreeSync(dir);
+      await removeDirs(dir);
     } catch {}
   }
 });

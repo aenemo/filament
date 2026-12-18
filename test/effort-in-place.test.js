@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { switchedLine } from "../src/app/agent/loop.js";
 import { startApp, fakeUpstream, anthropicReply, TEST_ENVIRONMENT } from "./helpers/app.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const BETA = "mid-conversation-output-config-2026-07-01";
 const entry = (/** @type {string} */ effort) => ({ role: "system", content: [], output_config: { effort } });
@@ -50,7 +50,7 @@ describe("a level changed in a chat, through the app", () => {
   after(async () => {
     await shim.stop();
     await up.close();
-    removeTreeSync(root);
+    await removeDirs(root);
   });
   /** A loop chat on `model` at `effort`. @param {string} model @param {string} effort */
   const chat = async (model, effort) => {

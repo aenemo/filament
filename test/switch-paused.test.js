@@ -13,7 +13,6 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @param {any} cfg @param {string} root @param {string} url */
 const configure = (cfg, root, url) => {
@@ -68,7 +67,7 @@ describe("a paused turn answered after the chat's model was switched", () => {
   after(async () => {
     await shim.stop();
     await up.close();
-    removeTreeSync(root);
+    await removeDirs(root);
   });
   /** @param {any} model */
   const chat = async (model) => {

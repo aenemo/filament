@@ -21,6 +21,7 @@ import { distServer, FEED, feedName, feedOf, LAUNCHER, MARKER, SERVER_TARGETS, s
 import { findGitBash } from "../src/adapters/tools/shell.js";
 import { lookForUpdate, serverAsset, serverFeed, serverTarball, SERVER_TARGETS as UPDATE_TARGETS } from "../src/services/updates.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const WIN = process.platform === "win32";
@@ -318,7 +319,7 @@ describe("install.sh on arm64", { skip: !SH && "no POSIX sh on this machine (on 
   });
   after(async () => {
     await new Promise((done) => server.close(() => done(null)));
-    removeTreeSync(rel);
+    await removeDirs(rel);
   });
 
   /**

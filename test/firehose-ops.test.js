@@ -22,6 +22,7 @@ import { createApp } from "../src/server.js";
 import { defaultConfig } from "../src/config.js";
 import { NODE } from "./helpers/runtime.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-sidecar.mjs", import.meta.url));
 
@@ -131,7 +132,7 @@ before(async () => {
   writeFileSync(join(srvDir, "config.json"), JSON.stringify(cfg));
   app = createApp({ dataDir: srvDir, overrides: { port: 0 } }); port = (await app.start()).port;
 });
-after(async () => { await app.stop(); removeTreeSync(srvDir); });
+after(async () => { await app.stop(); await removeDirs(srvDir); });
 
 test("the server injects all three firehose recorders, and each lands through /api/ops", async () => {
   assert.equal(typeof app.memory.onSearchOp, "function", "search recorder injected");

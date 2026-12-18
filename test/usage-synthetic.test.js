@@ -14,6 +14,7 @@ import { localDay } from "../src/services/daily-usage.js";
 import { upstreamWords } from "../src/ui/lib/format.js";
 import { whereWent, turnParentOf, callsByTurn, createRequestsTable } from "../src/ui/components/requests-table.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 describe("Usage counts model calls, not the loop's way in", () => {
   /** @type {Awaited<ReturnType<typeof fakeUpstream>>} */
@@ -37,7 +38,7 @@ describe("Usage counts model calls, not the loop's way in", () => {
     await shim.stop();
     await up.close();
     try {
-      removeTreeSync(root);
+      await removeDirs(root);
     } catch {}
   });
 

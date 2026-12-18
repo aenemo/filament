@@ -16,9 +16,8 @@ import { PROMPT, TOOL_TEXT } from "../src/app/agent/prompt.js";
 import { createSubagentRegistry } from "../src/app/agent/subagents.js";
 import { createAgentCardStore } from "../src/services/agent-cards.js";
 import { FAKE_ACP_AGENT, anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
-import { gate, until } from "./helpers/wait.js";
+import { gate, until, removeDirs } from "./helpers/wait.js";
 import { NODE } from "./helpers/runtime.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
 
 // An agent that takes no MCP server over HTTP stands for one Filament's tools don't reach: with the relay off, as
 // FILAMENT_MCP_RELAY=off keeps it (the review of 11-10 gave such an agent the relay where it works).
@@ -334,7 +333,7 @@ describe("through the app", () => {
   after(async () => {
     await shim.stop();
     await up.close();
-    for (const dir of [folder, logs, shim.dataDir]) removeTreeSync(dir);
+    for (const dir of [folder, logs, shim.dataDir]) await removeDirs(dir);
   });
 
   // (fails before: yes — the report went whole into the agent's running turn, and nothing listed or opened it after)

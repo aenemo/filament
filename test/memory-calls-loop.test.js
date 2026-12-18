@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeUpstream, startApp, anthropicReply } from "./helpers/app.js";
 import { deferMemoryResults } from "../src/app/memory-tools.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 /** @type {Awaited<ReturnType<typeof fakeUpstream>>} */
 let up;
@@ -46,7 +46,7 @@ after(async () => {
   await up.close();
   for (const dir of [shim.dataDir, root]) {
     try {
-      removeTreeSync(dir);
+      await removeDirs(dir);
     } catch {}
   }
 });

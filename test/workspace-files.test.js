@@ -19,6 +19,7 @@ import { folderVerdict, newFolderRefusal, underRoots } from "../src/app/agent/tu
 import { startApp } from "./helpers/app.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
 import { SELF, selfEnv } from "./helpers/runtime.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 /** @param {string} cwd @param {string[]} args */
@@ -633,8 +634,8 @@ describe("the files and git areas against a real app", () => {
   });
   after(async () => {
     await shim.stop();
-    removeTreeSync(dir);
-    removeTreeSync(outside);
+    await removeDirs(dir);
+    await removeDirs(outside);
   });
   const cwd = () => encodeURIComponent(dir);
 

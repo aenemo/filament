@@ -10,7 +10,7 @@ import { defaultConfig, loadConfig } from "../src/config.js";
 import { deobfuscate, QODER, obfuscate, cosyHeaders, buildPayload, startDeviceLogin, parseExpiry, qoderEndpoints, chatBase, pollDeviceLogin, listModels, chat, isSignatureRejection, qoderDestination } from "../src/qoder.js";
 import { watchDispatches } from "./helpers/dispatch.js";
 import { applyImport } from "../src/migrate.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 test("obfuscate keeps length, uses the substituted alphabet, and pads with $", () => {
   const out = obfuscate(JSON.stringify({ a: 1 }));
@@ -158,7 +158,7 @@ before(async () => {
   writeFileSync(join(dataDir, "config.json"), JSON.stringify(cfg));
   app = createApp({ dataDir, overrides: { port: 0 } }); port = (await app.start()).port;
 });
-after(async () => { await app.stop(); fake.close(); removeTreeSync(dataDir); });
+after(async () => { await app.stop(); fake.close(); await removeDirs(dataDir); });
 const H = { "content-type": "application/json", authorization: "Bearer k" };
 
 test("Anthropic-format request to a Qoder model is translated, signed, obfuscated and streamed back as Anthropic SSE", async () => {

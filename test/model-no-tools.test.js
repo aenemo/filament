@@ -22,7 +22,7 @@ import { systemPromptFor, PROMPT_VERSION } from "../src/app/agent/prompt.js";
 import { familyFacts } from "../src/ui/harness/composer/model.js";
 import { capChips } from "../src/ui/lib/model-caps.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const NO_TOOLS_LINE = "This model takes no tools here, so you have none: you cannot read, change or run anything.";
 
@@ -194,7 +194,7 @@ describe("Filament's own agent on a model that takes none", () => {
     await up?.close();
     for (const dir of [shim?.dataDir, root]) {
       try {
-        if (dir) removeTreeSync(dir);
+        if (dir) await removeDirs(dir);
       } catch {}
     }
   });

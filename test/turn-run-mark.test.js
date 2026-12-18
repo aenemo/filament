@@ -13,6 +13,7 @@ import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { createRunLog } from "../src/services/runs.js";
 import { createEventBus } from "../src/services/events.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 describe("the reply's head and the transcript say which turns have a run", () => {
   /** @type {Awaited<ReturnType<typeof fakeUpstream>>} */
@@ -39,7 +40,7 @@ describe("the reply's head and the transcript say which turns have a run", () =>
     await shim.stop();
     await up.close();
     try {
-      removeTreeSync(root);
+      await removeDirs(root);
     } catch {}
   });
   /** @param {string} model */

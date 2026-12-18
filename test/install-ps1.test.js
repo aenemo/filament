@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import { feedName, feedOf, MARKER, tarballName, topOf, writeTarGz } from "../scripts/dist-server.mjs";
 import { removeTreeSync } from "../src/files/remove-tree.js";
 import { NODE } from "./helpers/runtime.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SCRIPT = join(ROOT, "scripts", "install.ps1");
@@ -124,7 +125,7 @@ for (const shell of SHELLS.length ? SHELLS : [{ name: "PowerShell", file: "" }])
     });
     after(async () => {
       await new Promise((done) => server.close(() => done(null)));
-      removeTreeSync(rel);
+      await removeDirs(rel);
     });
 
     /**

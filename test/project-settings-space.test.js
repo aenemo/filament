@@ -9,7 +9,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp } from "./helpers/app.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 /** @type {Awaited<ReturnType<typeof startApp>>} */
 let shim;
@@ -22,7 +22,7 @@ before(async () => {
 after(async () => {
   await shim.stop();
   try {
-    removeTreeSync(dir);
+    await removeDirs(dir);
   } catch {}
 });
 

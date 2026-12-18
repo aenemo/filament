@@ -9,6 +9,7 @@ import { defaultConfig } from "../src/config.js";
 import { HealthBoard } from "../src/resilience.js";
 import { postOverHttp } from "./helpers/app.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 test("HealthBoard: exponential cooldown on retryable failures, reset on success, non-retryable ignored", () => {
   const b = new HealthBoard({ cooldownBaseMs: 1000, cooldownMaxMs: 5000 });
@@ -64,7 +65,7 @@ before(async () => {
   writeFileSync(join(dataDir, "config.json"), JSON.stringify(cfg));
   app = createApp({ dataDir, overrides: { port: 0 } }); port = (await app.start()).port;
 });
-after(async () => { await app.stop(); flaky.close(); pause.closeAllConnections?.(); pause.close(); removeTreeSync(dataDir); });
+after(async () => { await app.stop(); flaky.close(); pause.closeAllConnections?.(); pause.close(); await removeDirs(dataDir); });
 const H = { "content-type": "application/json", authorization: "Bearer k" };
 
 test("a 503 puts the upstream in cooldown, the request falls through, and the next request tries the healthy one first", async () => {

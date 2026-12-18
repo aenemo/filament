@@ -10,7 +10,7 @@ import { SessionPolicies } from "../src/services/memory/policy.js";
 import { sessionTruth, trafficOf } from "../src/services/memory/truth.js";
 import { chainKeyForConversationId } from "../src/services/memory/brain.js";
 import { startApp, fakeUpstream } from "./helpers/app.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-truth-"));
 let seq = 0;
@@ -22,9 +22,9 @@ const open = () => {
   opened.push(a);
   return a;
 };
-after(() => {
+after(async () => {
   for (const a of opened) a.close();
-  removeTreeSync(dir);
+  await removeDirs(dir);
 });
 const user = (text) => ({ role: "user", content: [{ type: "text", text }] });
 const final = (text) => ({ role: "assistant", content: [{ type: "text", text }] });

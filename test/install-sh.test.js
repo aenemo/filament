@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { feedName, feedOf, LAUNCHER, MARKER, tarballName, topOf, writeTarGz } from "../scripts/dist-server.mjs";
 import { findGitBash } from "../src/adapters/tools/shell.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SCRIPT = readFileSync(join(ROOT, "scripts", "install.sh"), "utf8");
@@ -204,7 +205,7 @@ describe("install.sh", { skip: !SH && "no POSIX sh on this machine (on Windows, 
   });
   after(async () => {
     await new Promise((done) => server.close(() => done(null)));
-    removeTreeSync(rel);
+    await removeDirs(rel);
   });
 
   /**

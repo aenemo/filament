@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp } from "./helpers/app.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 describe("Everything: the folder and project of a chat outside any project", () => {
   /** @type {Awaited<ReturnType<typeof startApp>>} */
@@ -131,7 +132,7 @@ describe("Everything where the agents may not work in the data folder", () => {
   });
   after(async () => {
     await shim?.stop();
-    removeTreeSync(root);
+    await removeDirs(root);
   });
 
   test("refused in words, naming agentLoop.roots, and nothing is made", async () => {
@@ -172,7 +173,7 @@ describe("Everything where the data folder lies in a repository's linked worktre
   });
   after(async () => {
     await shim?.stop();
-    removeTreeSync(root);
+    await removeDirs(root);
   });
 
   test("the Start refuses in the send's words and status, before the folder is made and after", async () => {
@@ -201,8 +202,8 @@ describe("Everything where the data folder lies outside agentLoop.roots by a lin
   });
   after(async () => {
     await shim?.stop();
-    removeTreeSync(root);
-    removeTreeSync(outside);
+    await removeDirs(root);
+    await removeDirs(outside);
   });
 
   // (fails before: yes — the production-readiness bug hunt of 10-30, the shared words: Everything's folder outside the

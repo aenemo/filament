@@ -26,7 +26,7 @@ import { bindUi } from "../src/ui/runtime.js";
 import { prompts, settings } from "../src/ui/pages/settings.js";
 import { createApi } from "../src/ui/lib/api.js";
 import { fakeH, textOf, buttonsOf } from "./helpers/fake-dom.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 describe("the prompt's sections", () => {
   const ENV = "# Environment\nCaptured when this session started: …";
@@ -180,7 +180,7 @@ describe("the Environment through real loop turns", () => {
     await up.close();
     for (const d of dirs) {
       try {
-        removeTreeSync(d);
+        await removeDirs(d);
       } catch {}
     }
   });

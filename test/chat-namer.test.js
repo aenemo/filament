@@ -15,7 +15,7 @@ import { NAME_CHARS, NAME_MAX, NAME_PROMPT, NAME_TRIES, FIRST_TURNS, cleanName, 
 import { sessionStartBody } from "../src/ui/harness/session-start.js";
 import { startApp, fakeUpstream, anthropicReply, anthropicStream, FAKE_ACP_AGENT } from "./helpers/app.js";
 import { NODE } from "./helpers/runtime.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const HOOK = `node "${fileURLToPath(new URL("./fixtures/hook.mjs", import.meta.url))}"`;
 
@@ -278,9 +278,9 @@ describe("the archive: Filament's mark on a name it gave", () => {
   const dir = mkdtempSync(join(tmpdir(), "filament-namer-"));
   /** @type {Archive[]} */
   const opened = [];
-  after(() => {
+  after(async () => {
     for (const a of opened) a.close();
-    removeTreeSync(dir);
+    await removeDirs(dir);
   });
 
   // (fails before: yes — nothing told a name Filament gave from one the person gave)
@@ -353,7 +353,7 @@ describe("end to end: a chat named by the side model", () => {
   after(async () => {
     await shim.stop();
     await up.close();
-    removeTreeSync(root);
+    await removeDirs(root);
   });
   const create = async () => {
     const r = await shim.api("/api/sessions", { method: "POST", body: sessionStartBody({}, root, "brain-model") });

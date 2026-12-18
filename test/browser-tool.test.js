@@ -16,7 +16,7 @@ import { ruleFor, subjectsOf } from "../src/app/agent/rules.js";
 import { PROMPT, systemPromptFor } from "../src/app/agent/prompt.js";
 import { NO_HOST } from "../src/app/browser/host.js";
 import { NODE } from "./helpers/runtime.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 describe("the browser tool's gate and words", () => {
   test("looking runs in every mode; acting is refused in read-only, runs in Full access, and asks once per site in Edit", () => {
@@ -184,7 +184,7 @@ describe("the browser tool through the loop", () => {
     await shim.stop();
     await up.close();
     try {
-      removeTreeSync(root);
+      await removeDirs(root);
     } catch {}
   });
   /** @param {any} settings */
@@ -447,7 +447,7 @@ describe("the browser tool through a coding agent", () => {
     await up.close();
     for (const d of [root, logs])
       try {
-        removeTreeSync(d);
+        await removeDirs(d);
       } catch {}
   });
   /** @param {any} settings */

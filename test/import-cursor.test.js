@@ -19,8 +19,7 @@ import { archivedStubs, askAnswerWords } from "../src/ui/harness/conversation/to
 import { factsOf } from "../src/ui/harness/conversation/tools/layout.js";
 import { startApp } from "./helpers/app.js";
 import { PAST_A_LINE, writeWithLongLine } from "./helpers/long-line.js";
-import { until } from "./helpers/wait.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { until, removeDirs } from "./helpers/wait.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-import-cursor-"));
 let seq = 0;
@@ -30,13 +29,13 @@ const openArchive = () => {
   opened.push(a);
   return a;
 };
-after(() => {
+after(async () => {
   for (const a of opened) {
     try {
       a.close();
     } catch {}
   }
-  removeTreeSync(dir);
+  await removeDirs(dir);
 });
 
 // ---- made-up Cursor transcripts --------------------------------------------------------------------------------------

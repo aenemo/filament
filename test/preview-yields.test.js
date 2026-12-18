@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { compose } from "../src/app/sessions/compose.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const TURNS = 20;
 const reply = (/** @type {number} */ n) => `Answer ${n}. ${"The reply goes over what the file says, line by line, at some length. ".repeat(1200)}`;
@@ -55,7 +55,7 @@ after(async () => {
   await shim.stop();
   await up.close();
   for (const dir of [shim.dataDir, root]) {
-    try { removeTreeSync(dir); } catch {}
+    try { await removeDirs(dir); } catch {}
   }
 });
 

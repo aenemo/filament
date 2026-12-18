@@ -8,10 +8,9 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeUpstream, anthropicReply, startApp } from "./helpers/app.js";
-import { until } from "./helpers/wait.js";
+import { until, removeDirs } from "./helpers/wait.js";
 import { CATCH_UP_TASK, SUBAGENT_STARTS } from "../src/services/subagent-starts.js";
 import { chosen, draftOn, launchBody } from "../src/ui/harness/lib/side.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
 
 /** @param {any} m */
 const textOf = (m) => (typeof m?.content === "string" ? m.content : (m?.content || []).filter((/** @type {any} */ b) => b?.type === "text").map((/** @type {any} */ b) => b.text).join("\n"));
@@ -61,7 +60,7 @@ after(async () => {
   await up.close();
   for (const dir of [shim.dataDir, folder]) {
     try {
-      removeTreeSync(dir);
+      await removeDirs(dir);
     } catch {}
   }
 });

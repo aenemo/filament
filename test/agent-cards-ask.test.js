@@ -10,8 +10,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeUpstream, anthropicReply, startApp } from "./helpers/app.js";
-import { until } from "./helpers/wait.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { until, removeDirs } from "./helpers/wait.js";
 
 /** A 1×1 PNG. */
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
@@ -111,7 +110,7 @@ after(async () => {
   await up.close();
   for (const dir of [shim.dataDir, folder]) {
     try {
-      removeTreeSync(dir);
+      await removeDirs(dir);
     } catch {}
   }
 });

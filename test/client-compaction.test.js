@@ -12,7 +12,7 @@ import { createApp } from "../src/server.js";
 import { defaultConfig } from "../src/config.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { NODE } from "./helpers/runtime.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FAKE_SIDECAR = join(here, "fixtures", "fake-sidecar.mjs");
@@ -54,7 +54,7 @@ before(async () => {
   writeFileSync(join(dataDir, "config.json"), JSON.stringify(cfg));
   app = createApp({ dataDir, overrides: { port: 0 } }); port = (await app.start()).port;
 });
-after(async () => { await app.stop(); up.close(); delete process.env.FILAMENT_MEMORY_SIDECAR; for (let i = 0; i < 10; i++) { try { removeTreeSync(dataDir); break; } catch { await new Promise((r) => setTimeout(r, 200)); } } });
+after(async () => { await app.stop(); up.close(); delete process.env.FILAMENT_MEMORY_SIDECAR; for (let i = 0; i < 10; i++) { try { await removeDirs(dataDir); break; } catch { await new Promise((r) => setTimeout(r, 200)); } } });
 
 const H = { "content-type": "application/json", "x-api-key": "k" };
 const SYS = "You are a coding assistant.\nWorking directory: C:\\demo\\clientcompaction";

@@ -16,7 +16,7 @@ import { conversationKey } from "../src/core/conversation.js";
 import { alignEvents, alignOnto, agentNoticeWords } from "../src/ui/harness/lib/labels.js";
 import { noticesEl } from "../src/ui/harness/conversation/timeline.js";
 import { stubDocument } from "./helpers/dom-stub.js";
-import { until } from "./helpers/wait.js";
+import { until, removeDirs } from "./helpers/wait.js";
 import { NODE } from "./helpers/runtime.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
 
@@ -200,7 +200,7 @@ describe("agents at work: the profile kept, failures by kind, sessions let go of
   });
   after(async () => {
     await app.stop();
-    removeTreeSync(dataDir);
+    await removeDirs(dataDir);
   });
   const api = async (/** @type {string} */ path, method = "GET") => (await fetch(`http://127.0.0.1:${port}/api${path}`, { method })).json();
   /** The health board's word on an upstream: no entry is a healthy one. @param {string} id */

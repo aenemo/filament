@@ -15,7 +15,7 @@ import { runAgentTurn } from "../src/app/agent/loop.js";
 import { PROMPT } from "../src/app/agent/prompt.js";
 import { SHELL } from "../src/adapters/tools/shell.js";
 import { MODES } from "../src/ui/harness/composer/mode.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const WHY = "output into a file: only /dev/null reads nothing back";
 const OUT = "../x.txt is outside the working folder";
@@ -232,7 +232,7 @@ describe("reading commands end to end", { skip: SHELL.kind === "cmd" ? "cmd.exe 
     await shim.stop();
     await up.close();
     for (const dir of [shim.dataDir, root]) {
-      try { removeTreeSync(dir); } catch {}
+      try { await removeDirs(dir); } catch {}
     }
   });
   /** @param {any} settings */

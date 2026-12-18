@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive, CHAIN_KINDS, PREVIEW_CHARS } from "../src/services/memory/archive.js";
 import { normalizeCwd, projectIdOf, projectNameOf, NO_PROJECT_ID } from "../src/core/project-id.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-identity-"));
 let seq = 0;
@@ -19,9 +19,9 @@ const open = (opts = {}) => {
   opened.push(a);
   return a;
 };
-after(() => {
+after(async () => {
   for (const a of opened) a.close();
-  removeTreeSync(dir);
+  await removeDirs(dir);
 });
 const user = (text) => ({ role: "user", content: [{ type: "text", text }] });
 const final = (text) => ({ role: "assistant", content: [{ type: "text", text }] });

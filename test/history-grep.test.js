@@ -13,15 +13,15 @@ import { executeMemoryTool, memoryToolDefs } from "../src/app/memory-tools.js";
 import { archivedRows } from "../src/ui/harness/conversation/tools/render.js";
 import { stubDocument } from "./helpers/dom-stub.js";
 import { world } from "./fixtures/memory-world.mjs";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-grep-"));
 // The archive untyped here, as in its sibling tests: the Archive class is on the untyped list until its JSDoc lands.
 /** @type {any[]} */
 const opened = [];
-after(() => {
+after(async () => {
   for (const a of opened) a.close();
-  removeTreeSync(dir);
+  await removeDirs(dir);
 });
 const open = () => {
   const a = /** @type {any} */ (new Archive({ file: join(dir, `g${opened.length}.db`) }));

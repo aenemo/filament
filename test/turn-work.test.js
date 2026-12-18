@@ -12,14 +12,14 @@ import { Archive } from "../src/services/memory/archive.js";
 import { INPUT_PREVIEW_CHARS, WORK_PAGE, isModelMessage, saidOf, tallyOfWork, toolsOfTurn, workSteps } from "../src/core/tool-vocab.js";
 import { heldWords, takeWork, transcriptTurns, withReadWork } from "../src/ui/harness/conversation/history.js";
 import { heldTranscript } from "./helpers/held-transcript.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-turn-work-"));
 /** @type {Archive[]} */
 const opened = [];
-after(() => {
+after(async () => {
   for (const a of opened) a.close();
-  removeTreeSync(dir);
+  await removeDirs(dir);
 });
 let seq = 0;
 const open = () => {

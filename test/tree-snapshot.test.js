@@ -13,6 +13,7 @@ import { snapshotTree, addWorktree, listSnapshots, snapshotExists, refNameOf, re
 import { Archive } from "../src/services/memory/archive.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 /** @param {string} cwd @param {string[]} args */
@@ -330,9 +331,9 @@ describe("the archive: a snapshot per turn, the fork carries the one in force", 
   // The Archive class is on the untyped list until its JSDoc lands (as in archive-fork.test.js).
   /** @type {any} */
   const a = new (/** @type {any} */ (Archive))({ file: join(dir, "a.db"), now: () => (clock += 1000) });
-  after(() => {
+  after(async () => {
     a.close();
-    removeTreeSync(dir);
+    await removeDirs(dir);
   });
   const user = (t) => ({ role: "user", content: [{ type: "text", text: t }] });
   const final = (t) => ({ role: "assistant", content: [{ type: "text", text: t }] });
@@ -426,10 +427,10 @@ describe("the agent loop snapshots after writing rounds; a fork rewinds conversa
       try {
         run(root, ["worktree", "remove", "--force", w]);
       } catch {}
-      removeTreeSync(w);
+      await removeDirs(w);
     }
-    removeTreeSync(root);
-    removeTreeSync(plainRoot);
+    await removeDirs(root);
+    await removeDirs(plainRoot);
   });
   const SESSION = { "x-filament-cwd": "", "x-session-id": "j2-session" };
   const ask = async (content, headers) => {

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { Archive } from "../src/archive.js";
 import { chainKeyForConversationId } from "../src/services/memory/brain.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const SYS = { role: "system", content: "You help." };
 const person = (text) => ({ role: "user", content: [{ type: "text", text }] });
@@ -55,7 +55,7 @@ describe("a client's own history against its session (D9, D11)", () => {
     await shim.stop();
     await up.close();
     for (const dir of [shim.dataDir, root]) {
-      try { removeTreeSync(dir); } catch {}
+      try { await removeDirs(dir); } catch {}
     }
   });
   const openArchive = () => new Archive({ file: join(shim.dataDir, "mem", "archive.db"), now: () => 0 });
@@ -245,7 +245,7 @@ describe("a leg of a client's turn (the Phase 3C review)", () => {
     await shim.stop();
     await up.close();
     for (const dir of [shim.dataDir, root]) {
-      try { removeTreeSync(dir); } catch {}
+      try { await removeDirs(dir); } catch {}
     }
   });
   const openArchive = () => new Archive({ file: join(shim.dataDir, "mem", "archive.db"), now: () => 0 });

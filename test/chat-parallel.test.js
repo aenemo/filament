@@ -15,7 +15,7 @@ import { PROMPT } from "../src/app/agent/prompt.js";
 import { loopSystem } from "../src/app/agent/system.js";
 import { KNOBS, PARALLEL_KNOB, asksLess } from "../src/services/session-settings.js";
 import { startApp } from "./helpers/app.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 describe("the chat's own Parallelize tasks", () => {
   test("its knob is the chat's alone, unset unless set, and switching it on or taking it back asks less", () => {
@@ -48,7 +48,7 @@ describe("a chat's switch on the server", () => {
   });
   after(async () => {
     await shim?.stop();
-    removeTreeSync(dir);
+    await removeDirs(dir);
   });
 
   test("the server holds its writing launches, and lets its graph's go, by its own switch; another chat's by its own", () => {

@@ -10,7 +10,6 @@ import { join } from "node:path";
 import { fakeUpstream, anthropicReply, startApp } from "./helpers/app.js";
 import { until, upstreamControls, readEvents, removeDirs } from "./helpers/wait.js";
 import { chainKeyForConversationId } from "../src/services/memory/brain.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
 
 describe("Phase FC on the live app: the preset composes, the mute silences recall, the turns topic and the holders route (FC 6, 7, 10)", () => {
   /** @type {Awaited<ReturnType<typeof fakeUpstream>>} */
@@ -56,7 +55,7 @@ describe("Phase FC on the live app: the preset composes, the mute silences recal
     delete process.env.FAKE_SIDECAR_RECALL_ALL;
     await shim.stop();
     await up.close();
-    try { removeTreeSync(shim.dataDir); } catch {}
+    try { await removeDirs(shim.dataDir); } catch {}
   });
 
   /** @param {string} sid */

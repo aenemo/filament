@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { compositionReport } from "../src/app/sessions/composition.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 describe("compositionReport — pure", () => {
   test("a native session's record: shapes, the result policy, memory's blocks, the settings hash and the notes in order", () => {
@@ -99,7 +99,7 @@ describe("GET /api/requests/:id/composition — end to end", () => {
     await shim.stop();
     await up.close();
     for (const dir of [shim.dataDir, root]) {
-      try { removeTreeSync(dir); } catch {}
+      try { await removeDirs(dir); } catch {}
     }
   });
   test("a native session's turn has a report: composed view with per-turn shapes, the session and turn, the settings hash, the notes; an unknown id is a 404", async () => {

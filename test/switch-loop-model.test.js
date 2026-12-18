@@ -15,8 +15,7 @@ import { runAgentTurn, switchedLine } from "../src/app/agent/loop.js";
 import { toolSetFor } from "../src/app/agent/tools.js";
 import { switchWords } from "../src/core/switch-kind.js";
 import { startApp, fakeUpstream, anthropicReply, openaiReply, TEST_ENVIRONMENT } from "./helpers/app.js";
-import { readEvents, until } from "./helpers/wait.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { readEvents, until, removeDirs } from "./helpers/wait.js";
 
 /** What a turn runs on. @param {string} base @param {Partial<import("../src/core/switch-kind.js").RunsOn>} [o] */
 const on = (base, o = {}) => ({ upstream: "m", agent: false, agentKey: null, base, effort: null, fast: false, flex: false, window: null, ...o });
@@ -238,7 +237,7 @@ describe("through the app: another model answered step while a round's call is o
   after(async () => {
     await shim.stop();
     await up.close();
-    removeTreeSync(root);
+    await removeDirs(root);
   });
   /** A chat on the loop on brain-model, and its admin path. @param {any} [settings] */
   const chat = async (settings = {}) => {

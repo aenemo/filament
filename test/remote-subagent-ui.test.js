@@ -14,10 +14,9 @@ import { join } from "node:path";
 import { stubDocument } from "./helpers/dom-stub.js";
 import { fakeH, textOf } from "./helpers/fake-dom.js";
 import { agentRow, sideIO, sideSeams } from "./helpers/side-view.js";
-import { until } from "./helpers/wait.js";
+import { until, removeDirs } from "./helpers/wait.js";
 import { runSocketStandIn } from "./helpers/run-socket.js";
 import { fakeUpstream, startApp } from "./helpers/app.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const g = /** @type {any} */ (globalThis);
 // The page's api binds the fetch it finds when first loaded: the stand-in server answers the page's addresses, by
@@ -506,7 +505,7 @@ describe("the machine it runs on", () => {
     after(async () => {
       await shim.stop();
       await up.close();
-      removeTreeSync(root);
+      await removeDirs(root);
     });
 
     // (fails before: yes — the list's rows carried nothing of `meta.agentDevice`)

@@ -15,9 +15,8 @@ import { compactionHead, compactionsInForce } from "../src/app/sessions/compacti
 import { toolsOfTurn } from "../src/core/tool-vocab.js";
 import { startApp } from "./helpers/app.js";
 import { PAST_A_LINE, writeWithLongLine } from "./helpers/long-line.js";
-import { until } from "./helpers/wait.js";
+import { until, removeDirs } from "./helpers/wait.js";
 import { CWD, T0, rollout, tagged } from "./helpers/codex-rollout.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-import-codex-"));
 let seq = 0;
@@ -27,13 +26,13 @@ const openArchive = () => {
   opened.push(a);
   return a;
 };
-after(() => {
+after(async () => {
   for (const a of opened) {
     try {
       a.close();
     } catch {}
   }
-  removeTreeSync(dir);
+  await removeDirs(dir);
 });
 
 // ---- made-up Codex rollouts ------------------------------------------------------------------------------------------

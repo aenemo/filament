@@ -23,6 +23,7 @@ import { ownerlessWords } from "../src/ui/harness/settings/remote.js";
 import { safeEnv } from "../src/adapters/tools/hands.js";
 import { agentEnv } from "../src/adapters/agents/agent-process.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 /**
  * A request over node:http, so the test sets every header itself.
@@ -59,9 +60,9 @@ describe("the owner key, read by the guards", () => {
   const said = [];
   const owner = createOwner({ dataDir: dir, log: (_level, msg) => void said.push(msg) });
   before(() => owner.listen(PORT));
-  after(() => {
+  after(async () => {
     owner.close();
-    removeTreeSync(dir);
+    await removeDirs(dir);
   });
 
   // (fails before: yes — there was no key: services/owner.js and guards.js `ownerOf` were not there)

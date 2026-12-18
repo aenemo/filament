@@ -23,6 +23,7 @@ import { estimateBodyTokens, estimateTokens } from "../src/core/tokens.js";
 import { goThrough } from "../src/app/agent/still-open.js";
 import { pointerLine } from "../src/core/pointer.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 /** A completed turn with one tool round: read a file, answer. `big` pads the result, `finalBig` the answer. */
 const turn = (n, { big = 6000, finalBig = 0, meta = {} } = {}) => ({
@@ -1598,9 +1599,9 @@ test("the head is the newest row with text; a fold row heads nothing; a compacti
 
 const dir = mkdtempSync(join(tmpdir(), "filament-compactor-"));
 const opened = [];
-after(() => {
+after(async () => {
   for (const a of opened) a.close();
-  removeTreeSync(dir);
+  await removeDirs(dir);
 });
 let clock = 1_759_000_000_000;
 const openArchive = (file) => {

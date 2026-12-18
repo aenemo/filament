@@ -14,6 +14,7 @@ import { SHELL } from "../src/adapters/tools/shell.js";
 import { globToRegExp, subjectsOf, ruleFor, rulesFrom, learnedRuleFor, permissionOf, describeRule, denialText } from "../src/app/agent/rules.js";
 import { hooksFor, parseHookOutput, runHook, describeHook } from "../src/app/agent/hooks.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const HOOK = `node "${fileURLToPath(new URL("./fixtures/hook.mjs", import.meta.url))}"`;
 
@@ -365,7 +366,7 @@ describe("Phase 5 mechanisms on a native session", () => {
     await shim.stop();
     await up.close();
     for (const dir of [shim.dataDir, root]) {
-      try { removeTreeSync(dir); } catch {}
+      try { await removeDirs(dir); } catch {}
     }
   });
   /** @param {any} [settings] */

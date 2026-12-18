@@ -17,7 +17,7 @@ import { resolveSettings } from "../src/services/session-settings.js";
 import { Archive } from "../src/services/memory/archive.js";
 import { compactionWords } from "../src/ui/harness/lib/labels.js";
 import { askChoices, historyLabel } from "../src/ui/harness/widgets/compaction.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 /** A finished turn of `rounds` tool rounds, each a reply that thinks, says a word and reads a file, then its result. */
 const longTurn = (n, rounds, { big = 3000, meta = {} } = {}) => ({
@@ -162,9 +162,9 @@ test("an older fold's rounds mark: one whose call the work no longer holds folds
 
 const dir = mkdtempSync(join(tmpdir(), "filament-fold-rounds-"));
 const opened = [];
-after(() => {
+after(async () => {
   for (const a of opened) a.close();
-  removeTreeSync(dir);
+  await removeDirs(dir);
 });
 let clock = 1_759_000_000_000;
 

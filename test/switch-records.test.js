@@ -207,7 +207,7 @@ describe("through the app: a turn that took another model, and the turns after i
   after(async () => {
     await shim.stop();
     await up.close();
-    removeTreeSync(root);
+    await removeDirs(root);
   });
 
   // (fails before: yes — the record, the facts, the row and the run named brain-model, the model the turn began on, in

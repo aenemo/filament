@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSkillPlaces } from "../src/app/skill-places.js";
 import { startApp } from "./helpers/app.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 describe("where a skill stands at every place", () => {
   /**
@@ -107,7 +107,7 @@ describe("a skill's where and its name through Filament", () => {
     await shim.stop();
     for (const dir of [shim.dataDir, root])
       try {
-        removeTreeSync(dir);
+        await removeDirs(dir);
       } catch {}
   });
 

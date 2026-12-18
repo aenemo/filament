@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mockTimers } from "./helpers/clock.js";
 import { eventCallback, flowEvent, inputEvent, turnEvent } from "../src/core/mcp-events.js";
 import { createEventJournal } from "../src/services/mcp-event-journal.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const projectId = "42c0ffee1234";
 const chatId = "abcd1234";
@@ -28,9 +28,9 @@ function fixture(t, capacity = 10, retentionMs = 10000) {
     audience: (id) => state.visible ? { chatId: id, projectId: state.projectId, child: state.child } : null,
   });
   let journal = open();
-  t.after(() => {
+  t.after(async () => {
     journal.close();
-    removeTreeSync(dir);
+    await removeDirs(dir);
   });
   const scope = { projectId, chatId: null, events: names, expiresAt: start + 100000 };
   return {

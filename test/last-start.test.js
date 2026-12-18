@@ -10,15 +10,15 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive } from "../src/services/memory/archive.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-last-start-"));
 let clock = 1_758_000_000_000;
 /** The archive, its turns begun as memory begins them (beginTurn's JSDoc names no message). @type {any} */
 const a = new Archive({ file: join(dir, "a.db"), now: () => (clock += 1000) });
-after(() => {
+after(async () => {
   a.close();
-  removeTreeSync(dir);
+  await removeDirs(dir);
 });
 const user = (/** @type {string} */ text) => ({ role: "user", content: [{ type: "text", text }] });
 

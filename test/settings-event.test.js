@@ -9,9 +9,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
-import { until, readEvents } from "./helpers/wait.js";
+import { until, readEvents, removeDirs } from "./helpers/wait.js";
 import { settingsFollower } from "../src/ui/harness/live-topic.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
 
 describe("the page's follower", () => {
   // (fails before: n/a — new)
@@ -77,7 +76,7 @@ describe("the server says it on the events feed", () => {
   after(async () => {
     await shim.stop();
     await up.close();
-    removeTreeSync(root);
+    await removeDirs(root);
   });
 
   // (fails before: yes — no settings message ever reached the feed)

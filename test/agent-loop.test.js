@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join, parse } from "node:path";
 import { startApp, fakeUpstream, anthropicReply, parseSse } from "./helpers/app.js";
 import { textOpen, textDelta } from "./helpers/sse.js";
-import { until } from "./helpers/wait.js";
+import { until, removeDirs } from "./helpers/wait.js";
 import { PROMPT_VERSION, systemPromptFor, PROMPT } from "../src/app/agent/prompt.js";
 import { RUN_EVENT_TYPE_LIST } from "../src/services/runs.js";
 import { argSummary, toolSetFor } from "../src/app/agent/tools.js";
@@ -141,8 +141,8 @@ describe("the agent loop", () => {
   after(async () => {
     await shim.stop();
     await up.close();
-    removeTreeSync(root);
-    removeTreeSync(outside);
+    await removeDirs(root);
+    await removeDirs(outside);
   });
   const H = (extra = {}) => ({ "x-filament-cwd": root, "x-session-id": `s-${Math.random().toString(36).slice(2, 8)}`, ...extra });
   const ask = (body, headers = H()) => shim.house("/v1/messages", { model: "agent/brain-model", max_tokens: 400, stream: false, ...body }, headers);
@@ -2153,7 +2153,7 @@ describe("the agent loop with memory on", () => {
   after(async () => {
     await shim.stop();
     await up.close();
-    removeTreeSync(root);
+    await removeDirs(root);
   });
 
   test("memory tools ride every tick, scoped to the developer's own session; the ticks archive nothing and open no session of their own", async () => {
@@ -2396,7 +2396,7 @@ describe("the agent loop on a native session (HarnessV2 Phase 2)", () => {
     await shim.stop();
     await up.close();
     for (const dir of [firstDataDir, root]) {
-      try { removeTreeSync(dir); } catch {}
+      try { await removeDirs(dir); } catch {}
     }
   });
   const create = async (preset = "plain") => {

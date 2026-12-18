@@ -7,7 +7,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Archive, SCHEMA_VERSION } from "../src/services/memory/archive.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-feed-"));
 let seq = 0;
@@ -22,9 +22,9 @@ const open = (o = {}) => {
   opened.push(a);
   return a;
 };
-after(() => {
+after(async () => {
   for (const a of opened) a.close();
-  removeTreeSync(dir);
+  await removeDirs(dir);
 });
 
 /** The feed's rows after `after`. @param {Archive} a @param {number} [after] */

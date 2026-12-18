@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createPluginPlaces } from "../src/app/plugin-places.js";
 import { Archive } from "../src/services/memory/archive.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 /**
  * Your defaults with a@m on and its hooks running; Work, a Space of yours (p1), shows api; lone stands alone; old is
@@ -116,9 +116,9 @@ test("turned on with its hooks unsaid, the hooks that run there stay; on: null t
 test("the archive's projects with their own layers in one read, newest first, archived said", () => {
   const dir = mkdtempSync(join(tmpdir(), "filament-place-grid-"));
   const a = new Archive({ file: join(dir, "a.db") });
-  after(() => {
+  after(async () => {
     a.close();
-    removeTreeSync(dir);
+    await removeDirs(dir);
   });
   const one = a.ensureProject(join(dir, "one"));
   const two = a.ensureProject(join(dir, "two"), { name: "Two" });

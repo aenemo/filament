@@ -12,7 +12,7 @@ import { Archive, firstLineTitle } from "../src/services/memory/archive.js";
 import { firstMessageName } from "../src/ui/harness/lib/labels.js";
 import { sessionStartBody } from "../src/ui/harness/session-start.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const user = (/** @type {string} */ text) => ({ role: "user", content: [{ type: "text", text }] });
 
@@ -26,9 +26,9 @@ describe("the archive: a command's turn labels and names nothing", () => {
     opened.push(a);
     return a;
   };
-  after(() => {
+  after(async () => {
     for (const a of opened) a.close();
-    removeTreeSync(dir);
+    await removeDirs(dir);
   });
 
   test("the preview and the first user text come from the first message that reached the model", () => {
@@ -112,7 +112,7 @@ describe("end to end: /set first, then a message", () => {
   after(async () => {
     await shim.stop();
     await up.close();
-    removeTreeSync(root);
+    await removeDirs(root);
   });
   /** @param {any} body */
   const create = async (body) => {

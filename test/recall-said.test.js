@@ -14,8 +14,7 @@ import { backAfterSummary, handoverFor } from "../src/app/sessions/reattach.js";
 import { resolveSettings } from "../src/services/session-settings.js";
 import { envelopeAnswer, openedText } from "../src/app/agent/envelopes.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
-import { gate, until } from "./helpers/wait.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { gate, until, removeDirs } from "./helpers/wait.js";
 
 const SENDER = 'the chat "Ops" (c_ops)';
 /** A letter that asked no reply, opened as the agent's envelope tool gives it. @param {string} id */
@@ -153,7 +152,7 @@ describe("a fold of the loop's, read back in a later turn", () => {
     await up?.close();
     for (const dir of [shim?.dataDir, root]) {
       try {
-        if (dir) removeTreeSync(dir);
+        if (dir) await removeDirs(dir);
       } catch {}
     }
   });

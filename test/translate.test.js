@@ -9,7 +9,7 @@ import { defaultConfig } from "../src/config.js";
 import { DEFAULT_OUTPUT_TOKENS } from "../src/core/tokens.js";
 import { openaiToAnthropicRequest, anthropicToOpenaiRequest, anthropicToOpenaiResponse, openaiToAnthropicResponse, createAnthropicToOpenaiStream, createOpenaiToAnthropicStream } from "../src/translate.js";
 import { jsonToSse, sseToJson } from "../src/core/wire/sse.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 test("an OpenAI message or delta refusal wins over partial text and a normal finish", () => {
   const json = { choices: [{ index: 0, message: { content: "partial", refusal: "declined" }, finish_reason: "stop" }], usage: { completion_tokens: 37 } };
@@ -239,7 +239,7 @@ before(async () => {
   writeFileSync(join(dataDir, "config.json"), JSON.stringify(cfg));
   app = createApp({ dataDir, overrides: { port: 0 } }); port = (await app.start()).port;
 });
-after(async () => { await app.stop(); fakeA.close(); fakeO.close(); removeTreeSync(dataDir); });
+after(async () => { await app.stop(); fakeA.close(); fakeO.close(); await removeDirs(dataDir); });
 const H = { "content-type": "application/json", authorization: "Bearer k" };
 
 test("OpenAI-format client reaches the Anthropic upstream: streamed tool call comes back as OpenAI chunks", async () => {

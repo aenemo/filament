@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { FAKE_ACP_AGENT, anthropicReply, fakeUpstream, startApp } from "./helpers/app.js";
 import { PROMPT } from "../src/app/agent/prompt.js";
 import { NODE } from "./helpers/runtime.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 /** Three tiny pictures, told apart by their bytes. */
 const P1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
@@ -51,7 +51,7 @@ describe("attach on Filament's loop", () => {
   after(async () => {
     await shim.stop();
     await up.close();
-    for (const dir of [shim.dataDir, root]) removeTreeSync(dir);
+    for (const dir of [shim.dataDir, root]) await removeDirs(dir);
   });
 
   // (fails before: yes — no picture of the person's reached a sub-agent, and attach was no field of the agent tool)
@@ -232,7 +232,7 @@ describe("attach on a coding agent's chat", () => {
   after(async () => {
     await shim.stop();
     await up.close();
-    for (const dir of [folder, logs, shim.dataDir]) removeTreeSync(dir);
+    for (const dir of [folder, logs, shim.dataDir]) await removeDirs(dir);
   });
   const lines = (/** @type {string} */ file) => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
 

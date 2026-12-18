@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { Archive } from "../src/services/memory/archive.js";
 import { chainKeyForConversationId, messageHash, reattachBlocks } from "../src/services/memory/brain.js";
 import { startApp, fakeUpstream } from "./helpers/app.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-fork-"));
 let seq = 0;
@@ -22,9 +22,9 @@ const open = () => {
   opened.push(a);
   return a;
 };
-after(() => {
+after(async () => {
   for (const a of opened) a.close();
-  removeTreeSync(dir);
+  await removeDirs(dir);
 });
 
 const user = (text) => ({ role: "user", content: [{ type: "text", text }] });

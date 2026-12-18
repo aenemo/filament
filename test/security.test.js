@@ -14,6 +14,7 @@ import { FAKE_ACP_AGENT } from "./helpers/app.js";
 import { redactHeaders } from "../src/core/redact.js";
 import { NODE } from "./helpers/runtime.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 let app, port, dataDir;
 before(async () => {
@@ -23,7 +24,7 @@ before(async () => {
   writeFileSync(join(dataDir, "config.json"), JSON.stringify(cfg));
   app = createApp({ dataDir, overrides: { port: 0 } }); port = (await app.start()).port;
 });
-after(async () => { await app.stop(); removeTreeSync(dataDir); });
+after(async () => { await app.stop(); await removeDirs(dataDir); });
 
 test("cross-origin mutating admin requests are refused; same-origin and origin-less (scripts) are allowed", async () => {
   const st = await (await fetch(`http://127.0.0.1:${port}/api/state`)).json();

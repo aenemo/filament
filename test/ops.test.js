@@ -14,6 +14,7 @@ import { schemaAsJson } from "../src/schema.js";
 import { createApp } from "../src/server.js";
 import { defaultConfig } from "../src/config.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 // ---------------------------------------------------------------- the log itself
 
@@ -133,7 +134,7 @@ before(async () => {
   app = createApp({ dataDir, overrides: { port: 0 } });
   port = (await app.start()).port;
 });
-after(async () => { await app.stop(); removeTreeSync(dataDir); });
+after(async () => { await app.stop(); await removeDirs(dataDir); });
 
 const H = { "content-type": "application/json", "x-api-key": "k" };
 const getOps = async (qs = "") => (await (await fetch(`http://127.0.0.1:${port}/api/ops?${qs}`, { headers: H })).json());

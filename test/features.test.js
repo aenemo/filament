@@ -13,7 +13,7 @@ import { featureBoard } from "../src/app/features.js";
 import { SECTIONS } from "../src/ui/harness/settings/page.js";
 import { sideOf, totalsOf } from "../src/app/sessions/replay-compare.js";
 import { RUN_EVENT_TYPE_LIST } from "../src/services/runs.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 describe("featureBoard — pure", () => {
   const cfg = {
@@ -136,7 +136,7 @@ describe("replay-compare — end to end", () => {
     await shim.stop();
     await up.close();
     for (const dir of [shim.dataDir, root]) {
-      try { removeTreeSync(dir); } catch {}
+      try { await removeDirs(dir); } catch {}
     }
   });
   /** @param {Record<string, any>} [settings] */

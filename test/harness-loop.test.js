@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { fakeUpstream, anthropicReply, startApp, FAKE_ACP_AGENT } from "./helpers/app.js";
 import { shownName } from "../src/ui/harness/composer/model.js";
 import { NODE } from "./helpers/runtime.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 /** @type {string} */ let root;
 /** @type {any} */ let up;
@@ -46,7 +46,7 @@ after(async () => {
   await up.close();
   for (const dir of [shim.dataDir, root]) {
     try {
-      removeTreeSync(dir);
+      await removeDirs(dir);
     } catch {}
   }
 });

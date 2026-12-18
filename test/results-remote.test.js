@@ -12,7 +12,7 @@ import { keepFromAgents } from "../src/adapters/tools/fs-fence.js";
 import { FILAMENT_FOLDER_WORDS, createAgentPermits } from "../src/app/agent-permits.js";
 import { createResultStore } from "../src/app/result-store.js";
 import { filedParts } from "../src/app/served-answer.js";
-import { removeTreeSync } from "../src/files/remove-tree.js";
+import { removeDirs } from "./helpers/wait.js";
 
 /** The chat's conversation, as Filament's door names it, and another's. */
 const KEY = "turn:t1";
@@ -35,10 +35,10 @@ before(() => {
   unkeep = keepFromAgents(data);
   store = createResultStore({ dir: join(data, "results"), sweepEveryMs: null });
 });
-after(() => {
+after(async () => {
   store.close();
   unkeep();
-  removeTreeSync(top);
+  await removeDirs(top);
 });
 
 /** A read of `path`. @param {string} path */
