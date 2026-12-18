@@ -157,6 +157,7 @@
  *   lastUsedOf?: (upstreamId: string) => number,
  *   holds?: (where: AgentChat) => boolean,
  *   record?: (where: AgentChat) => { session: string, folder: string, partial: boolean } | null,
+ *   session?: (where: AgentChat) => string | null,
  *   summarizes?: (where: AgentChat) => "fork" | "session" | null,
  *   summarize?: (o: AgentChat & { instruction: string, signal?: AbortSignal | null }) => Promise<AgentSummary>,
  *   compacts?: (where: AgentChat) => "fork" | "session" | null,

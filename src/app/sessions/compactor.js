@@ -58,8 +58,14 @@ const triggerWords = (trigger) => (trigger === "line" ? "at the compaction line"
  */
 export const FORK_MIN_TOKENS = 2048;
 
-/** The instruction a fork of the session's own warm request gets, as its newest user text: the summary's shape. */
-export const FORK_SUMMARY_INSTRUCTION = `[Filament: this conversation has reached its compaction line. Write its compaction summary now: a later model continues the work from your summary alone, in place of everything above — the summary an earlier compaction left at the start included.\n\n${SUMMARY_SHAPE}\n\nDo not call tools. Return only the <summary> block.]`;
+/**
+ * The instruction a fork of the session's own warm request gets, as its newest user text: the summary's shape, and the
+ * room the side it is written for has for it (`budget`, tokens), where that is said.
+ * @param {number | null} [budget]
+ */
+export const forkSummaryInstruction = (budget = null) =>
+  `[Filament: this conversation has reached its compaction line. Write its compaction summary now: a later model continues the work from your summary alone, in place of everything above — the summary an earlier compaction left at the start included.\n\n${SUMMARY_SHAPE}\n\n${budget ? `Keep it within about ${budget.toLocaleString("en-US")} tokens: the model it is for has room for that much. ` : ""}Do not call tools. Return only the <summary> block.]`;
+export const FORK_SUMMARY_INSTRUCTION = forkSummaryInstruction();
 export const EARLIER_FORK_INSTRUCTION = `[Filament: summarize only the completed turns, including any previous summary. The user message immediately above this instruction is being worked on now. Exclude it entirely, including from the list of messages and next steps. Use only the history before it.\n\n${HISTORY_SHAPE}\n\nDo not call tools. Return only the <summary> block.]`;
 
 /** What a fork's summary costs beyond the cached conversation: the instruction itself, written once. */
@@ -104,7 +110,10 @@ export function foldedTurnsWeight(perTurn) {
  * @typedef {{ cache: CacheState, write: (signal: AbortSignal | null) => Promise<{ text: string } | { error: string } | null> }} LiveSummary
  * @typedef {{ model: string, fork: boolean, why: string, cost: number | null, listCost: number | null, agent?: true }} Writer
  * @typedef {{ cost: number | null, listCost: number | null }} Priced
- * @typedef {{ model: string, write: (instruction: string, signal: AbortSignal | null) => Promise<import("../../core/ports.js").AgentSummary> }} SelfWriter
+ * @typedef {{ model: string, write: (instruction: string, signal: AbortSignal | null) => Promise<import("../../core/ports.js").AgentSummary>,
+ *   sealed?: import("./compaction.js").Pointed | null, budget?: number | null }} SelfWriter
+ *   `sealed`: what the copy's head, a pointer, left out, which the writer's session holds (the lead's reply to
+ *   lt_bdb559f7): its summary stands for those turns too. `budget`: the tokens the side it is written for has room for.
  */
 /**
  * Where a running compaction is, said as it moves (HarnessV3-FailurePoints §5.1 item 3): who writes the summary, or
@@ -599,10 +608,12 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
    * session's document and says what the request weighs, per turn too. `root` is the session's folder: what a summary
    * brings back after it is read from there (`backAfter`), with the chain's task graph. `held` is what a coding agent's
    * context holds (HarnessV3-ACP AC5-3): the session is weighed by it, not by the composition, which only seeds the
-   * fresh agent session a compaction starts — what each method's `after` is.
-   * @param {{ chain: any, doc: any, turns: any[], compactions: any[], sessionModel: string, window: number | null, measure: MeasureFn, root?: string | null, held?: number | null, live?: LiveSummary | null }} o
+   * fresh agent session a compaction starts — what each method's `after` is. `sealed`: the summary is the coding agent's,
+   * written in the session that holds what the copy's head, a pointer, left out (the lead's reply to lt_bdb559f7): it
+   * stands for the pointer's turns too and the turns since, none of which there may be, and no lead says any is gone.
+   * @param {{ chain: any, doc: any, turns: any[], compactions: any[], sessionModel: string, window: number | null, measure: MeasureFn, root?: string | null, held?: number | null, live?: LiveSummary | null, sealed?: boolean }} o
    */
-  async function weigh({ chain, doc, turns, compactions, sessionModel, window, measure, root = null, held = null, live = null }) {
+  async function weigh({ chain, doc, turns, compactions, sessionModel, window, measure, root = null, held = null, live = null, sealed = false }) {
     const set = compactionSettingsOf(doc);
     const cfg = config.get();
     const win = Number(window) > 0 ? Number(window) : null;
@@ -644,10 +655,14 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
     const backAfter = (toTurn) =>
       backAfterSummary({ doc, turns, toTurn, head, root, window: win || ASSUMED_WINDOW, graph: chain?.meta?.graph, kept: chain ? graphKept?.(chain.id) ?? null : null, where: chain && graphWhere ? () => graphWhere(chain.id) : null, open: chain ? stillOpen?.lines(chain.id) ?? null : null, owed: Object.keys(chain?.meta?.letters?.asks || {}) });
     const last = inWindow[inWindow.length - 1];
-    // Weighed as `run` writes it: over a pointer, with the line that says its turns are not in the copy (A11).
-    const start = summaryStart(head, fromN);
-    const summaryAfter = last
-      ? (await measure({ turns, compactions: [...compactions, pendingRow(start, last.n, filler(summaryOut), backAfter(last.n).text)] })).sent
+    // Weighed as `run` writes it: over a pointer, with the line that says its turns are not in the copy (A11) — but by
+    // the session that holds them, from where the pointer starts, through the turns since or none.
+    const holds = sealed && isPointer(head);
+    const plain = summaryStart(head, fromN);
+    const start = holds ? { fromTurn: headFrom(head), pointed: null } : plain;
+    const toN = last ? last.n : holds ? Number(head.to_turn) : null;
+    const summaryAfter = toN != null
+      ? (await measure({ turns, compactions: [...compactions, pendingRow(start, toN, filler(summaryOut), backAfter(toN).text)] })).sent
       : cur.sent;
 
     const cache = live ? live.cache : /** @type {CacheState} */ (subagents?.cacheOf?.(chain.id) || null);
@@ -693,11 +708,12 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
      * @param {{ model: string, fork: boolean, agent?: true } | null} w @param {string | null | undefined} error
      */
     const summaryBy = (w, error) => {
-      if (!inWindow.length) return { after: cur.sent, exact: false, headTurns: 0, model: w?.model || null, fork: false, reads: null, slices: 0, cost: null, listCost: null, possible: false, why: "no finished turn to summarize" };
-      if (!w) return { after: summaryAfter, exact: false, headTurns: inWindow.length, model: null, fork: false, reads: null, slices: 0, cost: null, listCost: null, possible: false, why: error || "no model to summarize with", status: 400 };
+      if (!inWindow.length && !holds) return { after: cur.sent, exact: false, headTurns: 0, model: w?.model || null, fork: false, reads: null, slices: 0, cost: null, listCost: null, possible: false, why: "no finished turn to summarize" };
+      if (!w) return { after: summaryAfter, exact: false, headTurns: inWindow.length, summaryTokens: summaryOut, model: null, fork: false, reads: null, slices: 0, cost: null, listCost: null, possible: false, why: error || "no model to summarize with", status: 400 };
       const r = readingOf(w, isSide(w));
       const by = { model: w.model, ...(w.agent ? { agentWriter: true } : {}) };
-      if (r.reads === "instant")
+      // The session that holds a pointer's turns writes them whatever its reading: never the fold (`holds`).
+      if (r.reads === "instant" && !holds)
         return { after: foldAfter, exact: !agentCopy, headTurns: inWindow.length, turns: foldTargets.length, earlier: foldedTurns, ...by, fork: false, reads: r.reads, transcriptTokens: source.fold().tokens, slices: 0, sliceBudget: r.sliceBudget, calls: 0, cost: 0, listCost: 0, aboutMs: null, possible: true };
       const priced = w.fork ? pricedOf(cfg, w.model, { cacheRead: r.tokens, cacheWrite: FORK_INSTRUCTION_TOKENS, output }) : pricedOf(cfg, w.model, { input: r.tokens, output });
       return {
@@ -788,6 +804,12 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
         writer: writers.chosen,
         lead,
         head,
+        // Where the summary's row starts, what a pointer under it left out, and the turn it ends with (`holds`); `plain`,
+        // the same for a writer that is not the session holding the pointer's turns.
+        start,
+        toTurn: toN,
+        holds,
+        plain: { start: plain, toTurn: last ? last.n : null },
         folded: agentCopy,
         backAfter,
       },
@@ -862,11 +884,12 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
 
   /**
    * The summary a coding agent writes of its own session (HarnessV3-ACP AC5-4: Self), asked as a fork of Filament's
-   * warm request is (`FORK_SUMMARY_INSTRUCTION`): the agent's analysis dropped, as every summary's is.
+   * warm request is (`forkSummaryInstruction`), within the room the side it is for has (`budget`): the agent's analysis
+   * dropped, as every summary's is.
    * @param {SelfWriter} self @param {AbortSignal | null} signal
    */
   async function selfSummary(self, signal) {
-    const r = await self.write(FORK_SUMMARY_INSTRUCTION, signal);
+    const r = await self.write(forkSummaryInstruction(self.budget ?? null), signal);
     return { text: summaryOfReply(r.text), how: r.how === "fork" ? "agent-fork" : "agent", model: self.model, usage: r.usage };
   }
 
@@ -896,14 +919,15 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
   async function run({ chain, doc, turns, compactions, sessionModel, window, measure, trigger, method = null, signal = null, fallback = false, skip = null, guard = null, transfer = null, root = null, held = null, live = null, inTurn = !!live, orFold = false, self = null, selfOnly = false, job = null, onStep = null }) {
     // What the folder holds, read while the summary is written: the block after it says it.
     const reading = stillOpen?.refresh?.(chain.id) ?? null;
-    const { plan: p, work } = await weigh({ chain, doc, turns, compactions, sessionModel, window, measure, root, held, live });
+    const { plan: p, work } = await weigh({ chain, doc, turns, compactions, sessionModel, window, measure, root, held, live, sealed: !!self?.sealed });
     const asked = self ? "summary" : method || p.method;
     if (!COMPACTION_METHODS.includes(asked)) return { ok: false, method: null, status: 400, error: `"${asked}" is not a compaction method` };
     let m = /** @type {Method} */ (asked);
     /** @type {any} */
     let est = p.methods[m];
-    // The agent is the writer the summary lacks: only nothing to summarize stops it.
-    const selfCan = !!self && (est.possible || est.status === 400);
+    // The agent is the writer the summary lacks: only nothing to summarize stops it — and its session holds the turns a
+    // pointer at the copy's head left out, a turn since or none (`holds`).
+    const selfCan = !!self && (est.possible || est.status === 400 || work.holds);
     const folds = !self && (orFold || p.writers.refused) && m !== "fold" && !est.possible && est.status === 400 && p.methods.fold.possible;
     if (folds) {
       m = "fold";
@@ -988,9 +1012,10 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
     try {
       if (self) onStep?.({ message: `${self.model} writes the summary of its own session` });
       const first = self ? selfSummary(self, writing) : readWith(/** @type {Writer} */ (writer));
+      // With no turn since the pointer the holding session has, no other writer has anything to stand for.
       w = await first.catch(e => afterSummaryRefusal(e, {
         cfg: config.get(), doc, memory, model: self?.model || /** @type {Writer} */ (writer).model,
-        signal: writing, pinned: selfOnly || !!transfer, costOfRequest, declinedWriters: decisions(chain.id).all(),
+        signal: writing, pinned: selfOnly || !!transfer || (work.holds && !list.length), costOfRequest, declinedWriters: decisions(chain.id).all(),
       }, model => readWith({ model, fork: false, why: "after refusal", cost: null, listCost: null })));
       if (w.refusal) {
         failedCall.refusal = w.refusal;
@@ -1005,15 +1030,17 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
         failedCall.refusal = { ...e.refusal, cost: cost ?? (requestId ? costOfRequest(requestId) : null) };
       }
       const failed = `${who} failed: ${String(e.message || e).slice(0, 200)}`;
-      log("warn", `sessions: ${chain.id} compaction of turns ${p.fromTurn}–${list[list.length - 1].n} failed: ${e.message}`);
+      log("warn", `sessions: ${chain.id} compaction of turns ${work.start.fromTurn}–${work.toTurn} failed: ${e.message}`);
       const fold = fallback || (failedCall.refusal && !selfOnly && !transfer);
       return (fold && (await foldInstead(` (${failed}, so folding made the room; it calls no model)`))) || { ok: false, method: m, status: 502, error: failed, ...failedCall };
     }
-    const head = work.head;
-    // Over a pointer, the summary stands for the turns from its cut on, and keeps what the pointer stood for (A11).
-    const start = summaryStart(head, p.fromTurn);
+    // Over a pointer, the summary stands for the turns from its cut on, and keeps what the pointer stood for (A11) — but
+    // the agent's, written in the session that holds those turns, stands for them too (`holds`). A writer that took over
+    // after the agent refused read only the turns since.
+    const holds = work.holds && (w.how === "agent" || w.how === "agent-fork");
+    const { start } = holds ? work : work.plain;
     const { fromTurn, pointed } = start;
-    const toTurn = list[list.length - 1].n;
+    const toTurn = /** @type {number} */ (holds ? work.toTurn : work.plain.toTurn);
     const landing = !!w.text && !signal?.aborted && !skip?.aborted;
     // Read now, not when it was weighed: the summary took its time, and the files are what the disk holds when it lands.
     // What the folder holds, as its read came in — waited for a little where it is still under way.
@@ -1039,8 +1066,10 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
     // than a summary of them. Room is what was asked for, so it is not written — a turn that waits on it folds instead,
     // where folding makes room — and the answer says so by its figures; the way's line said it would, before. What the
     // session holds now is its measure: Filament's composition, or what a coding agent's context holds, the room its
-    // fresh start from the copy makes.
-    if (weighed != null && weighed >= p.now) {
+    // fresh start from the copy makes. Not one for a move by the session that holds what the copy's pointer left out
+    // (`holds`): over the pointer's line, which weighs next to nothing, any summary is bigger, and it is written for
+    // those turns, within the room the side it is for has (`budget`, the lead's reply to lt_bdb559f7).
+    if (weighed != null && weighed >= p.now && !(holds && self?.budget != null)) {
       const bigger = `${who} wrote a summary that leaves the chat no smaller — ≈${weighed.toLocaleString()} tokens with it, ≈${p.now.toLocaleString()} as it is — so nothing was written`;
       return (fallback && (await foldInstead(` (${bigger}; folding calls no model)`))) || { ok: false, method: m, status: 409, error: bigger };
     }
@@ -1062,7 +1091,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
             : w.how === "agent"
               ? `${w.model}, the agent itself, in its session`
               : w.model;
-    const read = w.folded ? ", from the turns with their tool calls folded (too big whole for one call)" : "";
+    const read = w.folded ? ", from the turns with their tool calls folded (too big whole for one call)" : holds ? ", the turns its own compaction handed no summary of among them" : "";
     const note = `compaction: ${spanWords(fromTurn, toTurn)} summarized ${words} by ${how}${read}${why}${learningWords(learning)}${failedCall.refusal ? `. ${failedCall.refusal.message}` : ""}`;
     // What an agent's summary cost, as it counted it (AC5-4): an op's detail keeps flat figures only.
     const u = w.usage;

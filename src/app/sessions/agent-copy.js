@@ -227,17 +227,18 @@ const unshownWhy = (shown, n) =>
  * compacted in the marked turn holding the chat whole (`thread`: Codex's rollout, `threadAsk`; the lead's X12 D1) — the
  * turns' records alone cannot say the session is the one that compacted: no turn names its session. In doubt, nothing
  * is adopted. While a turn from the marked one on runs, nothing is decided (`wait`: that turn's id), nor while the
- * record is read (`reads`), nor where it could not be read this time (`unread`: why).
+ * record is read (`reads`), nor where it could not be read this time (`unread`: why). The row names the session it
+ * holds (`session`: the bridge's id of it), as a turn's end names its own.
  * @param {{ archive: any, chainId: string, turns: readonly any[], compactions: readonly any[], bootAt: number, sure: (upstream: string) => boolean,
  *   moved: (n: number) => boolean, holds: (upstream: string) => boolean | null, thread: (upstream: string, ask: ThreadAsk) => ThreadShows | { why: string, again?: true } | null,
- *   blockAfter?: Parameters<typeof followOwnCompaction>[0]["blockAfter"] }} o
+ *   session?: ((upstream: string) => string | null) | null, blockAfter?: Parameters<typeof followOwnCompaction>[0]["blockAfter"] }} o
  *   `turns`: the chat's every turn, as the archive keeps them; `compactions`: those in force; `bootAt`: when this
  *   Filament started; `thread`: what the record of the session the bridge keeps shows of what the mark asks
  *   (`readThread`), why it shows nothing, or null while it is read
  * @returns {{ turn: number, adopted: true, row: number } | { turn: number, adopted: false, why: string } | { turn: number, wait: number } | { turn: number, reads: true } | { turn: number, unread: string } | null}
  *   what was decided, for the chat to keep, or what it waits for; null where no such mark stands
  */
-export function adoptOwnMark({ archive, chainId, turns, compactions, bootAt, sure, moved, holds, thread, blockAfter = null }) {
+export function adoptOwnMark({ archive, chainId, turns, compactions, bootAt, sure, moved, holds, thread, session = null, blockAfter = null }) {
   const k = markUnkept(turns);
   if (!k) return null;
   const turn = Number(k.n);
@@ -256,7 +257,7 @@ export function adoptOwnMark({ archive, chainId, turns, compactions, bootAt, sur
   const why = "why" in shown ? shown.why : unshownWhy(shown, turn);
   if (why) return { turn, adopted: false, why };
   const mark = k.meta.ownCompaction;
-  const row = followOwnCompaction({ archive, chainId, turnId: k.turnId, by: String(mark.by || "The agent"), upstream: since.upstream, model: k.meta?.facts?.model || null, pointer: true, compacted: { summary: "", cutAfter: null }, blockAfter });
+  const row = followOwnCompaction({ archive, chainId, turnId: k.turnId, by: String(mark.by || "The agent"), upstream: since.upstream, model: k.meta?.facts?.model || null, pointer: true, session: session?.(since.upstream) ?? null, compacted: { summary: "", cutAfter: null }, blockAfter });
   return row ? { turn, adopted: true, row: row.id } : { turn, adopted: false, why: `turn ${turn} is no longer in the archive` };
 }
 

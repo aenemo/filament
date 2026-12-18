@@ -49,6 +49,17 @@ export function createAgentSelf({ config, destination }) {
       return c?.bridge.record ? c.bridge.record(c.where) : null;
     },
     /**
+     * The id of the session the agent's bridge keeps for the chat, the one its next turn goes on in: what a row of the
+     * agent's own compaction names (`detail.session`), where it was made in that session. Null where it keeps none, or
+     * nothing can say.
+     * @param {AgentSessionRef} o
+     * @returns {string | null}
+     */
+    session(o) {
+      const c = chatOf(o);
+      return c?.bridge.session ? c.bridge.session(c.where) : null;
+    },
+    /**
      * Let go of the session the agent's bridge keeps for the chat, as `/new` does (commands/acp.js): the chat's next
      * turn starts a new one from Filament's copy of the chat. After a rewind of turns the session holds (rewind.js).
      * @param {AgentSessionRef} o

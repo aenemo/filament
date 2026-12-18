@@ -1791,6 +1791,15 @@ export class CursorSdkBridge extends TurnBridge {
     return !!conv && (!conv.fresh || !!conv.heard?.length) && moveFor(conv, where.base ?? null).move !== "fresh";
   }
   /**
+   * The id of the agent a harness chat's next turn goes on in (`holds`), as its turns' facts name it: the one a
+   * compaction of Cursor's own was made in, where that row names it (the lead's reply to lt_bdb559f7). Null where the
+   * bridge keeps none.
+   * @param {import("../../core/ports.js").AgentChat} where
+   */
+  session(where) {
+    return this.holds(where) ? String(this.convs.get(this.#chatKey(where))?.agentId || "") || null : null;
+  }
+  /**
    * How Cursor can write Filament's summary of a harness chat (HarnessV3-ACP AC5-4): in the chat's agent itself, as
    * Filament holds it or resumes it (`closed`) — the SDK forks none — which stays behind for Undo. Null with no such
    * agent, or one the chat's next turn leaves (`base`: an undo, or a compaction since, the bug report's L28), or one

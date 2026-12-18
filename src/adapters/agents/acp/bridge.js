@@ -4197,6 +4197,15 @@ export class AcpBridge extends TurnBridge {
     return !!conv && (!conv.fresh || !!conv.heard?.length) && moveFor(conv, where.base ?? null).move !== "fresh";
   }
   /**
+   * The id of the session a harness chat's next turn goes on in (`holds`), as its turns' facts name it: the one a
+   * compaction of the agent's own was made in, where that row names it (the lead's reply to lt_bdb559f7). Null where the
+   * bridge keeps none.
+   * @param {import("../../../core/ports.js").AgentChat} where
+   */
+  session(where) {
+    return this.holds(where) ? String(this.#goesOn(where)?.sessionId || "") || null : null;
+  }
+  /**
    * The session a harness chat's next turn could go on in, as the bridge keeps it: none where the chat holds none, or
    * where the model's provider refused its last turn there (`refused`), which the next turn lets go.
    * @param {import("../../../core/ports.js").AgentChat} where

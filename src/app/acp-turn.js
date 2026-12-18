@@ -4305,7 +4305,7 @@ export function createAcpTurn(deps) {
           final: kept.final,
           held: agent.held()?.tokens ?? null,
           window: agent.window(),
-          facts: { upstream: String(rec.upstream || upstream.id), model: String(rec.upstreamModel || rec.model || ""), agentSession: !!rec.acp?.sessionId },
+          facts: { upstream: String(rec.upstream || upstream.id), model: String(rec.upstreamModel || rec.model || ""), agentSession: !!rec.acp?.sessionId, session: run.facts?.sessionId ?? null },
           // The newest of them: one that handed none over moves the copy to its cut all the same (`followCompaction`).
           own: kept.left === "unsaid" && kept.cut && !kept.cut.inferred
             ? { by: agentName, model: modelId, pointer: true, compacted: pointedOf(kept.cut) }

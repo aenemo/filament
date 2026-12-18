@@ -392,10 +392,12 @@ export function errorBanner(message, cb = {}) {
  * into the loop, the instant fold Filament can make of its copy first, what it leaves and how many turns it folds.
  * `loop`: the new side is a model Filament calls, which reads the copy as composed (`held` its weight), so the card
  * offers Send as it is and the handoff, `suggested` naming one ("send", "handoff"); `fromAgent` where a coding agent
- * answered last. `pointer`: the copy starts where an agent compacted its own context and handed no summary over.
- * @typedef {{ way: "summary" | "self" | "side", by: string, cache: { state: "warm" | "cold" | "none", idleMs: number, ttlMs: number, leftMs: number } | null }} Handoff
+ * answered last. `pointer`: the copy starts where an agent compacted its own context and handed no summary over;
+ * `sealed`, in words, what that left out, which stays in that agent's session unless the handoff that `holds` it writes
+ * it first.
+ * @typedef {{ way: "summary" | "self" | "side", by: string, cache: { state: "warm" | "cold" | "none", idleMs: number, ttlMs: number, leftMs: number } | null, holds?: true }} Handoff
  * @typedef {{ from: { upstream: string, name: string, model: string | null }, to: { upstream: string, name: string, model: string | null },
- *   account: boolean, sameModel: boolean, resumes?: boolean, compacted: boolean, pointer?: boolean, range?: string, suggested: string, session: string,
+ *   account: boolean, sameModel: boolean, resumes?: boolean, compacted: boolean, pointer?: boolean, range?: string, sealed?: string, suggested: string, session: string,
  *   window: number | null, usable: number | null, maxInput?: number, own: number | null, handoff?: Handoff | null, side?: Handoff | null,
  *   fold?: { after: number, turns: number, instant?: boolean } | null, loop?: boolean,
  *   fromAgent?: boolean, answeredBefore?: boolean, held?: number | null }} SwitchAsk
@@ -1119,7 +1121,7 @@ export function switchChoices(pv, q) {
         {
           id: "send",
           label: "Send as it is",
-          sub: [size, q.pointer ? "every turn since the agent compacted its own context, as it stands" : q.compacted ? "the summary, then every turn since, as it stands" : "every turn as it stands"].filter(Boolean).join(" · "),
+          sub: [size, q.sealed ? `only the turns since; ${q.sealed}` : q.pointer ? "every turn since the agent compacted its own context, as it stands" : q.compacted ? "the summary, then every turn since, as it stands" : "every turn as it stands"].filter(Boolean).join(" · "),
           recommended: first === "send",
           disabled: false,
           title: fits ? "" : "The copy does not fit under the line, so room is made before the message goes",
@@ -1242,14 +1244,15 @@ function sidePickRow(picker) {
 
 /**
  * The handoff as a switch's card lists it (the owner's of 11-08): the model that answered last writes a summary of the
- * chat first — from its cache while it is warm —, and the side switched to starts from it.
+ * chat first — from its cache while it is warm —, and the side switched to starts from it. One whose session holds what
+ * the copy's pointer left out (`holds`) writes those turns into it too.
  * @param {SwitchAsk} q @param {boolean} first
  * @returns {SwitchChoice}
  */
 function handoffChoice(q, first) {
   const h = /** @type {Handoff} */ (q.handoff);
   const c = h.cache;
-  const cache = c?.state === "warm" ? `from its warm cache, ${spanWords(c.leftMs)} left` : c?.state === "cold" ? "its cache is cold: it reads the chat again" : "";
+  const cache = h.holds ? "the turns only its session holds among them" : c?.state === "warm" ? `from its warm cache, ${spanWords(c.leftMs)} left` : c?.state === "cold" ? "its cache is cold: it reads the chat again" : "";
   return {
     id: "handoff",
     label: `Summary by ${writerNamed(h)} first`,

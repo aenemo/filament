@@ -9,10 +9,10 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { FIXTURES, FAKE_ACP_AGENT, startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { removeDirs, until } from "./helpers/wait.js";
-import { ownRangeWords, pointedLine, pointerLeadOf, pointerLine } from "../src/core/pointer.js";
+import { ownCompactionKey, ownRangeWords, pointedLine, pointerLeadOf, pointerLine, sealedWords } from "../src/core/pointer.js";
 import { resumeWords } from "../src/app/sessions/cache-clock.js";
 import { switchWords } from "../src/app/sessions/switch-question.js";
 import { askFacts, askOf } from "../src/ui/harness/conversation/interaction.js";
@@ -119,6 +119,24 @@ describe("the pointer's words and what reads it", () => {
     assert.equal(pointedLine({ by: "Codex", from: 1, to: 0, during: 1 }), "[Before it, the work of turn 1 up to then is not in this copy: Codex compacted its own context during turn 1 and handed Filament no summary.]");
     const kept = { method: "summary", from_turn: 1, to_turn: 3, text: "S", detail: { pointed: { by: "Codex", from: 1, to: 0 } } };
     assert.deepEqual([summaryStart(kept, 1).pointed, leadOf(kept).includes("Of the turns")], [null, false], "a row kept before the fix, of a pointer that left nothing out, says nothing of it");
+  });
+
+  // (fails before: yes — the lead's reply to lt_bdb559f7: a move that carried the pointer never said its turns stay in the
+  // agent's session, nor did a card whose handoff would write them)
+  test("pmove: what a move that carries the pointer leaves sealed, in words: the card's, with and without the summary that holds it", () => {
+    assert.equal(sealedWords({ by: "Codex", from: 1, to: 7 }), "turns 1–7 stay sealed in Codex's session and can only be recalled");
+    assert.equal(sealedWords({ by: "Codex", from: 1, to: 7, during: 8 }), "turns 1–7 and the work of turn 8 up to then stay sealed in Codex's session and can only be recalled");
+    assert.equal(sealedWords({ by: "Cursor", from: 1, to: 1 }), "turn 1 stays sealed in Cursor's session and can only be recalled");
+    assert.equal(sealedWords({ by: null, from: 1, to: 0, during: 1 }), "the work of turn 1 up to then stays sealed in the agent's session and can only be recalled");
+    assert.equal(sealedWords({ by: "Codex", from: 1, to: 0 }), null, "nothing left out");
+    const sealed = sealedWords({ by: "Codex", from: 1, to: 7 });
+    const q = /** @type {any} */ ({ from: { upstream: "cx", name: "Codex", model: null }, to: { upstream: "agent-loop", name: "m-1", model: "m-1" }, account: false, sameModel: false, resumes: false, loop: true, fromAgent: true, compacted: true, pointer: true, sealed, suggested: "handoff", session: "fold", window: 200_000, usable: 170_000, own: null, held: 900 });
+    const holds = { way: "self", by: "Codex", cache: null, holds: true };
+    assert.match(switchWords({ ...q, handoff: holds }), /\. Codex can write a summary of it first, the turns only its session holds among them, for m-1 to start from\. Without it, m-1 reads only the turns since: turns 1–7 stay sealed in Codex's session and can only be recalled\.$/);
+    assert.match(switchWords({ ...q, handoff: null }), /\. m-1 reads only the turns since: turns 1–7 stay sealed in Codex's session and can only be recalled\. Nothing of the chat is cached on m-1 yet\.$/, "rule 5: the move carries the pointer, said once");
+    const into = { ...q, loop: false, to: { upstream: "cc", name: "Claude Code", model: null } };
+    assert.match(switchWords({ ...into, handoff: holds }), /for Claude Code to start from\. Without it, Claude Code reads only the turns since: turns 1–7 stay sealed in Codex's session and can only be recalled\.$/);
+    assert.equal(switchWords({ ...q, sealed: undefined, handoff: null }).includes("sealed"), false);
   });
 
   // (fails before: yes — another agent's session was handed the copy as if it held what the pointer took)
@@ -721,16 +739,19 @@ describe("through the app, on Codex", () => {
           { id: "cc", name: "Claude Code (agent via ACP)", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
           // An agent that says none of its compactions, as Gemini CLI compressed its history.
           { id: "qt", name: "Quiet (agent via ACP)", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
+          { id: "cu", name: "Cursor", type: "cursor-sdk", apiKey: "ck-test", acp: { cwdDefault: projDir, permissions: "allow-all", hints: false } },
           { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true, pricing: { "m-1": { input: 1, output: 1, contextTokens: 200000 } } },
         ];
         cfg.routes = [
           { match: "cx/*", upstream: "cx", upstreamModel: "{1}", enabled: true },
           { match: "cc/*", upstream: "cc", upstreamModel: "{1}", enabled: true },
           { match: "qt/*", upstream: "qt", upstreamModel: "{1}", enabled: true },
+          { match: "cu/*", upstream: "cu", upstreamModel: "{1}", enabled: true },
           { match: "m-1", upstream: "m", upstreamModel: "{model}", enabled: true },
         ];
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
       },
+      overrides: { cursorSdkLoader: () => import(pathToFileURL(join(FIXTURES, "fake-cursor-sdk.mjs")).href) },
     });
   });
   after(async () => {
@@ -835,8 +856,10 @@ describe("through the app, on Codex", () => {
     const card = JSON.parse(await asked.text());
     assert.equal(asked.status, 409, JSON.stringify(card));
     // (changed in the open: the lead's X12 D4 — the card says the range the copy holds, and that the turns before it are
-    // in the archive, where it said "every turn since")
-    assert.match(card.error, /Filament hands it the conversation from its own copy: every turn since its agent compacted its own context, which handed no summary over, in the form you choose below\. Filament's copy holds turns 8–12, since Codex compacted its own context during turn 8; turns 1–7 are in the archive\. /);
+    // in the archive, where it said "every turn since"; then the lead's reply to lt_bdb559f7 — Codex's thread still holds
+    // them, so the card offers its summary first, and says once, in the range's place, what stays sealed without it)
+    assert.match(card.error, /Filament hands it the conversation from its own copy: every turn since its agent compacted its own context, which handed no summary over, in the form you choose below\. The agent's thinking stays behind, and nothing of the chat is cached on Claude Code yet\. Codex can write a summary of it first, the turns only its session holds among them, for Claude Code to start from\. Without it, Claude Code reads only the turns since: turns 1–7 and the work of turn 8 up to then stay sealed in Codex's session and can only be recalled\.$/);
+    assert.deepEqual([card.switchQuestion?.handoff?.way, card.switchQuestion?.handoff?.holds], ["self", true]);
     assert.deepEqual(Object.keys(card.forms || {}).sort(), ["fold", "fold+2", "plain", "words"]);
     for (const [form, f] of Object.entries(card.forms)) assert.ok(f.tokens < 1500, `${form} of the switch question weighs the copy from the cut: ${f.tokens}`);
     // The archive keeps every turn whole: turn 3's words, for recall, search and the page.
@@ -1197,6 +1220,157 @@ describe("through the app, on Codex", () => {
     for (const n of [8, 10]) {
       const [p, ...more] = await forked(n);
       assert.deepEqual([more.length, p?.detail?.pointer, p?.detail?.during, p?.to_turn], [0, true, 8, 7], `at ${n}`);
+    }
+  });
+
+  // The lead's reply to lt_bdb559f7 (P0): a move after an agent's own compaction that handed no summary over. The
+  // session that holds what the pointer left out writes the summary (rule 1), weighed by the side it is for, not by
+  // shrinking (2), standing for the pointer's turns too (3), by the one transfer order (4); where it cannot, the move
+  // carries the pointer and says so once (5).
+  /** The chat's model set to `name`, as the page's picker sets it. @param {string} id @param {string} name */
+  const pick = async (id, name) => {
+    const set = await shim.api(`${at(id)}/settings`, { method: "PATCH", body: { patch: { model: { name } } } });
+    assert.equal(set.status, 200, await set.clone().text());
+  };
+  /** A message as the page sends it, its answer read whole. @param {string} id @param {string} content @param {any} [more] */
+  const send = async (id, content, more = {}) => {
+    const res = await shim.api(`${at(id)}/turns`, { method: "POST", body: { content, stream: false, ...more } });
+    const text = await res.text();
+    return { status: res.status, text, body: /** @type {any} */ (/^\s*\{/.test(text) ? JSON.parse(text) : null) };
+  };
+  /** Codex compacts its own way between turns, handing no summary over: its pointer row, which names its thread. @param {string} id */
+  const ownCompact = async (id) => {
+    const res = await shim.api(`${at(id)}/compact`, { method: "POST", body: { way: "own" } });
+    assert.equal(res.status, 200, await res.clone().text());
+    const head = rows(id).at(-1);
+    assert.ok(head.detail.pointer && head.detail.session, JSON.stringify(head.detail));
+    return head;
+  };
+  /** Settings › Experimental › Ask before a handoff, for one test. @param {boolean} on */
+  const askHandoff = async (on) => {
+    const set = await shim.api("/api/config/fields", { method: "PATCH", body: { set: { "experimental.askHandoff": on } } });
+    assert.equal(set.status, 200, await set.clone().text());
+  };
+  const SEALED_2 = "turns 1–2 stay sealed in Codex's session and can only be recalled";
+  /** The lead a summary of Filament's says over turns `from`–`to`. @param {number} from @param {number} to */
+  const leadOver = (from, to) => `user:[Filament compacted turns ${from}–${to} into the summary below. Carry on from it where the conversation stands, without recapping it.]`;
+
+  // (fails before: yes — the move offered no handoff over an empty window, and the loop read the pointer's line alone:
+  // turns 1–2 were in no copy any reader had)
+  test("pmove 1, Ask on: Codex compacted its own way with no summary and no turn since; the move to the loop's card recommends Codex's summary of the turns only its session holds — pressed, it lands over the pointer for turns 1–2, and the loop's first request opens with it", async () => {
+    const id = await open("cx/gpt-6-astra");
+    for (const w of ["one", "two"]) await say(id, `${w} ${PAD}`);
+    const pointer = await ownCompact(id);
+    const key = ownCompactionKey(pointer);
+    await pick(id, "m-1");
+    const asked = await send(id, "three");
+    assert.equal(asked.status, 409, asked.text);
+    const q = asked.body.switchQuestion;
+    assert.deepEqual([q.handoff?.way, q.handoff?.holds, q.suggested, q.sealed], ["self", true, "handoff", SEALED_2]);
+    assert.match(asked.body.error, /Codex can write a summary of it first, the turns only its session holds among them, for m-1 to start from\. Without it, m-1 reads only the turns since: turns 1–2 stay sealed in Codex's session and can only be recalled\./);
+    const made = await shim.api(`${at(id)}/compact`, { method: "POST", body: { way: "self", by: "last" } });
+    const done = await made.json();
+    assert.equal(made.status, 200, JSON.stringify(done));
+    assert.deepEqual([done.compaction.method, done.compaction.fromTurn, done.compaction.toTurn, done.compaction.detail.pointed], ["summary", 1, 2, undefined]);
+    assert.match(done.note, /turns 1–2 summarized on request by cx\/gpt-6-astra, the agent itself, in a fork of its session, the turns its own compaction handed no summary of among them/);
+    // Asked within the room the loop has for it; written from what only Codex's thread held.
+    assert.match(prompts().at(-1), /Keep it within about [\d,]+ tokens: the model it is for has room for that much\./);
+    // The pointer stays as history, one row of its compaction, as its key tells it (X14a).
+    assert.deepEqual(rows(id).map((/** @type {any} */ c) => [c.id, c.method]), [[pointer.id, "own"], [done.compaction.id, "summary"]]);
+    assert.equal(ownCompactionKey(rows(id)[0]), key);
+    const first = shown((await preview(id, "three")).current.prompt.messages[0]);
+    assert.ok(first.startsWith(`${leadOver(1, 2)}\n`), first);
+    // (The fake thread holds turns 1–2 only inside its own compaction.)
+    assert.match(first, /The thread heard: \[compacted: one and the words around them/);
+    assert.doesNotMatch(first, /not in this copy/, "no lead says the turns are gone");
+    const asked1 = up.received.length;
+    const sent = await send(id, "three", { sendAsIs: true });
+    assert.equal(sent.status, 200, sent.text);
+    const req = up.received.slice(asked1).find((c) => Array.isArray(c.body?.messages));
+    assert.ok(shown(req?.body.messages[0]).startsWith(leadOver(1, 2)), JSON.stringify(req?.body.messages[0]).slice(0, 300));
+  });
+
+  // (fails before: yes — with Ask before a handoff off, nothing was taken: the loop read the pointer's line alone)
+  test("pmove 2, Ask off: the move takes Codex's summary by itself, one paid summary, and says so", async () => {
+    const id = await open("cx/gpt-6-astra");
+    for (const w of ["one", "two"]) await say(id, `${w} ${PAD}`);
+    await ownCompact(id);
+    await pick(id, "m-1");
+    await askHandoff(false);
+    try {
+      const { notes } = await say(id, "three");
+      assert.ok(notes.includes("compose: asked: the switch to m-1 went from a summary by Codex, as its card recommends: Settings › Experimental › Ask before a handoff is off"), notes.join("\n"));
+      assert.ok(!notes.some((n) => n.includes("stay sealed")), notes.join("\n"));
+      assert.deepEqual(rows(id).map((/** @type {any} */ c) => [c.method, c.from_turn, c.to_turn]), [["own", 1, 2], ["summary", 1, 2]]);
+    } finally {
+      await askHandoff(true);
+    }
+  });
+
+  // (fails before: yes — a summary written over the pointer stood for the turns since alone, its lead saying turns 1–2
+  // were not in the copy, though the session that wrote it held them)
+  test("pmove 3: two turns since on the same thread: the summary stands for turns 1–4; a rewind of turn 4 brings the pointer back, and its undo the summary", async () => {
+    const id = await open("cx/gpt-6-astra");
+    for (const w of ["one", "two"]) await say(id, `${w} ${PAD}`);
+    await ownCompact(id);
+    for (const w of ["three", "four"]) await say(id, `${w} ${PAD}`);
+    await pick(id, "m-1");
+    const asked = await send(id, "five");
+    assert.equal(asked.status, 409, asked.text);
+    assert.deepEqual([asked.body.switchQuestion.handoff?.holds, asked.body.switchQuestion.suggested], [true, "handoff"]);
+    const made = await shim.api(`${at(id)}/compact`, { method: "POST", body: { way: "self", by: "last" } });
+    const done = await made.json();
+    assert.equal(made.status, 200, JSON.stringify(done));
+    assert.deepEqual([done.compaction.fromTurn, done.compaction.toTurn, done.compaction.detail.pointed], [1, 4, undefined]);
+    const firstOf = async () => shown((await preview(id, "five")).current.prompt.messages[0]);
+    assert.ok((await firstOf()).startsWith(`${leadOver(1, 4)}\n`), await firstOf());
+    assert.equal((await shim.api(`${at(id)}/rewind`, { method: "POST", body: { turn: 4, what: "conversation" } })).status, 200);
+    assert.ok((await firstOf()).startsWith("user:[Codex compacted its own context and handed Filament no summary: turns 1–2 are not in this copy."), await firstOf());
+    assert.equal((await shim.api(`${at(id)}/rewind/undo`, { method: "POST" })).status, 200);
+    assert.ok((await firstOf()).startsWith(`${leadOver(1, 4)}\n`), await firstOf());
+    // Undo takes the summary away: the pointer is the head again.
+    assert.equal((await shim.api(`${at(id)}/compactions/${done.compaction.id}/undo`, { method: "POST" })).status, 200);
+    assert.ok((await firstOf()).startsWith("user:[Codex compacted its own context and handed Filament no summary: turns 1–2 are not in this copy."), await firstOf());
+  });
+
+  // (fails before: yes — the move said nothing of the turns it left in Codex's session)
+  test("pmove 4: a fresh Codex thread seeded after the pointer holds its line alone: no handoff of those turns; the move carries the pointer and its turn says so once", async () => {
+    const id = await open("cx/gpt-6-astra");
+    for (const w of ["one", "two"]) await say(id, `${w} ${PAD}`);
+    const pointer = await ownCompact(id);
+    await say(id, "/new");
+    const three = await say(id, "three");
+    assert.ok(three.notes.some((n) => /^codex: new Codex thread/.test(n)), three.notes.join("\n"));
+    await pick(id, "m-1");
+    const { notes } = await say(id, "four");
+    // (A turn's record keeps each of its notes twice: `changes` is taken from `priorChanges` as the turn ends.)
+    assert.deepEqual([...new Set(notes.filter((n) => n.includes("stay sealed")))], [`compose: agent: the chat moved from Codex, and no summary was written of what an agent's own compaction left out of Filament's copy: ${SEALED_2}`]);
+    assert.deepEqual(rows(id).map((/** @type {any} */ c) => c.id), [pointer.id], "nothing written over the pointer");
+    const five = await say(id, "five");
+    assert.ok(!five.notes.some((n) => n.includes("stay sealed")), "said once");
+  });
+
+  // (fails before: yes — the same: Cursor's summary failed, and nothing said what the move left behind)
+  test("pmove 5: Cursor compacted with no summary in a turn; its summary fails: struck, the next way taken, and the move says what stays in Cursor's session", async () => {
+    const id = await open("cu/composer-2.5");
+    await say(id, "one");
+    await say(id, "~compact ~nextfails two");
+    const [pointer, ...more] = rows(id);
+    assert.deepEqual([more.length, pointer.detail.pointer, pointer.detail.upstream, !!pointer.detail.session], [0, true, "cu", true]);
+    await pick(id, "m-1");
+    const asked = await send(id, "three");
+    assert.equal(asked.status, 409, asked.text);
+    const q = asked.body.switchQuestion;
+    assert.deepEqual([q.handoff?.way, q.handoff?.holds, q.suggested, q.sealed], ["self", true, "handoff", "turn 1 stays sealed in Cursor's session and can only be recalled"]);
+    await askHandoff(false);
+    try {
+      const { notes } = await say(id, "three");
+      assert.ok(notes.includes("compose: asked: a summary by Cursor first could not be made (the agent (cu/composer-2.5) failed: model overloaded)"), notes.join("\n"));
+      assert.ok(notes.includes("compose: asked: the switch to m-1 went as the chat stands, as its card recommends: Settings › Experimental › Ask before a handoff is off"), notes.join("\n"));
+      assert.deepEqual([...new Set(notes.filter((n) => n.includes("stays sealed")))], ["compose: agent: the chat moved from Cursor, and no summary was written of what an agent's own compaction left out of Filament's copy: turn 1 stays sealed in Cursor's session and can only be recalled"]);
+      assert.deepEqual(rows(id).map((/** @type {any} */ c) => c.id), [pointer.id]);
+    } finally {
+      await askHandoff(true);
     }
   });
 });

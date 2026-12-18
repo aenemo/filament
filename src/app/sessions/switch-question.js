@@ -22,9 +22,11 @@ import { CARRY_WORDS, nameIn } from "../../core/context-words.js";
  * What can be written before the chat moves on, the head Filament's copy starts from: by the model that answered last,
  * Filament's summary by the loop's model (`summary`) or written by a coding agent in the session it holds (`self`); or
  * Filament's summary of its copy by the side model (`side`). `by` its name, `cache` its cache's clock as the message
- * was sent (null where nothing says, and for the side model, which reads the copy afresh).
+ * was sent (null where nothing says, and for the side model, which reads the copy afresh). `holds`: a coding agent's
+ * session that holds what the copy's pointer left out (`SwitchQuestion.sealed`), whose summary stands for those turns
+ * too — every other way leaves them sealed (the lead's reply to lt_bdb559f7).
  * @typedef {{ way: "summary" | "self" | "side", by: string,
- *   cache: { state: "warm" | "cold" | "none", idleMs: number, ttlMs: number, leftMs: number } | null }} Handoff
+ *   cache: { state: "warm" | "cold" | "none", idleMs: number, ttlMs: number, leftMs: number } | null, holds?: true }} Handoff
  */
 
 /**
@@ -65,8 +67,10 @@ import { CARRY_WORDS, nameIn } from "../../core/context-words.js";
  * model's summary or the instant fold can be made first, `suggested` is then the way core/card-picks.js `switchPick`
  * takes. `handed`: from a coding
  * agent, what the handover will carry (`handedOf`), read from the handover itself. `range`: where the copy starts at a
- * coding agent's own compaction, in words (the lead's X12 D4; core/pointer.js `ownRangeWords`).
- * @typedef {{ from: SwitchSide, to: SwitchSide, account: boolean, sameModel: boolean, resumes: boolean, compacted: boolean, pointer?: boolean, range?: string,
+ * coding agent's own compaction, in words (the lead's X12 D4; core/pointer.js `ownRangeWords`). `sealed`: where the copy
+ * starts at a pointer, what it left out, which stays sealed in the session of the agent that compacted it unless that
+ * session writes the summary first (`handoff.holds`), in words (core/pointer.js `sealedWords`).
+ * @typedef {{ from: SwitchSide, to: SwitchSide, account: boolean, sameModel: boolean, resumes: boolean, compacted: boolean, pointer?: boolean, range?: string, sealed?: string,
  *   suggested: string, session: string, window: number | null, usable: number | null, own: number | null,
  *   handoff?: Handoff | null, side?: Handoff | null, fold?: FoldFirst | AgentFold | null, loop?: boolean, fromAgent?: boolean, answeredBefore?: boolean, held?: number | null, handed?: Handed[] }} SwitchQuestion
  */
@@ -123,11 +127,16 @@ export function switchWords(q) {
   const copy = q.pointer
     ? "every turn since its agent compacted its own context, which handed no summary over"
     : q.compacted ? "the summary of the newest compaction, then every turn since" : "every turn so far";
-  // Where the copy starts at an agent's own compaction, the turns it holds (the lead's X12 D4), a sentence of its own.
-  const range = q.range ? ` Filament's copy holds ${q.range}.` : "";
+  // Where the copy starts at an agent's own compaction, the turns it holds (the lead's X12 D4), a sentence of its own —
+  // or, where the move leaves them sealed in that agent's session, the words that say so in its place.
+  const range = q.range && !q.sealed ? ` Filament's copy holds ${q.range}.` : "";
   const h = q.handoff;
   const s = q.side;
-  const handoff = (h ? ` ${h.by} can write a summary of it first${h.cache?.state === "warm" ? ", from its cache while it is still warm" : ""}, for ${to} to start from.` : "")
+  // What the pointer left out (the lead's reply to lt_bdb559f7): the session that holds it writes it first, else the
+  // move carries the pointer — said once.
+  const sealed = q.sealed ? `${to} reads only the turns since: ${q.sealed}.` : "";
+  const carried = sealed && !h?.holds ? ` ${sealed}` : "";
+  const handoff = (h ? ` ${h.by} can write a summary of it first${h.holds ? ", the turns only its session holds among them" : h.cache?.state === "warm" ? ", from its cache while it is still warm" : ""}, for ${to} to start from.${h.holds && sealed ? ` Without it, ${sealed}` : ""}` : "")
     + (s ? h ? ` Or ${s.by}, the side model, can write it from Filament's copy.` : ` ${s.by}, the side model, can write a summary of it first from Filament's copy, for ${to} to start from.` : "")
     // Into a coding agent the fold is a form its fresh session carries (`AgentFold`), listed with the others.
     + (q.loop && q.fold ? h || s ? ` Or Filament can fold its copy first, every tool call to one line, with no model call.` : ` Filament can fold its copy first, every tool call to one line, with no model call, for ${to} to start from.` : "");
@@ -141,7 +150,7 @@ export function switchWords(q) {
       ? `it reads the conversation from Filament's copy: ${copy}, ${loop ? `${q.from.name}'s tool calls in its own tools` : `${q.from.name}'s tool calls with their results`}${handed ? `, and is handed ${handed}` : ""}. ${q.from.name}'s thinking stays behind.`
       : `it reads the conversation from Filament's copy as it stands: ${copy}, every call with its result.`;
     const cached = q.answeredBefore ? "" : ` Nothing of the chat is cached on ${to} yet.`;
-    return `You switched to ${withModel(q.to)} from ${withModel(q.from)}. ${loop ? `Its instructions and tools are built for it now, and ${reads}` : reads.replace(/^./, (c) => c.toUpperCase())}${range}${cached}${handoff}`;
+    return `You switched to ${withModel(q.to)} from ${withModel(q.from)}. ${loop ? `Its instructions and tools are built for it now, and ${reads}` : reads.replace(/^./, (c) => c.toUpperCase())}${range}${carried}${cached}${handoff}`;
   }
   const what = q.account
     ? q.sameModel
@@ -149,8 +158,8 @@ export function switchWords(q) {
       : `You switched accounts and models: ${withModel(q.to)} takes over from ${withModel(q.from)}.`
     : `You switched to ${withModel(q.to)} from ${withModel(q.from)}.`;
   const form = q.account ? "whole unless you choose less below: your words, the agent's, and every tool call with its result" : "in the form you choose below";
-  if (q.resumes) return `${what} ${to} still has its own session of this chat from before: it goes on in it now, and Filament hands it the turns it missed from its own copy, ${form}.${range}${handoff}`;
-  return `${what} It starts a new session of this chat now, and Filament hands it the conversation from its own copy: ${copy}, ${form}.${range} The agent's thinking stays behind, and nothing of the chat is cached on ${q.account ? "this account" : to} yet.${handoff}`;
+  if (q.resumes) return `${what} ${to} still has its own session of this chat from before: it goes on in it now, and Filament hands it the turns it missed from its own copy, ${form}.${range}${carried}${handoff}`;
+  return `${what} It starts a new session of this chat now, and Filament hands it the conversation from its own copy: ${copy}, ${form}.${range}${carried} The agent's thinking stays behind, and nothing of the chat is cached on ${q.account ? "this account" : to} yet.${handoff}`;
 }
 
 /**

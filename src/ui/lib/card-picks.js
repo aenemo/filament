@@ -39,7 +39,10 @@ export function fullestFitting(forms, { start, usable, maxInput, own = null }) {
  * into the loop the instant fold past its line, into an agent's fresh session its form, whole on another login of the
  * same agent (`account`), else the chat's where a layer chose one (`suggested`), else Folded, each stepping down to the
  * fullest that fits (B3); else the side model's summary (B4); else the copy as it stands into the loop, the smallest
- * form into an agent, the side switched to making room at its own line (B5).
+ * form into an agent, the side switched to making room at its own line (B5). Before all of these, where the copy starts
+ * at a pointer and the agent that compacted can write the summary in the session that holds what it left out
+ * (`handoff.holds`), that summary: every other way leaves those turns sealed in that session (the lead's reply to
+ * lt_bdb559f7).
  * @param {any} q  the switch's question
  * @param {{ forms?: Record<string, TransferWeight | undefined> | null }} [o]  `forms`: what each form's history
  *   weighs in the fresh session, its own prompt and tools aside (`q.own`)
@@ -49,6 +52,7 @@ export function switchPick(q, { forms = null } = {}) {
   const usable = Number(q?.usable) > 0 ? Number(q.usable) : null;
   const warm = !!q?.handoff && q.handoff.cache?.state === "warm";
   const instant = q?.fold?.instant === true;
+  if (q?.handoff?.holds && !q.resumes) return "handoff";
   if (q?.loop) {
     const folds = !!q.fold && transferFits(Number(q.fold.after), q);
     if (folds && instant) return "fold";

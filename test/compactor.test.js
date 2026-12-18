@@ -14,7 +14,7 @@ import { createCompactor, chooseWriter, cheaperOf, pricedOf, compactionSettingsO
 import { compose } from "../src/app/sessions/compose.js";
 import { DEFAULT_OUTPUT_TOKENS, fittedMaxTokens, replyHeadroom } from "../src/core/tokens.js";
 import { shapePlan, compactedShapeOf } from "../src/app/sessions/shapes.js";
-import { compactionHead, copyTurns, summaryPieces, summaryRequest, transcriptOf, SUMMARY_ESTIMATE_CEILING } from "../src/app/sessions/compaction.js";
+import { compactionHead, copyTurns, pointedOf, summaryPieces, summaryRequest, transcriptOf, SUMMARY_ESTIMATE_CEILING } from "../src/app/sessions/compaction.js";
 import { resolveSettings, KNOBS } from "../src/services/session-settings.js";
 import { Archive } from "../src/services/memory/archive.js";
 import { compactionFacts, compactionWords } from "../src/ui/harness/lib/labels.js";
@@ -1355,6 +1355,43 @@ test("over a pointer, the summary as written is weighed with what the pointer st
   assert.deepEqual([row.fromTurn, row.detail.pointed], [2, { by: "Codex", from: 1, to: 1 }]);
   const weighed = (await measureFor(doc, 20000)({ turns, compactions: [head, { from_turn: 2, to_turn: 4, kind: "pending", text: written, attached: row.attached?.text || null, detail: { pointed: row.detail.pointed } }] })).sent;
   assert.equal(row.detail.after, weighed);
+});
+
+// (fails before: yes — the review of pmove: after the agent declined, the side model wrote from the turns since alone, and
+// its row stood for the pointer's turns as the agent's would, the line that says they are not in the copy dropped)
+test("over a pointer, the session that holds its turns writes for them too; a writer that takes over after it declines stands for the turns since, the pointer's still said gone", async () => {
+  const doc = settingsFor({ context: { compaction: { instantTokens: 0 } } });
+  const turns = turnsOf(4);
+  const head = { id: 1, method: "own", kind: "plain", from_turn: 1, to_turn: 1, text: pointerLine({ by: "Codex", from: 1, to: 1, during: 2 }), detail: { during: 2, cutAfter: null, by: "Codex", how: "agent-own", pointer: true } };
+  /** @param {any} r @param {any} write @param {any} [over] @param {any} [o] */
+  const run = (r, write, over = head, o = {}) => r.compactor.run({ chain: CHAIN, doc, turns, compactions: [over], sessionModel: "cx/gpt", window: 20000, measure: measureFor(doc, 20000), trigger: "line", held: o.held ?? null, self: { model: "cx/gpt", sealed: pointedOf(over), write, budget: o.budget ?? null } });
+  const decline = async () => { throw new SummaryRefusal({ category: "declined" }, "r1", 0.07); };
+  const own = rig({ turns, summarizer: "other" });
+  const by = await run(own, async () => ({ text: "<summary>THE AGENT'S</summary>", how: "fork", usage: null }));
+  assert.equal(by.ok, true, by.ok ? "" : by.error);
+  assert.deepEqual([own.rows[0].fromTurn, own.rows[0].toTurn, own.rows[0].detail.pointed, own.calls.length], [1, 4, undefined, 0]);
+  const declined = rig({ turns, summarizer: "other" });
+  const taken = await run(declined, decline);
+  assert.equal(taken.ok, true, taken.ok ? "" : taken.error);
+  assert.deepEqual(declined.calls.map((c) => c.model), ["other"]);
+  assert.deepEqual([declined.rows[0].fromTurn, declined.rows[0].toTurn, declined.rows[0].detail.pointed, declined.rows[0].detail.model], [2, 4, { by: "Codex", from: 1, to: 1 }, "other"]);
+  assert.doesNotMatch(String(taken.ok && taken.note), /handed no summary of/);
+  // With no turn since the pointer, no other writer has anything to stand for: the refusal stands.
+  const whole = { ...head, to_turn: 4, text: pointerLine({ by: "Codex", from: 1, to: 4 }), detail: { by: "Codex", how: "agent-own", pointer: true } };
+  const alone = rig({ turns, summarizer: "other" });
+  const refused = await run(alone, decline, whole);
+  assert.deepEqual([refused.ok, alone.calls.length, alone.rows.length], [false, 0, 0]);
+  assert.match(String(!refused.ok && refused.error), /declined the summary/);
+  // At the line, a summary bigger than what the agent holds makes no room, and is not written; only a move's, asked
+  // within the room the side moved to has (`budget`), is written whatever the copy weighed.
+  const long = async () => ({ text: `<summary>${"a long account of the turns. ".repeat(600)}</summary>`, how: "fork", usage: null });
+  const atLine = rig({ turns, summarizer: "other" });
+  const bigger = await run(atLine, long, head, { held: 500 });
+  assert.deepEqual([bigger.ok, !bigger.ok && bigger.status, atLine.rows.length], [false, 409, 0]);
+  const moving = rig({ turns, summarizer: "other" });
+  const moved = await run(moving, long, head, { held: 500, budget: 8000 });
+  assert.equal(moved.ok, true, moved.ok ? "" : moved.error);
+  assert.equal(moving.rows[0].fromTurn, 1);
 });
 
 // (fails before: yes — HarnessV4_Tasks C30 item 7: Compact now on a short chat wrote a summary longer than its turns,

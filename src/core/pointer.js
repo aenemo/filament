@@ -10,13 +10,20 @@
 const spanOf = (from, to) => (from === to ? `turn ${from}` : `turns ${from}–${to}`);
 
 /**
- * What a pointer stands for, in words, with the verb that agrees: its turns, and the work of the turn its cut fell in
- * up to then (`during`, where that cut is known). Null where it stands for nothing.
+ * What a pointer stands for, in words, and whether they take a plural verb: its turns, and the work of the turn its cut
+ * fell in up to then (`during`, where that cut is known). Null where it stands for nothing.
  * @param {number} from @param {number} to @param {number | null} during
+ * @returns {{ what: string, many: boolean } | null}
  */
+const goneOf = (from, to, during) => {
+  if (during == null) return to >= from ? { what: spanOf(from, to), many: from !== to } : null;
+  return to >= from ? { what: `${spanOf(from, to)} and the work of turn ${during} up to then`, many: true } : { what: `the work of turn ${during} up to then`, many: false };
+};
+
+/** `goneOf` with the verb that agrees. @param {number} from @param {number} to @param {number | null} during */
 const gonePart = (from, to, during) => {
-  if (during == null) return to >= from ? `${spanOf(from, to)} ${from === to ? "is" : "are"}` : null;
-  return to >= from ? `${spanOf(from, to)} and the work of turn ${during} up to then are` : `the work of turn ${during} up to then is`;
+  const g = goneOf(from, to, during);
+  return g ? `${g.what} ${g.many ? "are" : "is"}` : null;
 };
 
 /**
@@ -89,4 +96,15 @@ export const pointedLine = (p) => {
   const from = Number(p.from) || 1, to = Number(p.to) || 0;
   if (p.during == null) return `[Of the turns before it, ${gonePart(from, to, null)} not in this copy: ${p.by || "the agent"} compacted them in its own session and handed Filament no summary.]`;
   return `[Before it, ${gonePart(from, to, Number(p.during))} not in this copy: ${p.by || "the agent"} compacted its own context during turn ${p.during} and handed Filament no summary.]`;
+};
+
+/**
+ * What a move that carries a pointer leaves behind (the lead's reply to lt_bdb559f7): the turns it stood for stay in the
+ * session of the agent that compacted them, which alone holds them, and the side moved to can only recall them from the
+ * archive — as a switch's card and its turn's notes say it. Null where the pointer left nothing out.
+ * @param {{ by?: string | null, from: number, to: number, during?: number | null }} p  what it left out (`pointedOf`)
+ */
+export const sealedWords = (p) => {
+  const g = goneOf(Number(p.from) || 1, Number(p.to) || 0, p.during ?? null);
+  return g ? `${g.what} stay${g.many ? "" : "s"} sealed in ${p.by || "the agent"}'s session and can only be recalled` : null;
 };

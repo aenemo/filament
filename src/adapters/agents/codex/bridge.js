@@ -1847,6 +1847,15 @@ export class CodexBridge extends TurnBridge {
     return conv && !conv.fresh ? { session: conv.sessionId, folder: join(codexHomeOf(where.upstream), "sessions"), partial: !!conv.partial } : null;
   }
   /**
+   * The id of the thread a harness chat's next turn goes on in (`holds`), as its turns' facts name it: the one a
+   * compaction of Codex's own was made in, where that row names it (the lead's reply to lt_bdb559f7). Null where the
+   * bridge keeps none.
+   * @param {import("../../../core/ports.js").AgentChat} where
+   */
+  session(where) {
+    return this.holds(where) ? String(this.convs.get(this.#chatKey(where))?.sessionId || "") || null : null;
+  }
+  /**
    * How Codex can write Filament's summary of a harness chat (HarnessV3-ACP AC5-4): in a fork of the chat's thread, as
    * its app-server holds it open — the thread itself stays as it was, for Undo. Null with no such thread: nothing warm
    * to write from; nor where it holds less than the chat (`owes`): its summary would stand for less, and a switch takes

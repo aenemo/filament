@@ -9433,7 +9433,12 @@ Then and Back after a break; under How it makes room, its way; and under Advance
 - **What happens to Filament's copy.** Filament saves every turn. When the agent shares its own summary,
   Filament reuses it without a second model call. If the agent shares none (Codex, Cursor), Filament's copy starts
   where it compacted all the same, with a line in the summary's place that says the turns before it are not in the
-  copy; where in the turn it compacted is not known, that turn stays whole. An agent session that was never given
+  copy; where in the turn it compacted is not known, that turn stays whole. When the chat then moves to another side,
+  the session that holds that compaction writes the summary first, a turn since or none, within the room the new side
+  has for it: it alone still holds those turns. The switch's card recommends it, and with **Ask before a handoff** off
+  it is taken by itself. Where it cannot be (a fresh session of the agent since, or the writing failed), the move
+  carries the turns since, and the card and the turn's notes say once that the turns before stay sealed in the
+  agent's session and can only be recalled. An agent session that was never given
   part of the chat (`acp.catchUp` or `acp.seedHistory` off, or a chat too long for it to take in) leaves the copy
   as it was when it compacts. The saved history keeps every turn for recall, search and the page. Neither event
   starts a background summary. The context ring follows the live agent. Codex chats from before this release are

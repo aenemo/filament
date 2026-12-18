@@ -59,6 +59,20 @@ describe("card picks", () => {
     assert.equal(switchPick({ ...past, handoff: null }), "fold", "no figures: the form it starts from");
   });
 
+  // (fails before: yes — the lead's reply to lt_bdb559f7: the instant fold, a form or the side model went first, each
+  // leaving the turns the copy's pointer left out sealed in the agent's session that alone held them)
+  test("first, where the copy starts at a pointer: the summary by the session that holds what it left out, into the loop or a coding agent, its cache warm or cold", () => {
+    const holds = { way: "self", by: "Codex", cache: cold, holds: true };
+    const loop = { loop: true, usable: 100_000, held: 1_000, handoff: holds, side: { way: "side", by: "side-1", cache: null }, fold: { after: 900, turns: 1, now: 1_000, instant: true } };
+    assert.equal(switchPick(loop), "handoff", "before the instant fold that fits");
+    assert.equal(switchPick({ ...loop, handoff: { ...holds, holds: undefined } }), "fold", "a handoff that holds nothing of the pointer's goes by the order");
+    const forms = { plain: { tokens: 9_000 }, "fold+2": { tokens: 6_000 }, fold: { tokens: 4_000 }, words: { tokens: 1_000 } };
+    const agent = { usable: 100_000, own: 5_000, suggested: "fold", account: false, handoff: holds, side: null, fold: { after: 800, instant: true } };
+    assert.equal(switchPick(agent, { forms }), "handoff", "before a form within the instant line");
+    assert.equal(switchPick({ ...agent, resumes: true }, { forms }), "fold", "back in its own session, which holds them: the turns it missed");
+    assert.deepEqual(switchWay(switchPick(loop), loop), { room: "handoff" });
+  });
+
   // (fails before: yes — the review of 12-07: Filament's answer made an instant-fold compaction of an agent's Folded,
   // which the card's press sends as the form the fresh session carries)
   test("switchWay: room first for a handoff, the side model's summary and, into the loop alone, the fold; else as it is, or the form", () => {

@@ -15,7 +15,7 @@ import { agentHeld, agentLine, agentSpent, agentWay, endedAtOf, hadSession, held
 import { REWIND_WAYS, letGo, planFiles, putBack, putForward, rewindNote, roundsFrom } from "./rewind.js";
 import { resolveRange } from "../hunt-range.js";
 import { isRangeBlock } from "../../core/hunt-range.js";
-import { ownRangeWords } from "../../core/pointer.js";
+import { ownRangeWords, sealedWords } from "../../core/pointer.js";
 import { PAST_TEAM_WORDS } from "../../core/legacy-teams.js";
 import { placeOf } from "../../adapters/git/snapshot.js";
 import { languageServers } from "../../adapters/lsp/servers.js";
@@ -66,9 +66,9 @@ import { normalizeCwd, projectIdOf, projectNameOf } from "../../core/project-id.
 import { projectFolderOf, repositoryFolderOf } from "../../services/project-folder.js";
 import { adoptOpenings, openingsOf, standingOf } from "../agent/openings.js";
 import { compose, DEFAULT_WINDOW } from "./compose.js";
-import { LINE_MAX, LINE_MIN, afterOwnCompaction, compactionBases, compactionHead, compactionsInForce, copyTurns, copyWindow, earlierOf, isPointer, linePercentOf, madeDuring, messagesTranscript, ofCopyAlone, ownStill, ownWriter, pendingRow, sessionsWentOn, summaryGone, summaryStart, summaryTranscript, usableWindow, windowFrom } from "./compaction.js";
+import { LINE_MAX, LINE_MIN, SUMMARY_ESTIMATE_CEILING, afterOwnCompaction, compactionBases, compactionHead, compactionsInForce, copyTurns, copyWindow, earlierOf, isPointer, linePercentOf, madeDuring, messagesTranscript, ofCopyAlone, ownStill, ownWriter, pendingRow, pointedOf, sessionsWentOn, summaryGone, summaryStart, summaryTranscript, usableWindow, windowFrom } from "./compaction.js";
 import { adoptOwnMark, markUnkept, ownCompactionRow, readThread } from "./agent-copy.js";
-import { ASSUMED_WINDOW, createCompactor, summaryEstimate, learningWords, learningDetail, compactionSettingsOf, foldedTurnsWeight, sameRouteModel } from "./compactor.js";
+import { ASSUMED_WINDOW, FORK_MIN_TOKENS, createCompactor, summaryEstimate, learningWords, learningDetail, compactionSettingsOf, foldedTurnsWeight, sameRouteModel } from "./compactor.js";
 import { afterSummaryCandidates, backAfterSummary, handoverFor } from "./reattach.js";
 import { contextRatio, createBlockWeights, estimateBodyTokens, estimateTokens, keepNamed, replyHeadroom, tailWithinTokens, THINKING_MIN } from "../../core/tokens.js";
 import { cacheSaid } from "../../core/cache-facts.js";
@@ -1682,7 +1682,10 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * summary over only where its agent says one and its session held the whole chat (the review of fd62160df). What
    * `compact` takes with `by: "last"`. Null where it can write none: no turn since the newest compaction, no turn
    * naming its model, the model switched to (`to`) itself, a model no route reaches, an agent holding no session of the
-   * chat open that writes one — and where its summary would leave the chat no smaller (`handoffShrinks`).
+   * chat open that writes one — and where its summary would leave the chat no smaller (`handoffShrinks`). A coding agent
+   * whose session holds what the copy's pointer left out (`sealedIn`) writes it a turn since or none, its summary standing
+   * for those turns too (`holds`), offered where the side moved to has room for it (`sealedRoomFor`; the lead's reply to
+   * lt_bdb559f7): over the pointer's line any summary is bigger.
    * @param {any} chain @param {any} cfg @param {any} settings  the session's, as the turn reads them
    * @param {any[]} all  the chat's turns, every one @param {any[]} turns  the chat's turns the model reads
    * @param {any[]} compactions @param {string} cwd @param {string} to  the model the chat moves to
@@ -1692,7 +1695,6 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const last = turns.findLast((t) => !t.meta?.own) || turns.at(-1);
     // Only the turns before the unanswered question are summarized: the question goes on whole.
     turns = summaryPrefix(turns);
-    if (!copyWindow(turns, compactions).inWindow.length) return null;
     const name = String(last?.model || "").trim();
     if (!name || sameRouteModel(cfg, name, to)) return null;
     const inner = parseAgentModel(name)?.model || name;
@@ -1704,10 +1706,13 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       if (last.meta?.switchPending) return null;
       const found = findUpstream(cfg, up);
       const ref = { upstream: up, chainId: chain.id, cwd, base: basesOf(compactions, turns).of(up) };
+      const sealed = sealedIn(compactionHead(compactions), ref);
+      if (!sealed && !copyWindow(turns, compactions).inWindow.length) return null;
       if (!agentSelf?.how(ref)) return null;
-      if (!(await handoffShrinks(chain, cfg, settings, all, turns, compactions, name, null))) return null;
-      return { way: "self", by: found ? agentTitle(found) : up, cache: agentCacheClock(chain.meta?.spend?.last, up, endedAtOf(last), now()) };
+      if (!(sealed ? (await sealedRoomFor(chain, cfg, settings, all, turns, compactions, to)) != null : await handoffShrinks(chain, cfg, settings, all, turns, compactions, name, null))) return null;
+      return { way: "self", by: found ? agentTitle(found) : up, cache: agentCacheClock(chain.meta?.spend?.last, up, endedAtOf(last), now()), ...(sealed ? { holds: /** @type {const} */ (true) } : {}) };
     }
+    if (!copyWindow(turns, compactions).inWindow.length) return null;
     // Its route by the model's own name, the effort the turn ran at aside, as the turn's own went (the hunt of 11-08: a
     // turn at an effort names "m-1-high", which no route of "m-1" matched); its cache is read by that name too.
     const base = parseModelSuffix(inner, cfg.rules).base;
@@ -1717,6 +1722,42 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     if (!(await handoffShrinks(chain, cfg, settings, all, turns, compactions, name, { writer: "session" }))) return null;
     return { way: "summary", by: inner, cache: modelCache(chain, cfg, routed, last, settings.effective.model?.cacheTtl) };
   };
+  /**
+   * What the copy's head left out that the session the chat's agent goes on in holds (the lead's reply to lt_bdb559f7,
+   * rule 1): the head is a pointer — the agent compacted its own context and handed no summary over — made by that agent
+   * in that very session, as its row names it (`detail.session`, the proof `ownCounted` takes). A session started since
+   * from the copy holds the pointer's line alone. Null where the session holds none of it.
+   * @param {any} head  the copy's (`compactionHead`) @param {import("../agent-self.js").AgentSessionRef} ref
+   * @returns {import("./compaction.js").Pointed | null}
+   */
+  const sealedIn = (head, ref) =>
+    isPointer(head) && head.detail?.upstream === ref.upstream && head.detail?.session != null && agentSelf?.session(ref) === String(head.detail.session) ? pointedOf(head) : null;
+  /**
+   * The room a summary by the session that holds what the copy's pointer left out may take in the side it is written for
+   * (the lead's reply to lt_bdb559f7, rule 2): weighed by that side's line and window (`transferFits`), not by whether it
+   * leaves the chat smaller. What the copy weighs there beside the summary, the summary's stand-in aside, under that line,
+   * at most a summary's ceiling; null where not even a short summary's room is left (FORK_MIN_TOKENS) — the move carries
+   * the pointer then. Throws where it cannot be weighed; `sealedRoomFor` says that in the log and gives null.
+   * @param {any} chain @param {any} cfg @param {any} settings @param {any[]} all @param {any[]} turns  the turns the model reads
+   * @param {any[]} compactions @param {string} to  the side it is written for
+   * @returns {Promise<number | null>}
+   */
+  const sealedRoom = async (chain, cfg, settings, all, turns, compactions, to) => {
+    const p = await switchPlan(chain, cfg, settings, all, turns, compactions, to, null, null, false, true);
+    const s = p.methods.summary;
+    const rest = Math.max(0, Number(s.after) - (Number(s.summaryTokens) || 0));
+    const limit = { usable: p.line, ...replyLimit(p.window, p.line) };
+    // The most `transferFits` takes: under the line, and within the window's input where that is less.
+    const most = Math.min(limit.usable ? limit.usable - 1 : Infinity, limit.maxInput ?? Infinity) - rest;
+    const room = Math.floor(Math.min(SUMMARY_ESTIMATE_CEILING, most));
+    return room >= FORK_MIN_TOKENS && transferFits(rest + room, limit) ? room : null;
+  };
+  /** @param {Parameters<typeof sealedRoom>} a */
+  const sealedRoomFor = (...a) =>
+    sealedRoom(...a).catch((/** @type {any} */ e) => {
+      log("warn", `sessions: ${a[0].id}: the room for a summary of what ${a[6]}'s move leaves sealed was not weighed (${e?.message || e})`);
+      return null;
+    });
   /**
    * Why a model named to write a summary (a compaction's `once.model`, a switch's side model picked on its card) cannot
    * write it now, or null: no route reaches it, by its name with the effort its suffix names aside or by its own, as a
@@ -1791,8 +1832,10 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * @param {import("./compactor.js").MeasureFn | null} [measure]  a pending send includes its message and attachments
    * @param {boolean} [gone]  the agent no longer holds its session (the send's `lost`): weighed as the copy its fresh
    *   session carries, never as what the session that went held
+   * @param {boolean} [sealed]  the summary is written by the session that holds what the copy's pointer left out
+   *   (`sealedIn`), and stands for those turns too
    */
-  const switchPlan = async (chain, cfg, settings, all, turns, compactions, name, once, measure = null, gone = false) => {
+  const switchPlan = async (chain, cfg, settings, all, turns, compactions, name, once, measure = null, gone = false, sealed = false) => {
     const eff = onceDoc({ ...settings.effective, model: { ...settings.effective.model, name } }, once);
     const inner = parseAgentModel(name)?.model || name;
     const window = (inner && sessionWindowFor(cfg, inner, eff.model?.window).tokens) || null;
@@ -1802,7 +1845,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const spent = agentUp ? agentSpent({ turns, tried: all, compactions, upstream: agentUp, window, compaction: eff.context?.compaction }) : null;
     const at = agentUp && !lostTo && !spent ? agentHeld({ turns, compactions, upstream: agentUp, window }) : null;
     // The turns as that side reads them: into the loop, a coding agent's through the adapter, as a message there sends them.
-    return compactor.plan({ chain, doc: eff, turns: adaptForCompose(turns, eff, chain, compactions, { loop: !agentUp }), compactions, sessionModel: inner, window: at?.window ?? window, measure: weigh, root: loopRootOf(chain), ...(at ? { held: at.held } : {}) });
+    return compactor.plan({ chain, doc: eff, turns: adaptForCompose(turns, eff, chain, compactions, { loop: !agentUp }), compactions, sessionModel: inner, window: at?.window ?? window, measure: weigh, root: loopRootOf(chain), ...(at ? { held: at.held } : {}), sealed });
   };
   /**
    * The instant fold a switch into Filament's loop can make first (the owner's of 12-07: on a switch's card "the instant
@@ -1915,6 +1958,20 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     return range ? { range } : {};
   };
   /**
+   * Where the copy starts at a pointer (`isPointer`), what a move to another side leaves sealed in the session of the
+   * agent that compacted (the lead's reply to lt_bdb559f7; core/pointer.js `sealedWords`): as a part of what carries
+   * it (`sealed`), none where nothing is left out, or the side moved to goes on in that very session (`sealedIn`).
+   * @param {any[]} compactions @param {import("../agent-self.js").AgentSessionRef | null} [goesOn]  the coding agent's
+   *   session the move goes on in, where it resumes one
+   * @returns {{ sealed?: string }}
+   */
+  const sealedOf = (compactions, goesOn = null) => {
+    const head = compactionHead(compactions);
+    const gone = isPointer(head) && !(goesOn && sealedIn(head, goesOn)) ? pointedOf(head) : null;
+    const sealed = gone ? sealedWords(gone) : null;
+    return sealed ? { sealed } : {};
+  };
+  /**
    * Whether the chat's next turn switches to another reader, by the send's own tests: into a coding agent from another
    * side (`madeAlreadyOf`), or into Filament's loop from a coding agent or another model (`loopFromOf`). `model` and
    * `inner` the name the turn sends and the model past its engine's prefix, `viewed` the turns the model reads, `row`
@@ -1963,6 +2020,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       compacted: !!compactionHead(compactions),
       ...(isPointer(compactionHead(compactions)) ? { pointer: true } : {}),
       ...copyRangeOf(turns, compactions),
+      ...sealedOf(compactions, resumes ? { upstream: agentUp, chainId: chain.id, cwd, base: basesOf(compactions, turns).of(agentUp) } : null),
       suggested: switchStartOf(eff, settings, account),
       session,
       window,
@@ -2004,6 +2062,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       compacted: !!compactionHead(compactions),
       ...(isPointer(compactionHead(compactions)) ? { pointer: true } : {}),
       ...copyRangeOf(turns, compactions),
+      ...sealedOf(compactions),
       // The way the card recommends and Filament takes with no card asked: one rule (core/card-picks.js).
       suggested: switchPick({ loop: true, usable, ...limit, held, handoff, side, fold }),
       session,
@@ -2192,13 +2251,20 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     };
   };
 
-  const agentRoom = (eff, at, ref, model, chosen = null) => {
+  /**
+   * How a coding agent's session makes room now (`agentWay`), and the writer of its own summary where that is Self: one
+   * whose session holds what the copy's head, a pointer, left out (`sealedIn`) writes it for those turns too.
+   * @param {any} eff @param {import("./agent-line.js").AgentHeld | null} at @param {import("../agent-self.js").AgentSessionRef} ref
+   * @param {string} model @param {any} [chosen]  a way named for this once @param {any} [head]  the copy's
+   */
+  const agentRoom = (eff, at, ref, model, chosen = null, head = null) => {
     const writes = compactor.refusedBy(ref.chainId, model) ? null : agentSelf?.how(ref) || null;
     const self = writes ? agentSelf : null;
     const owns = agentSelf?.compacts(ref) || null;
     const way = agentWay(chosen || compactionSettingsOf(eff).agent, { warm: !!at && now() - at.endedAt < AGENT_CACHE_MS, self: !!self, own: !!owns });
+    const sealed = self && way.way === "self" && head ? sealedIn(head, ref) : null;
     /** @type {import("./compactor.js").SelfWriter | null} */
-    const writer = self && way.way === "self" ? { model, write: (instruction, signal) => self.write({ ...ref, instruction, signal }) } : null;
+    const writer = self && way.way === "self" ? { model, write: (instruction, signal) => self.write({ ...ref, instruction, signal }), ...(sealed ? { sealed } : {}) } : null;
     return { way, writer, owns, writes };
   };
   /**
@@ -2528,6 +2594,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
           moved: (n) => movedSince(chain.meta, n) != null,
           holds: (upstream) => agentSelf?.holds({ upstream, chainId: chain.id, cwd: cwdOf(chain), base: bases.of(upstream) }) ?? null,
           thread: (upstream, ask) => threadOf(chain.id, agentSelf?.record({ upstream, chainId: chain.id, cwd: cwdOf(chain), base: bases.of(upstream) }) ?? null, `${newest}:${rows.map((c) => c.id).join(",")}`, ask),
+          session: (upstream) => agentSelf?.session({ upstream, chainId: chain.id, cwd: cwdOf(chain), base: bases.of(upstream) }) ?? null,
           blockAfter: (toTurn, cut) => blockAfterOwn(chain.id, toTurn, cut),
         });
         if (d && "adopted" in d) archive().mergeMeta(chain.id, { ownMarkUpgrade: d });
@@ -4998,7 +5065,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       /** @type {Awaited<ReturnType<typeof compactor.run>> | Awaited<ReturnType<typeof compactor.own>> | null} */
       let compacted = null;
       compactor.onModel(chain.id, inner);
-      const room = at && ref ? agentRoom(eff, at, ref, inner) : null;
+      const room = at && ref ? agentRoom(eff, at, ref, inner, null, compactionHead(compactions)) : null;
       /** Why the agent could not make room its way, when that was the way: Filament made room on its copy instead. */
       let agentFailed = null;
       /** The person let Filament's summary go (Send without it): no failure of the compaction's, their word. */
@@ -5462,6 +5529,10 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         whole: form === "plain" ? Infinity : form === "fold+2" ? 2 : 0, recall: agentReach, from: movedFrom, after,
       }) : null);
       if (handover?.text) c.report.notes.push(`agent: the chat moved from ${movedFrom}: its first ${agentUp ? "prompt" : "request"} is handed what stands (~${handover.tokens.toLocaleString()} tokens: ${handedNote(handover)})`);
+      // A move that carried the copy's pointer (the lead's reply to lt_bdb559f7, rule 5): what it left out stays in the
+      // session of the agent that compacted, said once, on the turn that moves.
+      const leftSealed = movedFrom ? sealedOf(compactions, resumes && !opens ? ref : null).sealed : null;
+      if (leftSealed) c.report.notes.push(`agent: the chat moved from ${movedFrom}, and no summary was written of what an agent's own compaction left out of Filament's copy: ${leftSealed}`);
       // What Filament chose in a card's place on the way to this send (`answerAsked`).
       c.report.notes.push(...chose);
       // A turn that goes on after its failed try: the try's last finished round, after which its rounds are numbered —
@@ -7154,7 +7225,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     // archive will add it, so the sessions it moves are weighed as they will stand (compaction.js `compactionBases`
     // moves none on a row with no id).
     const own = so.own
-      ? ownCompactionRow({ archive: archive(), chainId: chain.id, during: Number(ran.row.n), by: so.own.by, upstream: so.facts.upstream ? String(so.facts.upstream) : null, model: so.own.model, pointer: so.own.pointer === true, compacted: so.own.compacted, blockAfter: (toTurn, cut) => blockAfterOwn(chain.id, toTurn, cut, viewedWith) })
+      ? ownCompactionRow({ archive: archive(), chainId: chain.id, during: Number(ran.row.n), by: so.own.by, upstream: so.facts.upstream ? String(so.facts.upstream) : null, model: so.own.model, pointer: so.own.pointer === true, session: so.facts.session ?? null, compacted: so.own.compacted, blockAfter: (toTurn, cut) => blockAfterOwn(chain.id, toTurn, cut, viewedWith) })
       : null;
     const written = compactionsOf(chain.id);
     const compactions = [
@@ -8758,13 +8829,17 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     // A session the agent can go on no further in (`agentSpent`): the chat's next turn starts a fresh one from Filament's
     // copy, so what the agent holds is weighed no more, and room is made on the copy.
     const spent = agentUp ? agentSpent({ turns: completed, tried: all, compactions, upstream: agentUp, window, compaction: eff.context?.compaction }) : null;
+    const ref = agentUp ? { upstream: agentUp, chainId: chain.id, cwd: cwdOf(chain), base: basesOf(compactions, completed).of(agentUp) } : null;
+    // Self, named, by the session that holds what the copy's pointer left out (`sealedIn`): its summary stands for those
+    // turns, a turn since or none (the lead's reply to lt_bdb559f7) — a switch's handoff is that way.
+    const sealed = way === "self" && ref ? sealedIn(head, ref) : null;
     // Under the head already: Filament's summary, or the one the agent handed over as it compacted its own context —
     // said apart (`extra.covered`), where a card's Compact and send, or a switch's handoff, has what it asked for
     // already: its room made by a press whose send was refused (the hunt of 11-09). One that left the agent's context
     // past the line says the next message starts afresh. The agent's own way, named, asks what its session holds
     // (`ownStill`): the rest of a turn it kept outside its summary is the copy's, for Filament's ways to compact.
     const still = way === "own" ? ownStill(compactions, completed) : null;
-    if (still || !copyWindow(completed, compactions).inWindow.length) {
+    if (still || (!sealed && !copyWindow(completed, compactions).inWindow.length)) {
       const own = still || (head && (ownWriter(head) || isPointer(head)) ? head : null);
       throw refusal(409, own ? `nothing to compact: the agent compacted its own context after turn ${own.to_turn}, and no turn has finished since${spent?.why === "own" ? `; it still holds ${spent.estimated ? "about " : ""}${spent.held.toLocaleString()} tokens, past the ${spent.usable.toLocaleString()}-token compaction line, so your next message starts a fresh agent session from Filament's copy` : ""}`
         : !head ? "nothing to compact: the session has no completed turns"
@@ -8780,11 +8855,21 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     // Filament's, on its copy.
     if (way != null && !agentUp) throw refusal(400, "way is for a coding agent's session");
     const at = agentUp && !lostTo && !spent ? agentHeld({ turns: completed, compactions, upstream: agentUp, window }) : null;
-    const ref = agentUp ? { upstream: agentUp, chainId: chain.id, cwd: cwdOf(chain), base: basesOf(compactions, completed).of(agentUp) } : null;
-    const room = ref && method == null && (at || way) ? agentRoom(eff, at, ref, inner, /** @type {any} */ (way)) : null;
+    const room = ref && method == null && (at || way) ? agentRoom(eff, at, ref, inner, /** @type {any} */ (way), head) : null;
     // Ours is always there: Filament's copy, by the method named or the session's (the bug report's L29).
     if (way != null && way !== "ours" && room?.way.way !== way)
       throw refusal(409, way === "own" ? "the agent cannot compact this session its own way now: it has no compaction of its own that Filament can ask for, or holds no open session of this chat" : "the agent cannot write Filament's summary of this session now: it holds no open session of this chat, or writes none", { lacks: way });
+    // A switch's handoff by that session is asked within the room the side moved to has for it (`sealedRoomFor`).
+    const to = by === "last" ? String(settings.effective.model?.name || chain.model || "").trim() : "";
+    const toName = parseAgentModel(to)?.model || to;
+    const budget = sealed && to && room?.writer
+      ? await sealedRoom(chain, cfg, settings, all, completed, compactions, to).catch((/** @type {any} */ e) => {
+        throw refusal(409, `the room ${toName} has for a summary of what only ${sealed.by || "the agent"}'s session holds could not be weighed: ${e?.message || e}`);
+      })
+      : null;
+    if (sealed && to && room?.writer && budget == null)
+      throw refusal(409, `${toName} has no room left under its line for a summary of what only ${sealed.by || "the agent"}'s session holds`);
+    const selfWriter = room?.writer && budget != null ? { ...room.writer, budget } : room?.writer || null;
     // Compact and send: the person's message goes once the room is made, ahead of a wake (`roomFor`).
     const release = claimCompaction(chain, { sending });
     const stopper = compactionStop(chain, within);
@@ -8833,7 +8918,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
             // a method was named for this once (the bug report's L30).
             ...(agentUp && method == null ? { orFold: true } : {}),
           };
-          r = await compactor.run({ ...ours, self: agentFailed ? null : room?.writer || null, selfOnly: way === "self" });
+          r = await compactor.run({ ...ours, self: agentFailed ? null : selfWriter, selfOnly: way === "self" });
           // A way named for this once is that way or none (the bug report's L29): a Self that failed says why.
           if (room?.writer && !transfer?.attempted && way !== "self" && !agentFailed && !r.ok && !r.refusal && r.status !== 409) {
             agentFailed = r.error;
