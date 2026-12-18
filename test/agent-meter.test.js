@@ -81,6 +81,81 @@ describe("the agent's count as it works (AC3-5)", () => {
     said("m3", { cache_read_input_tokens: 20_000, cache_creation_input_tokens: 50, cache_creation: { ephemeral_5m_input_tokens: 50, ephemeral_1h_input_tokens: 0 } });
     assert.deepEqual(events.filter((e) => e.type === "round-cache").map((e) => e.ttlMs ?? null), [null, 3_600_000, 3_600_000, 300_000]);
   });
+
+  // (fails before: yes — the owner's report of 12-17: in a Claude Code chat the Speed pill said 168 tok/s and hardly
+  // moved; no call of the agent's said its count, so the gauge measured the words alone, a few bursts between thinking
+  // and calls)
+  test("each model call of the agent's own says what it wrote and for how long (`round-written`): Claude's as its round closes, Codex's as its report comes; a sub-agent's never", () => {
+    let clock = 0;
+    /** @type {any[]} */
+    const events = [];
+    const run = createAgentRun({ publish: (e) => events.push(e), sink: { breakBlock: () => 0 }, rawMessages: true, now: () => clock });
+    const at = (/** @type {number} */ t, /** @type {any} */ ev) => {
+      clock = t;
+      run.take(ev);
+    };
+    const raw = (/** @type {string} */ id, /** @type {any[]} */ content, /** @type {number} */ output, parent = /** @type {string | null} */ (null)) =>
+      ({ type: "raw", message: { type: "assistant", parent_tool_use_id: parent, message: { id, content, usage: { input_tokens: 3, output_tokens: output } } } });
+    // Call 1 thinks where the stream shows nothing yet (Claude's estimate), then its summary, then a read it makes.
+    at(500, { type: "raw", message: { type: "system", subtype: "thinking_tokens", estimated_tokens: 80 } });
+    at(2000, { type: "thought", text: "Where to look.", messageId: "m1" });
+    at(3000, { type: "raw", message: { type: "system", subtype: "thinking_tokens", estimated_tokens: 120 } });
+    at(4000, raw("m1", [{ type: "thinking", thinking: "Where to look." }, { type: "tool_use", id: "c1", name: "Read", input: { file_path: "a.txt" } }], 300));
+    at(4100, { type: "tool", id: "c1", title: "Read a.txt", kind: "read", status: "pending", rawInput: { file_path: "a.txt" } });
+    at(4200, { type: "raw", message: { type: "system", subtype: "thinking_tokens", estimated_tokens: 20 } });
+    at(6000, { type: "tool", id: "c1", status: "completed", content: [{ type: "content", content: { type: "text", text: "a" } }] });
+    // Call 2: its thinking estimate comes once the read ended, its words later; a sub-agent's call between is its own.
+    at(7000, { type: "raw", message: { type: "system", subtype: "thinking_tokens", estimated_tokens: 40 } });
+    at(8000, raw("s1", [{ type: "text", text: "A sub-agent's words." }], 999, "toolu_task"));
+    assert.deepEqual(events.filter((e) => e.type === "round-written"), [], "nothing is said before the call's round closes");
+    at(9000, { type: "text", text: "Done.", messageId: "m2" });
+    at(10_000, raw("m2", [{ type: "text", text: "Done." }], 200));
+    clock = 11_000;
+    run.close({ status: "done" });
+    assert.deepEqual(events.filter((e) => e.type === "round-written"), [
+      { type: "round-written", round: 1, output: 300, ms: 3500 },
+      { type: "round-written", round: 2, output: 200, ms: 3000 },
+    ], "from each call's first sign of writing to its last block: an estimate inside the call is its own, and one while its read ran is no writing");
+    // Codex: its report comes as each call ends, its thread's output since the report before.
+    clock = 0;
+    /** @type {any[]} */
+    const codexSaid = [];
+    const codex = createAgentRun({ publish: (e) => codexSaid.push(e), sink: { breakBlock: () => 0 }, now: () => clock });
+    const step = (/** @type {number} */ t, /** @type {any} */ ev) => {
+      clock = t;
+      codex.take(ev);
+    };
+    step(1000, { type: "thought", text: "Looking.", messageId: "r1" });
+    step(1500, { type: "tool", id: "t1", title: "ls", kind: "execute", status: "pending", rawInput: { command: "ls" } });
+    step(1600, { type: "usage", usage: { used: 1240, size: 400_000 }, wrote: 90 });
+    step(1700, { type: "usage", usage: { used: 1240, size: 400_000 }, wrote: 0 });
+    step(2000, { type: "tool", id: "st1", subagent: "s1", title: "ls", kind: "execute", status: "pending", rawInput: { command: "ls" } });
+    step(3000, { type: "tool", id: "t1", status: "completed" });
+    step(3100, { type: "text", text: "There.", messageId: "a1" });
+    step(3250, { type: "text", text: " It is.", messageId: "a1" });
+    step(3300, { type: "usage", usage: { used: 1300, size: 400_000 }, wrote: 10 });
+    assert.deepEqual(codexSaid.filter((e) => e.type === "round-written"), [
+      { type: "round-written", round: 1, output: 90, ms: 500 },
+      { type: "round-written", round: 2, output: 10, ms: null },
+    ], "a report said again wrote nothing; a sub-agent's call is none of the turn's writing; a call written in under a fifth of a second is too short to rate");
+    // Claude's own message in the model's place (an API error's words) is no writing of a call's.
+    clock = 0;
+    /** @type {any[]} */
+    const apart = [];
+    const claude = createAgentRun({ publish: (e) => apart.push(e), sink: { breakBlock: () => 0 }, rawMessages: true, now: () => clock });
+    for (const [t, ev] of /** @type {[number, any][]} */ ([
+      [1000, { type: "thought", text: "Hm.", messageId: "m1" }],
+      [2000, raw("m1", [{ type: "text", text: "One." }], 100)],
+      [2500, { type: "raw", message: { type: "assistant", parent_tool_use_id: null, message: { id: "e1", model: "<synthetic>", content: [{ type: "text", text: "API Error: 529" }], usage: { input_tokens: 0, output_tokens: 0 } } } }],
+      [5000, { type: "thought", text: "Again.", messageId: "m2" }],
+      [6000, raw("m2", [{ type: "text", text: "Two." }], 50)],
+    ])) {
+      clock = t;
+      claude.take(ev);
+    }
+    claude.close({ status: "done" });
+    assert.deepEqual(apart.filter((e) => e.type === "round-written").map((e) => [e.output, e.ms]), [[100, 1000], [50, 1000]]);
+  });
 });
 
 describe("the meter in a coding agent's session (AC3-5)", () => {

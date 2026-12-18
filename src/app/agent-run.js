@@ -15,6 +15,7 @@ import { redactSecrets } from "../core/redact.js";
 import { cut, clip, squash } from "../core/text.js";
 import { spaceFields } from "../core/space.js";
 import { saysCache } from "../core/cache-facts.js";
+import { RATED_MS } from "../services/daily-usage.js";
 import { announceable, notRunWords } from "./acp-render.js";
 import { rawType } from "../adapters/agents/acp/updates.js";
 import { createKeptMarks } from "../core/kept-marks.js";
@@ -383,6 +384,14 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
    * stands for was sent, so a cache it says is warm may be warmer, never colder.
    */
   let readyAt = now();
+  /**
+   * The agent's own model call being written, for the speed gauge (`round-written`): when it first showed its writing
+   * and when it last did (0 for not yet), and what its provider counted it wrote where the call's own message says it
+   * (Claude's raw message, on each of its blocks).
+   */
+  let writing = { from: 0, at: 0, output: 0 };
+  /** Claude's thinking estimate for its next call, heard before that call's output opened its round: where it began. */
+  let nextFrom = 0;
   /** The agent's window as its own count last named it, null where it named none. */
   let heldWindow = /** @type {number | null} */ (null);
   /** What the agent's context holds as its own count last said it, null where it said none (`onUsage`). */
@@ -473,6 +482,10 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
     if (n < thinking.block) thinking.done += thinking.block;
     thinking.block = n;
     sink.thought?.(thinking.done + n);
+    // The call thinks where the stream shows nothing yet: its writing began here. Once the call before it has shown
+    // its writing, it is the next call's only after its steps ran.
+    if (!writing.from) writing.from = writing.at = now();
+    else if (readyAt > writing.at) nextFrom ||= now();
     if (n < thinkingSaid) thinkingSaid = 0;
     if (thinkingSaid && n < thinkingSaid + Math.max(100, thinkingSaid / 4)) return;
     publish({ type: "turn-state", from: state, to: "planning", why: "thinking", tokens: n });
@@ -480,7 +493,28 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
     thinkingSaid = n;
   };
 
+  /** The agent's own model call shows its writing now: its words, its thinking, a call it makes. */
+  const writes = () => {
+    const at = now();
+    if (!writing.from) writing.from = at;
+    writing.at = at;
+  };
+  /**
+   * The call is over: what its provider counted it wrote, said with the time it was writing — from its first sign of
+   * writing to its last, as the loop's is from its first byte to its end — or null where that was too short to rate
+   * (services/daily-usage.js `writingMs`). The next call's writing starts with what was heard of it already.
+   * @param {number} output
+   */
+  const written = (output) => {
+    const ms = writing.at - writing.from;
+    if (output > 0) publish({ type: "round-written", round, output, ms: writing.from && ms >= RATED_MS ? ms : null });
+    writing = { from: nextFrom, at: nextFrom, output: 0 };
+    nextFrom = 0;
+  };
+
   const closeRound = () => {
+    // A call whose message says its count is over with its round.
+    if (writing.output > 0) written(writing.output);
     if (!round) return;
     if (roundThinking) publish({ type: "round-thinking", round, thinking: roundThinking });
     if (roundText) {
@@ -998,6 +1032,8 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
       const owner = (ev.subagent && subs.get(String(ev.subagent))) || (ev.parentToolCallId && subs.get(String(ev.parentToolCallId))) || null;
       c = newCall(id, owner);
       calls.set(id, c);
+      // The model wrote the call: writing, where no message of the agent's says its blocks (Claude's does).
+      if (!rawMessages && !ev.subagent && !ev.parentToolCallId) writes();
     }
     if (ev.subagent || ev.parentToolCallId) c.nested = true;
     if (ev.toolName) c.toolName = String(ev.toolName);
@@ -1284,11 +1320,13 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
    * `usage_update` (each model call, a compaction's end, the result), Codex's newest model call; or Filament's estimate
    * at each model call's end (the Cursor SDK's, `estimated`). Published when it moved, with the agent's window where
    * it names one: the meter's figure until the turn's record lands. Codex's report names its newest call's prompt too
-   * (`call`), which the Cache instrument reads (`heardCall`).
+   * (`call`), which the Cache instrument reads (`heardCall`), and what that call wrote (`wrote`), the speed gauge's.
    * @param {any} ev
    */
   const onUsage = (ev) => {
     if (ev.call) heardCall(ev.call);
+    // A report that comes as each model call ends, saying what it wrote (Codex's): that call is over.
+    if (Number(ev.wrote) > 0) written(Math.round(Number(ev.wrote)));
     const tokens = Math.round(Number(ev.usage?.used));
     if (!(tokens > 0)) return;
     const window = Number(ev.usage?.size) > 0 ? Math.round(Number(ev.usage.size)) : null;
@@ -1373,6 +1411,11 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
       if (main && msg) roundFor(msg, false);
       const u = message.message?.usage;
       if (main && u) heardCall({ input: u.input_tokens, cacheRead: u.cache_read_input_tokens, cacheWrite: u.cache_creation_input_tokens, split: u.cache_creation }, msg);
+      // Each block of the call ends as Claude sends it, its usage the call's: what it wrote, said as its round closes.
+      if (main && msg && content.length && message.message?.model !== "<synthetic>") {
+        writes();
+        writing.output = Math.max(writing.output, Math.round(Number(u?.output_tokens)) || 0);
+      }
       if (main) for (const b of content) batchBlock(String(message.message?.id || ""), b);
       for (const b of content)
         if (b?.type === "tool_use" && b.id) {
@@ -1615,6 +1658,7 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
           // A wake or background completion that resumes output without opening a new round leaves waiting once the
           // agent speaks or thinks again.
           if (state === "waiting") go("planning", `round ${round}`);
+          writes();
           lastItem = item;
           if (ev.type === "text") roundText += words;
           else roundThinking += words;

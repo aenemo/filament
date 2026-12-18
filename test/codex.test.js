@@ -298,12 +298,15 @@ describe("Codex's reader", () => {
     hear("thread/tokenUsage/updated", { tokenUsage: { total: counts(6200, 4000, 140), last: counts(1200, 1000, 40), modelContextWindow: 400000 } });
     reader.read("thread/tokenUsage/updated", { threadId: "C", tokenUsage: { total: counts(300, 0, 20), last: counts(300, 0, 20), modelContextWindow: 400000 } });
     hear("thread/tokenUsage/updated", { tokenUsage: { total: counts(7700, 5200, 170), last: counts(1500, 1200, 30), modelContextWindow: null } });
+    hear("thread/tokenUsage/updated", { tokenUsage: { total: counts(7700, 5200, 170), last: counts(1500, 1200, 30), modelContextWindow: null } });
     // (fails before: yes — the owner's report of 10-26: the Cache said the last turn's sum all through a running turn;
-    // each report names its call's prompt now, what it read from the cache apart from its new input)
+    // each report names its call's prompt now, what it read from the cache apart from its new input. And the owner's of
+    // 12-17: what each call wrote, the speed gauge's count — its thread's output since the report before)
     assert.deepEqual(events.filter((e) => e.type === "usage"), [
-      { type: "usage", usage: { used: 1240, size: 400000 }, call: { input: 200, cacheRead: 1000, cacheWrite: 0 } },
-      { type: "usage", usage: { used: 1530, size: 400000 }, call: { input: 300, cacheRead: 1200, cacheWrite: 0 } },
-    ], "a report that leaves the window out keeps the one said before");
+      { type: "usage", usage: { used: 1240, size: 400000 }, call: { input: 200, cacheRead: 1000, cacheWrite: 0 }, wrote: 40 },
+      { type: "usage", usage: { used: 1530, size: 400000 }, call: { input: 300, cacheRead: 1200, cacheWrite: 0 }, wrote: 30 },
+      { type: "usage", usage: { used: 1530, size: 400000 }, call: { input: 300, cacheRead: 1200, cacheWrite: 0 }, wrote: 0 },
+    ], "a report that leaves the window out keeps the one said before; one said again wrote nothing");
   });
 
   test("a plan: the turn's checklist and the client's task list; a sub-agent's stays its own", () => {

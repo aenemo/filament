@@ -417,12 +417,15 @@ export function createCodexReader({ threadId, out, onEvent, notes, turn, version
     usage.set(tid, now);
     // The turn's own thread as its newest model call left it: the meter while Codex works (HarnessV3-ACP AC3-5), and
     // that call's prompt as the provider counted it — its input holds what it read from the cache, as the turn's does —
-    // where its report carried a cache count: a call that said none is no request of the Cache instrument's.
+    // where its report carried a cache count: a call that said none is no request of the Cache instrument's. What the
+    // thread wrote since its report before (`wrote`, its reasoning among it) is the speed gauge's: a report said again
+    // wrote nothing.
     if (tid === threadId)
       onEvent({
         type: "usage",
         usage: { used: now.last.totalTokens, size: now.window },
         ...(saidBy(t.last) ? { call: { input: Math.max(0, now.last.inputTokens - now.last.cachedInputTokens), cacheRead: now.last.cachedInputTokens, cacheWrite: now.last.cacheWriteInputTokens } } : {}),
+        wrote: was ? Math.max(0, now.total.outputTokens - was.total.outputTokens) : now.last.outputTokens,
       });
   };
 

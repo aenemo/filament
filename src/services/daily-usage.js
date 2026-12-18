@@ -171,6 +171,9 @@ export function computeTps(rec) {
   return Math.round((out / (ms / 1000)) * 10) / 10;
 }
 
+/** The least writing time (ms) a call's speed is rated over: a shorter one says no rate. */
+export const RATED_MS = 200;
+
 /**
  * The time a finished call was writing its reply (ms), by computeTps's rule: from its first byte to its end, or its whole
  * time where it did not stream; null where that was too short to rate.
@@ -179,8 +182,8 @@ export function computeTps(rec) {
 export function writingMs(rec) {
   if (!(rec?.totalMs > 0)) return null;
   const gen = rec.ttftMs != null && !rec.acp ? rec.totalMs - rec.ttftMs : rec.totalMs;
-  const ms = gen >= 200 ? gen : rec.totalMs;
-  return ms >= 200 ? ms : null;
+  const ms = gen >= RATED_MS ? gen : rec.totalMs;
+  return ms >= RATED_MS ? ms : null;
 }
 
 const rowKey = (rec) => `${rec.upstream || "?"}|${rec.upstreamModel || rec.model || "?"}`;
