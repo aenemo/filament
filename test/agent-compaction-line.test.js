@@ -428,8 +428,15 @@ describe("through the app: the session's line reaches its agent", () => {
     shim = await startApp({
       overrides: { sessionsNow: () => Date.now() + late },
       configure: (cfg) => {
-        cfg.upstreams = [{ id: "ag", name: "ag", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, "calls.jsonl"), FAKE_ACP_CLAUDE: "1", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all", hints: false } }];
-        cfg.routes = [{ match: "ag/*", upstream: "ag", upstreamModel: "{1}", enabled: true }];
+        cfg.upstreams = [
+          { id: "ag", name: "ag", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, "calls.jsonl"), FAKE_ACP_CLAUDE: "1", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
+          // The same agent where it compacts its own session when asked (AC5-5).
+          { id: "agown", name: "agown", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(root, "calls-own.jsonl"), FAKE_ACP_CLAUDE: "1", FAKE_ACP_OWN_COMPACT: "1", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
+        ];
+        cfg.routes = [
+          { match: "ag/*", upstream: "ag", upstreamModel: "{1}", enabled: true },
+          { match: "agown/*", upstream: "agown", upstreamModel: "{1}", enabled: true },
+        ];
         cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
       },
     });
@@ -488,6 +495,45 @@ describe("through the app: the session's line reaches its agent", () => {
     await say("seven ~holds 7000");
     assert.equal(opens().length, 3, "the line stands: asking is a message's, and a turn that is running makes room by itself either way");
     assert.deepEqual(await point(), { at: 100_000, line: 100_000 });
+  });
+
+  // (fails before: yes — the P0 review of 12-18, rv3: a send that found the agent's cache cold made room at the line by
+  // the agent's own compaction, then went out saying the cold it found before that compaction, so Claude Code's session
+  // was opened again for the moved line right after it — which F1 holds is no free reopen either)
+  test("a cold send that makes room by the agent's own compaction goes on in that session: the moved line waits for its next cold send", async () => {
+    const id = String((await (await shim.api("/api/sessions", { method: "POST", body: { cwd: projDir, model: "agown/fake-rv3", preset: "plain", settings: { context: { compaction: { mode: "auto", agent: "own" } } } } })).json()).id);
+    const calls = () => lines(join(root, "calls-own.jsonl"));
+    const opened = () => calls().filter((c) => /^session\/(new|load|resume)$/.test(c.method)).map((c) => [c.method, c.settings?.autoCompactWindow ?? null]);
+    // Filament's clocks move on together, as they do: the sessions' and the archive's, which dates a compaction.
+    const archive = /** @type {any} */ (shim.app).memory.archive;
+    const clock = archive.now;
+    archive.now = () => clock.call(archive) + late;
+    try {
+      /** @param {string} content @param {number} [hours]  how far on the clocks read: past the cache of the turn before */
+      const say = async (content, hours = 0) => {
+        late = hours * 60 * 60_000;
+        try {
+          const res = await shim.api(`/api/sessions/${encodeURIComponent(id)}/turns`, { method: "POST", body: { content, stream: false, ...(hours ? { sendAsIs: true } : {}) } });
+          assert.equal(res.status, 200, await res.clone().text());
+        } finally {
+          late = 0;
+        }
+      };
+      await say("one ~holds 1000");
+      await say("two ~holds 2000");
+      await say("three ~holds 3000", 2);
+      assert.deepEqual(opened(), [["session/new", null], ["session/resume", windowFor(170_000)]], "the line taken at a cold send");
+      await say("four ~holds 150000");
+      const set = await shim.api(`/api/sessions/${encodeURIComponent(id)}/settings`, { method: "PATCH", body: { patch: { context: { compaction: { thresholdPercent: 50 } } } } });
+      assert.equal(set.status, 200);
+      await say("five", 2);
+      assert.equal(calls().filter((c) => c.method === "own compact").length, 1, "the agent made room in its own session");
+      assert.deepEqual(opened().length, 2, "and the turn went on in that session: no reopen right after its compaction");
+      await say("six", 4);
+      assert.deepEqual(opened().at(-1), ["session/resume", windowFor(100_000)], "its next cold send takes the moved line's window");
+    } finally {
+      archive.now = clock;
+    }
   });
 
   // (fails before: no — pinned for the lead's F1: the window an agent named for a model is kept by agent and model

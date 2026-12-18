@@ -4707,12 +4707,17 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       const reads = agentUp ? { kind: "agent", name: agentName, from: seeds ? "copy" : "session" } : { kind: "model", name: inner, from: "copy" };
       const lastTurn = typedCommand ? null : seen.at(-1) || null;
       const idleMs = lastTurn && endedAtOf(lastTurn) ? Math.max(0, now() - endedAtOf(lastTurn)) : 0;
+      /**
+       * The agent's cache by the page's clock, from when what its session holds was last counted or compacted.
+       * @param {string} up @param {{ endedAt?: number } | null} held
+       */
+      const agentCache = (up, held) => agentCacheClock(chain.meta?.spend?.last, up, held?.endedAt || endedAtOf(lastTurn), now());
       const cache = !lastTurn
         ? null
         : !agentUp
           ? modelCache(chain, cfg, inner, lastTurn, eff.model?.cacheTtl)
           : lastUp === agentUp && !seeds
-            ? agentCacheClock(chain.meta?.spend?.last, agentUp, at?.endedAt || endedAtOf(lastTurn), now())
+            ? agentCache(agentUp, at)
             : null;
       const askSwitch = switchedIn && !answering && !unattended && who.person && input?.sendAsIs !== true && !chosenForm;
       // A switch into a model Filament calls (the owner's of 11-08: the card should offer a handoff, and a switch into
@@ -5648,8 +5653,10 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
           // request holds them (`seenBy`).
           ...(seenHere ? { [SEEN_HEADER]: seenHere } : {}),
           ...(agentsLine ? { [LINE_HEADER]: String(agentsLine) } : {}),
-          // The agent's cache ran out by the clock the page shows: its session takes a moved line's window now (X14d).
-          ...(agentUp && cache?.state === "cold" ? { [CACHE_COLD_HEADER]: "1" } : {}),
+          // The agent's cache ran out by the clock the page shows, as the request goes out: its session takes a moved line's
+          // window now (X14d). Where it made room by its own compaction in this send, that ran on its cache just now: the
+          // turn goes on in it warm, and the window waits for its next cold send (F1, rv3).
+          ...(agentUp && cache && agentCache(agentUp, compacted?.ok && compacted.method === "own" ? agentHeld({ turns: seen, compactions, upstream: agentUp, window }) : at)?.state === "cold" ? { [CACHE_COLD_HEADER]: "1" } : {}),
           ...(earlierTry ? { [EARLIER_TRY_HEADER]: "1" } : {}),
           ...(load ? { "x-filament-memory-load": load } : {}),
         },
