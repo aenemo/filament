@@ -692,7 +692,7 @@ const readerFor = (proc, o) => createUpdateReader({ ...o, reports: !!proc && ses
 /**
  * What a session first read of its tools, where its agent keeps that (core/tools-read.js): as its record keeps it; none
  * of Filament's where it opened with no server of Filament's; else not known (null), as a session opened before
- * Filament kept what it read.
+ * Filament kept what it read, until the person's Send as it is takes it on with the tools as they stood then.
  * @param {any} conv @returns {import("../../../core/tools-read.js").ToolsRead | null}
  */
 const firstRead = (conv) => {
@@ -6682,9 +6682,12 @@ export class AcpBridge extends TurnBridge {
         return this.#runTurn(again, { flat, convKey, cwd, turn });
       }
       // The person's word takes the tools as they stand (`toolsTaken`): the same change asks nothing again, and one since,
-      // or one the word did not cover, is weighed against what the session first read, which it holds still.
-      if (answer.chosen) prior.toolsTaken = readNow.read;
-      else prior.toolsWent = { change, head, why: answer.goOn, tried: answer.tried === true };
+      // or one the word did not cover, is weighed against what the session first read, which it holds still. A session
+      // whose first read is not known is weighed from the word on against the tools it took (`firstRead`).
+      if (answer.chosen) {
+        prior.toolsTaken = readNow.read;
+        if (!priorRead) prior.toolsRead = readNow.read;
+      } else prior.toolsWent = { change, head, why: answer.goOn, tried: answer.tried === true };
       if (went?.why !== answer.goOn) {
         notes.push(`acp: ${title} keeps the tool definitions session ${prior.sessionId.slice(0, 8)} first read, and ${what} since: it goes on in it as it is, as ${answer.goOn}`);
         onEvent({ type: "text", own: true, text: `_filament: ${title} goes on in its session with the tool definitions it first read, though ${what} since: ${answer.goOn}._\n\n` });

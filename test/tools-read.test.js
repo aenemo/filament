@@ -507,6 +507,36 @@ describe("a session whose agent keeps what it first read, at the bridge", () => 
     }
   });
 
+  // (fails before: yes — the range read for 0.9.94: a session opened before Filament kept what it read went on past the
+  // update's card for one turn, then was let go at the next, though the person had chosen Send as it is)
+  test("a session whose first read is not known: Send as it is takes the tools as they stand then, so the turns after go on, after a restart too, and a change since is weighed", async () => {
+    const up = agent("unknown");
+    const stateFile = join(dir, "unknown.json");
+    const served = { now: tasks(["a", "b"]) };
+    let b = bridge(stateFile, served);
+    const where = { upstream: up, conversationId: "unknown", base: 0 };
+    try {
+      await turn(b, up, "one");
+      const conv = [...b.convs.values()].find((c) => c.upstreamId === "unknown");
+      assert.ok(conv?.toolsRead, "what it read kept");
+      delete conv.toolsRead;
+      b = await restarted(b, stateFile, served);
+      const two = await turn(b, up, "two", { stale: async () => ({ goOn: "you chose Send as it is", chosen: true }) });
+      assert.ok(two.notes.some((n) => /it goes on in it as it is, as you chose Send as it is/.test(n)), two.notes.join("\n"));
+      const three = await turn(b, up, "three");
+      assert.ok(!three.notes.some((n) => LET_GO.test(n)), three.notes.join("\n"));
+      b = await restarted(b, stateFile, served);
+      const four = await turn(b, up, "four");
+      assert.ok(!four.notes.some((n) => LET_GO.test(n)), four.notes.join("\n"));
+      served.now = tasks(["a"]);
+      assert.equal(await b.staleTools(where), "Filament's tasks takes its input otherwise", "a change since the person's word");
+      const five = await turn(b, up, "five");
+      assert.ok(five.notes.some((n) => LET_GO.test(n)), five.notes.join("\n"));
+    } finally {
+      await b.shutdown();
+    }
+  });
+
   // (fails before: yes — the lead's ruling on review #6: a session that went on past its stale tools, their summary not
   // written, was weighed as if it never had, and said so again, at every message)
   test("a stale change the session went on past: the same change under that compaction is told how it went, and said once, after a restart too; another change is weighed anew", async () => {
