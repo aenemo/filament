@@ -272,6 +272,21 @@ describe("Filament's door for a coding agent (s6 g-door)", () => {
     assert.deepEqual(found, [[{ id: "call-7", round: 1 }, true]], "the door's call, and whose it is by the door's");
     assert.deepEqual(s.claims, [MCP_DOOR, MCP_DOOR, MCP_DOOR], "claimed once, by the door");
   });
+
+  // (fails before: yes — the range read for 0.9.94: a chat its door let go of after its idle clock read every one of its
+  // servers' tools as gone, so the chat's card said them gone and held back its agent's own compaction)
+  test("what a session reads of its chat's servers: as they serve it while the door holds the chat; not known, not gone, once the door let go of it between turns", async () => {
+    const { ctx } = sessionOf();
+    const held = { now: true };
+    const door = connectorOf();
+    // As the door answers: none for a chat it holds no servers of now.
+    const srv = serverOf(ctx, { ...door, holds: (/** @type {string} */ chat) => chat === "chat-1" && held.now, tools: async (/** @type {[string, any, readonly string[]]} */ ...a) => (held.now ? door.tools(...a) : []) });
+    const read = await srv.readFor("tok");
+    assert.deepEqual([Object.keys(read?.read.files || {}), read?.unknown], [["echo", "write_note"], []]);
+    held.now = false;
+    const swept = await srv.readFor("tok");
+    assert.deepEqual([swept?.read.files, swept?.unknown], [undefined, ["files"]]);
+  });
 });
 
 describe("a fork of a session at an address of its own is answered what its session was as its agent listed it", () => {

@@ -668,11 +668,15 @@ export class McpToolServer {
     if (!ctx) return null;
     const own = Array.isArray(ctx.asOpened?.tools) ? ctx.asOpened.tools : this.#fitted(ctx, String(token)).listed;
     const chat = ctx.door?.servers?.length && this.connectors ? String(ctx.door.chat || "") : "";
-    const theirs = chat ? await /** @type {NonNullable<McpToolServer["connectors"]>} */ (this.connectors).tools(chat, this.#servedAs(ctx.door), ctx.door.servers) : [];
+    const connectors = /** @type {NonNullable<McpToolServer["connectors"]>} */ (this.connectors);
+    // A chat the door let go of between its turns is held again as its next turn starts: what its servers serve the
+    // session is not known till then, not gone.
+    const held = !!chat && connectors.holds(chat);
+    const theirs = held ? await connectors.tools(chat, this.#servedAs(ctx.door), ctx.door.servers) : [];
     const known = theirs.filter((s) => !s.problem);
     return {
       read: toolsRead([{ server: "filament", tools: own }, ...known.map((s) => ({ server: s.server, tools: s.tools.filter((t) => s.listed.has(String(t.name))) }))]),
-      unknown: theirs.filter((s) => s.problem).map((s) => s.server),
+      unknown: chat && !held ? [...ctx.door.servers] : theirs.filter((s) => s.problem).map((s) => s.server),
     };
   }
 

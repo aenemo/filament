@@ -791,6 +791,9 @@ export function createConnectorDoor({ key = randomBytes(32), auth = null, pool =
     /** The chats gone unasked past their clock let go of (a test's own clock; else every minute by itself). */
     sweep,
 
+    /** Whether the door holds a chat's servers now: one `sweep` let go of is held again by its next turn's `set`. @param {string} chat */
+    holds: (chat) => chats.has(chat),
+
     /**
      * The tools of a chat's servers at the door, for Filament's own (http/mcp.js, s6 g-door): each server's as it lists
      * them, and of them, by their own names, those an agent's session served `as` holds and holds whole (`servedOf`, the
