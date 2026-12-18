@@ -15,6 +15,9 @@
 // to a stand-in for the model and read the trait from them (`CODEX`); Claude Code's `reminders`, `heldLong` and
 // `ownCompaction` send its model calls to a stand-in for Anthropic's API (`claudeStandIn`).
 //
+// A trait only a signed-in run shows, which no probe here measures, is kept by hand under the probe name `signedInRun`,
+// its `seen` naming the run and the agent's version; `--write` keeps it, as it keeps every trait it did not probe.
+//
 // Probes spend the person's plan: they run only when asked.
 //   node scripts/parity-probe.mjs claude-code                 print the traits found
 //   node scripts/parity-probe.mjs claude-code --only hooks    one probe (several: --only a,b)
@@ -1734,13 +1737,14 @@ const CLAUDE = {
     }
   },
 
-  // The chat's line moved, as Filament leaves a session's auto-compact window until a reopen costs nothing (the lead's
+  // The chat's line moved, as Filament leaves a session's auto-compact window until its cache is gone (the lead's
   // X14d), with no model called (`claudeStandIn`). One session opened with one window: two turns; a third as a moved
   // line leaves it, read against the one before (`window.liveAppends`); `/compact`, the session opened again with
   // another window (as right after Filament's own compaction) and a turn whose first request is read against the last
-  // one before the compaction, its system prompt and tools byte for byte (`window.reopenKeepsPrefix`); and a turn cut at
-  // a quiet step, `/compact`, the session opened again there with a third window and a prompt that carries it on, read
-  // for the summary and the cut call (`window.reopenMidTurn`).
+  // one before the compaction, its system prompt and tools byte for byte (`window.reopenKeepsPrefix`: false where they
+  // differ, else not proven — the stand-in has none of a signed-in process's state, so the same bytes here show nothing
+  // of what a signed-in one sends); and a turn cut at a quiet step, `/compact`, the session opened again there with a
+  // third window and a prompt that carries it on, read for the summary and the cut call (`window.reopenMidTurn`).
   /** @returns {Promise<Record<string, Trait>>} */
   async lineMove(agent) {
     const home = scratch({}, "filament-parity-claude-home-");
@@ -1852,9 +1856,9 @@ const CLAUDE = {
           seen: `${seenEnds}; the moved line's request ${!live ? "never came" : live.length ? live.join("; ") : "held the one before it whole, its tools and system prompt byte for byte"}`,
         },
         "window.reopenKeepsPrefix": {
-          value: reopened ? reopened.length === 0 : null,
+          value: reopened?.length ? false : null,
           probe: "lineMove",
-          seen: `${seenEnds}; its compactions: ${boundaries.join(", ") || "none"}; the first request after it opened again ${!reopened ? "never came" : reopened.length ? reopened.join("; ") : "held the live query's before it whole, its tools and system prompt byte for byte"}${first.REOPENED && msgs(first.REOPENED).includes("PROBE-SUMMARY-1") ? ", and the summary" : ", and no summary"}`,
+          seen: `${seenEnds}; its compactions: ${boundaries.join(", ") || "none"}; the first request after it opened again ${!reopened ? "never came" : reopened.length ? reopened.join("; ") : "held the live query's before it whole, its tools and system prompt byte for byte, against the stand-in, which proves nothing of a signed-in process"}${first.REOPENED && msgs(first.REOPENED).includes("PROBE-SUMMARY-1") ? ", and the summary" : ", and no summary"}`,
         },
         "window.reopenMidTurn": {
           value: ended.cut === "cancelled" && ended.carry === "end_turn" && !!carried && msgs(carried).includes("PROBE-SUMMARY-2") && keptCut && !late,

@@ -305,7 +305,7 @@ export async function carryOn(q, { forms = null, noun, to, struck, chose, said, 
   for (;;) {
     const way = switchWay(switchPick(ask, { forms }), ask);
     if (!("room" in way)) {
-      said("send" in way ? `the ${noun} to ${to} went as the chat stands` : `${to}'s fresh session carries the chat as ${nameIn(CARRY_WORDS, way.carry)}`);
+      said("send" in way ? `the ${noun} to ${to} went as the chat stands` : q.resumes ? `${to} goes on in its session, handed the turns it missed as ${nameIn(CARRY_WORDS, way.carry)}` : `${to}'s fresh session carries the chat as ${nameIn(CARRY_WORDS, way.carry)}`);
       return "send" in way ? { sent: true } : { carry: way.carry };
     }
     const room = way.room;

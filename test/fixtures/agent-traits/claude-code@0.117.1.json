@@ -106,7 +106,7 @@
         "title"
       ],
       "probe": "init",
-      "at": "2026-12-17"
+      "at": "2026-12-18"
     },
     "acp.mcpCapabilities": {
       "value": [
@@ -115,7 +115,7 @@
         "sse"
       ],
       "probe": "init",
-      "at": "2026-12-17"
+      "at": "2026-12-18"
     },
     "queue.cancelKeepsWork": {
       "value": true,
@@ -127,19 +127,25 @@
       "value": true,
       "probe": "lineMove",
       "seen": "its prompts ended one: end_turn, two: end_turn, moved: end_turn, compact: end_turn, after: end_turn, reopened: end_turn, cut: cancelled, compactCut: end_turn, carry: end_turn; the moved line's request held the one before it whole, its tools and system prompt byte for byte",
-      "at": "2026-12-17"
+      "at": "2026-12-18"
     },
     "window.reopenKeepsPrefix": {
-      "value": true,
+      "value": null,
       "probe": "lineMove",
-      "seen": "its prompts ended one: end_turn, two: end_turn, moved: end_turn, compact: end_turn, after: end_turn, reopened: end_turn, cut: cancelled, compactCut: end_turn, carry: end_turn; its compactions: manual, manual; the first request after it opened again held the live query's before it whole, its tools and system prompt byte for byte, and the summary",
-      "at": "2026-12-17"
+      "seen": "its prompts ended one: end_turn, two: end_turn, moved: end_turn, compact: end_turn, after: end_turn, reopened: end_turn, cut: cancelled, compactCut: end_turn, carry: end_turn; its compactions: manual, manual; the first request after it opened again held the live query's before it whole, its tools and system prompt byte for byte, against the stand-in, which proves nothing of a signed-in process, and the summary",
+      "at": "2026-12-18"
     },
     "window.reopenMidTurn": {
       "value": true,
       "probe": "lineMove",
       "seen": "its prompts ended one: end_turn, two: end_turn, moved: end_turn, compact: end_turn, after: end_turn, reopened: end_turn, cut: cancelled, compactCut: end_turn, carry: end_turn; the cut call went into its summary request; the request that carried it on held the summary; the held answer never reached its conversation",
-      "at": "2026-12-17"
+      "at": "2026-12-18"
+    },
+    "compaction.rewordsTools": {
+      "value": true,
+      "probe": "signedInRun",
+      "seen": "Signed in, Claude Code 2.1.341 under claude-agent-acp 0.117.1, on sonnet, in Filament's patch 2 runs of 2026-12-18. The rerun, one process with no reopen (each request after the first on the live session): its first /compact changed the requests' shape (bc4109… to e3e33e…), Bash's description gaining \"IMPORTANT: Avoid using this tool to run `find`, `grep`, `cat`, `head`, `tail`, `sed`, `awk`, or `echo` commands, …\", the system prompt, the other tools and the parameters the same; the first request after it read 29,356 and wrote 19,375, at 10:32:31, inside the hour's lifetime of the entries run g5's chat wrote with that wording (09:54:43 to 10:04:41, ephemeral_1h). Its second and third /compact in the same process kept the wording (e3e33e…). Run g5: after its /compact and the session opened again, the first request's shape (458905…) differed from the one before (197984…) by the same sentence, and read 0 and wrote 50,392; its second /compact in that process kept the wording, the request after it reading 34,668. Seen after /compact only: Claude Code's automatic compaction was not seen. claude.exe against a closed port sent the sentence whatever the model (sonnet, opus), the start mode (auto, default, acceptEdits) or the sign-in (an API key, the login): what decides it was not found",
+      "at": "2026-12-18"
     }
   },
   "partial": true

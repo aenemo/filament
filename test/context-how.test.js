@@ -500,7 +500,7 @@ test("The way says what the method in force would leave now, and why it cannot r
 
 test("where a coding agent compacts by itself, in one line: at the line, at 67K at the earliest under it, before it at 967K, a moved line once its session takes it, its own point with no line handed", () => {
   const who = "Claude Code";
-  const later = "till its session takes your line: once Filament compacts it, its prompt cache runs out, or it opens again";
+  const later = "till its session takes your line: once its prompt cache runs out or it opens again";
   assert.equal(pointLine({ who, line: 400_000, point: { at: 400_000, line: 400_000 } }), "Claude Code compacts at your line, even mid-turn.");
   assert.equal(pointLine({ who, line: 50_000, point: { at: 67_000, line: 50_000 } }), "Claude Code compacts by itself at 67K at the earliest, even mid-turn; Filament checks your line between turns.");
   assert.equal(pointLine({ who, line: 990_000, point: { at: 967_000, line: 990_000 } }), "Claude Code compacts by itself at 967K, before your line.");

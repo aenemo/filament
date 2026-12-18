@@ -4805,9 +4805,6 @@ export class AcpBridge extends TurnBridge {
       const id = record(facts);
       if (was) conv.before = was;
       conv.basedOn = id;
-      // Opened again before its next request, it writes nothing more than it would: its next turn takes a moved line's
-      // window (the lead's X14d).
-      conv.reopenFree = true;
       this.convs.save();
       forkId = "";
       return facts;
@@ -6514,18 +6511,16 @@ export class AcpBridge extends TurnBridge {
       prior.keptTold = told;
     } else if (prior) delete prior.keptTold;
     // A session opened with another window than its chat's line asks keeps it (the lead's X14d, D1 "refined A"): opened
-    // again, Claude Code writes again what its live session held otherwise than its transcript. It takes the new window
-    // where that costs nothing more: right after a compaction Filament ran, before its next request (`reopenFree`; the
-    // parity probe's `lineMove`: that request byte for byte the live session's), once its prompt cache ran out by the
-    // page's clock, or as it opens again for something else. Meanwhile Filament holds the line: at a step of the turn
-    // (room-step.js) and before each message. Two lines that ask the same window (both under the least Claude Code takes)
-    // are one to it.
+    // again, Claude Code starts a new process, and nothing tells beforehand that the new one would read the warm cache —
+    // right after a compaction either (the lead's F1). It takes the new window only where its cache is gone either way:
+    // once its prompt cache ran out by the page's clock, or as it opens again for something else. Meanwhile Filament
+    // holds the line: at a step of the turn (room-step.js) and before each message. Two lines that ask the same window
+    // (both under the least Claude Code takes) are one to it.
     const was = prior?.line ?? null;
     const sameWindow = (was == null ? null : claudeCompactWindow(was).window) === plan.compactWindow;
     const windowMoved = !!prior && can.compactWindow && prior.procKey === priorAt && (can.sessions.resume || can.sessions.load) && !sameWindow;
-    const windowFree = prior?.reopenFree === true ? "compacted" : cacheColdOf(headers) ? "cold" : null;
-    const lineMoved = windowMoved && !!windowFree;
-    const freeWords = windowFree === "compacted" ? ", and Filament compacted it just now: opened again before its next request, it writes nothing more than it would" : ", and its prompt cache ran out: opened again, it writes nothing more than it would";
+    const lineMoved = windowMoved && cacheColdOf(headers);
+    const coldWords = ", and its prompt cache ran out: opened again now, with no warm cache to lose";
     // The options its adapter takes, as the session was last opened and as this turn gives them: a newer Filament's
     // that no switch above moved (the owner's list of 11-08) reach a session opened again outside a turn too, as after a
     // restart its agent's own compaction opens it with what its record kept (`#openAgain`). The window is the line's
@@ -6545,15 +6540,15 @@ export class AcpBridge extends TurnBridge {
             ? `what ${agentTitle(upstream)} is opened with changed since this session opened`
             : null
           : plan.line == null
-            ? `its chat names no compaction line now (it was ${Number(was).toLocaleString()} tokens), so Claude Code compacts at its own point${freeWords}`
+            ? `its chat names no compaction line now (it was ${Number(was).toLocaleString()} tokens), so Claude Code compacts at its own point${coldWords}`
             : was == null
-              ? `${side ? "its own compaction line" : "its chat's compaction line"} is ${plan.line.toLocaleString()} tokens${freeWords}`
-              : `its compaction line moved from ${was.toLocaleString()} to ${plan.line.toLocaleString()} tokens${freeWords}`;
+              ? `${side ? "its own compaction line" : "its chat's compaction line"} is ${plan.line.toLocaleString()} tokens${coldWords}`
+              : `its compaction line moved from ${was.toLocaleString()} to ${plan.line.toLocaleString()} tokens${coldWords}`;
     // One that keeps its window where Claude Code makes room by itself before the chat's line, or where the chat names
     // none now, says so once for that line: a lower line Filament holds, and says nothing of.
     const ownAt = was == null ? null : claudeCompactWindow(was).at;
     if (windowMoved && !lineMoved && !reopen && !prior?.lost && ownAt != null && (plan.line == null || ownAt < plan.line) && prior.windowTold !== (plan.line ?? 0)) {
-      notes.push(`acp: Claude Code keeps the auto-compact window its session opened with: it makes room by itself at ${ownAt.toLocaleString()} tokens, ${plan.line == null ? "where the chat names no line now" : `before the chat's ${plan.line.toLocaleString()}-token line`}, until Filament compacts it, its prompt cache runs out, or it is opened again`);
+      notes.push(`acp: Claude Code keeps the auto-compact window its session opened with: it makes room by itself at ${ownAt.toLocaleString()} tokens, ${plan.line == null ? "where the chat names no line now" : `before the chat's ${plan.line.toLocaleString()}-token line`}, until its prompt cache runs out or it is opened again`);
       prior.windowTold = plan.line ?? 0;
     }
     const { native, steering, toolsetOffered, wantMcp, mcpToken } = plan;
@@ -6744,8 +6739,6 @@ export class AcpBridge extends TurnBridge {
       conv.line = plan.line;
       delete conv.windowTold;
     }
-    // Its next request is this turn's: the moment a compaction of Filament's left for a free reopen is past.
-    delete conv.reopenFree;
     noteToolset({ plan, conv, turn, offeredNow, memoryWanted, pendingMcp: this.pendingMcp, notes });
 
     // What the session has of Filament's context (AC4-1): an open just now gave it the graph's tool or not, and Claude's
@@ -7041,8 +7034,8 @@ export class AcpBridge extends TurnBridge {
     // Room made at the chat's line as it stands (room-step.js, the owner's of 12-05): a chat's own turn (`lineNow`), on an
     // agent whose cancel keeps the turn's work and that says how its compaction went, where its session offers `/compact`.
     // Owed where what the agent holds reached the line and the line is under the point the session compacts at by itself,
-    // or the session was handed no window, whose own point nobody knows (the lead's X14d: it takes one at a moment that
-    // costs nothing), while a prompt of the turn's is out (`promptAtWork`); never while words queued at the
+    // or the session was handed no window, whose own point nobody knows (the lead's X14d: it takes one once its cache is
+    // gone), while a prompt of the turn's is out (`promptAtWork`); never while words queued at the
     // agent wait for it to take them in (its cancel drops them from its queue), nor while one of its own agents works
     // beside the turn, nor once the person sent the plan the agent proposed back (its adapter ended the turn for it).
     const roomed = !!lineNow && profile.cancelKeepsWork && sessionCan(proc).reportsCompaction;

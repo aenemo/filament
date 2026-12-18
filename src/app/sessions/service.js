@@ -6846,7 +6846,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * session holds it (Claude Code's auto-compact window, acp/toolset.js `claudeCompactWindow`; the step that makes room
    * at it, acp/room-step.js), so inside the turn a model of a smaller window would be filled past it with no room made,
    * and one of a bigger made room at too low a line. Its next turn draws the line from the new window, which the session
-   * takes where that costs nothing (acp/bridge.js, X14d), Filament holding a lower one till then. Null where the windows
+   * takes once its cache is gone (acp/bridge.js, X14d, F1), Filament holding a lower one till then. Null where the windows
    * are the same.
    * @param {any} cfg @param {any} eff @param {TurnSwitch} sw @param {{ name: string }} read
    */

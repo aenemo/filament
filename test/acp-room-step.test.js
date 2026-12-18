@@ -551,8 +551,8 @@ describe("through the app: the line moved in the session's settings while its ag
     /** @param {string} content */
     const say = (content) => shim.api(`/api/sessions/${encodeURIComponent(id)}/turns`, { method: "POST", body: { content, stream: false } });
     const prompts = () => lines(join(root, "prompts.jsonl")).map((p) => String(p.text));
-    // Its first turn names its 200,000-token window: the next names 85% of it, which the live session takes at a moment
-    // that costs nothing (the lead's X14d); until then Filament holds the line itself.
+    // Its first turn names its 200,000-token window: the next names 85% of it, which the live session takes once its
+    // cache is gone (the lead's X14d); until then Filament holds the line itself.
     const first = await say("one ~holds 1000");
     assert.equal(first.status, 200, await first.clone().text());
     const running = say("~steps ~holds 150000");

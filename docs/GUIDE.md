@@ -9348,9 +9348,10 @@ Then and Back after a break; under How it makes room, its way; and under Advance
   copy and the agent starts a fresh session from it. The row lets you choose one of the three.
 - **Your line while its turn runs.** Claude Code takes your line as its session opens and compacts there by itself,
   even mid-turn. A line you move later leaves its session as it is, since opening it again would have Claude Code read
-  the whole conversation anew at full price: it takes your line at the next moment that costs nothing, right after
-  Filament compacts it, at your first message once its prompt cache ran out (the chat's cache clock), or when it opens
-  again for another reason. Till then a higher line waits, said once in the run, and a lower one, or one under the
+  the whole conversation anew at full price: it takes your line only where its cache is gone either way, at your first
+  message once its prompt cache ran out (the chat's cache clock), or when it opens again for another reason. Not right
+  after a compaction either: its cache is still warm then, and Filament cannot tell beforehand that a session opened
+  again would read it. Till then a higher line waits, said once in the run, and a lower one, or one under the
   least it takes (67K), is Filament's to hold: between turns as any line is, and while a turn runs, once a call ends
   with none still running, Filament pauses the turn, has Claude Code compact in the same session, and the turn goes on,
   Claude Code told why. Never mid-call, nor at the end of the call that

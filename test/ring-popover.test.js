@@ -194,7 +194,7 @@ describe("the ring's popover, by variant (U3.3)", () => {
 
   // (fails before: yes — the lead's X14d: a moved line no longer opens Claude's session again, so its own point stays
   // where its window put it till it takes the line, and the popover said it took the line as a turn started)
-  test("a line moved since Claude's session took one: its own point stands, drawn, till its session takes the line at a moment that costs nothing", () => {
+  test("a line moved since Claude's session took one: its own point stands, drawn, till its session takes the line once its cache is gone", () => {
     const body = popover({ agent: true, name: "Claude Code", percent: 50, live: { facts: agentFacts(50_000, { at: 170_000, line: 170_000 }) } }).draw();
     assert.equal(sentenceOf(body), "Your line is 100K. Claude Code compacts by itself at 170K at the earliest, even mid-turn; Filament checks your line between turns.");
     assert.equal(byClass(body, "inst-cap-point").classList.contains("hidden"), false, "its session's own point, which it keeps");
@@ -202,7 +202,7 @@ describe("the ring's popover, by variant (U3.3)", () => {
     assert.equal(sentenceOf(running), "Past your line (100K) mid-turn. Claude Code compacts by itself at 170K at the earliest; Filament checks your line between turns.");
     assert.ok(labels(running).includes("Stop and compact"));
     const higher = popover({ agent: true, name: "Claude Code", percent: 90, live: { facts: agentFacts(50_000, { at: 170_000, line: 170_000 }) } }).draw();
-    assert.equal(sentenceOf(higher), "Claude Code compacts by itself at 170K, before your line (180K), till its session takes your line: once Filament compacts it, its prompt cache runs out, or it opens again.");
+    assert.equal(sentenceOf(higher), "Claude Code compacts by itself at 170K, before your line (180K), till its session takes your line: once its prompt cache runs out or it opens again.");
     assert.equal(byClass(higher, "inst-cap-point").classList.contains("hidden"), false);
     // Past its own point mid-turn, it compacts by itself at its next step, whatever line its session took.
     const past = popover({ agent: true, name: "Claude Code", percent: 90, live: { facts: agentFacts(50_000, { at: 170_000, line: 170_000 }), streaming: true, liveHeld: 185_000 } }).draw();
@@ -238,7 +238,7 @@ describe("the ring's popover, by variant (U3.3)", () => {
     assert.deepEqual(labels(running).slice(2, 4), ["Compact now…", "Stop and compact"], "the line acts by itself: beside Compact now…, as while any turn runs");
     // A line over its point: Claude Code reaches its own point first, till its session takes the line (X14d).
     const over = popover({ agent: true, name: "Claude Code", percent: 90, live: { facts: agentFacts(50_000, point) } }).draw();
-    assert.equal(sentenceOf(over), "Claude Code compacts by itself at 170K, before your line (180K), till its session takes your line: once Filament compacts it, its prompt cache runs out, or it opens again.");
+    assert.equal(sentenceOf(over), "Claude Code compacts by itself at 170K, before your line (180K), till its session takes your line: once its prompt cache runs out or it opens again.");
   });
 
   test("an agent that takes no line: your line acts between turns, it compacts at its own point; past it mid-turn, Stop and compact", () => {

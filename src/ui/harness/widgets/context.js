@@ -466,7 +466,7 @@ export function windowFace(view, live) {
  * known, an agent that takes no line): it compacts at a point of its own, drawn once one is known. After a compaction
  * the newest turn's facts still say it. `step`: Filament has it make room at the line as it stands, at its next step,
  * where that line is under its point (acp/room-step.js), or where it has none known (`at` null). A line moved since its
- * session took one leaves that point as it is until it takes the new line at a moment that costs nothing (X14d).
+ * session took one leaves that point as it is until it takes the new line once its cache is gone (X14d, F1).
  * @param {any} view  the session view @param {any} live  the composer's live figures
  * @returns {{ at: number | null, line: number | null, step?: boolean } | null}
  */
@@ -477,7 +477,7 @@ export function agentPointOf(view, live) {
 }
 
 /** Until a session that took another line takes yours, as the sentences say it (acp/bridge.js, X14d). */
-export const TAKES_LATER = "till its session takes your line: once Filament compacts it, its prompt cache runs out, or it opens again";
+export const TAKES_LATER = "till its session takes your line: once its prompt cache runs out or it opens again";
 
 /**
  * The popover's one sentence (HarnessV4_Tasks U3.3, C26): the room before the line, who makes room, and where. A turn

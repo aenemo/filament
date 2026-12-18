@@ -66,6 +66,14 @@ describe("carryOn: one order, one paid summary per transfer", () => {
     assert.deepEqual([tight.made, tight.went], [["handoff"], { carry: "words" }], "no side summary: the smallest form");
   });
 
+  // (fails before: yes — g5's S4: back on Claude Code, whose session of the chat was still up, the note said its "fresh
+  // session carries the chat as Folded" while it went on in the session it had, handed the turns it missed)
+  test("into a coding agent that still has its session: the note says it goes on in it, handed the turns it missed", async () => {
+    const r = await run({ ...AGENT, resumes: true, handoff: null, side: null }, {}, { forms: FORMS });
+    assert.deepEqual([r.made, r.went], [[], { carry: "fold" }]);
+    assert.deepEqual(r.said, ["Codex goes on in its session, handed the turns it missed as Folded"]);
+  });
+
   // (fails before: no — it pins Q1's other half: a handoff that never ran a paid pass leaves the side model's the next way)
   test("a handoff that could not start, nothing paid, leaves the side model's summary the next way", async () => {
     const r = await run({ ...LOOP, fold: null }, { handoff: { why: "no route reaches m", paid: false } });
