@@ -1056,7 +1056,7 @@ describe("a deleted chat's writes are kept while a round still to be recorded ma
       a.db.prepare = prepare;
     }
     const plans = asked
-      .filter((sql) => /DELETE FROM writes_gone|FROM chains ch/.test(sql))
+      .filter((sql) => /DELETE FROM writes_gone|\$\.paused\.treeFrom|WHEN t\.ended_at IS NULL/.test(sql))
       .map((sql) => prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...Array(sql.split("?").length - 1).fill(0)).map((/** @type {any} */ r) => String(r.detail)).join("\n"));
     for (const plan of plans) assert.doesNotMatch(plan, /\bSCAN (?:c|t|turns|round_changes)\b/, plan);
     assert.equal(plans.length, 3, "the drop and its two bounds");
