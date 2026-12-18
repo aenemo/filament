@@ -3059,13 +3059,11 @@ const sectionsOf = (text) => [...text.matchAll(/<([a-z_]+)>\n/g)].map((m) => m[1
  * @param {{ cwd: string, settings?: Record<string, unknown>, files?: Record<string, string>, args?: string[], params?: Record<string, unknown>, env?: Record<string, string> } & Pick<OpenOptions, "onPermission" | "onUpdate" | "promptMs">} o
  */
 async function agyOnStandIn(agent, base, homes, o) {
-  const folderEnv = KNOWN_AGENTS.find((a) => a.id === "antigravity-acp")?.folderEnv || {};
   const home = scratch({ [`${agyAppDir(agent)}/settings.json`]: JSON.stringify({ modelProvider: "gemini", ...o.settings }), ...o.files }, "filament-parity-agy-home-");
   homes.push(home);
   return open(agent, {
     cwd: o.cwd,
-    args: ["--gemini-dir", home, "--disable-telemetry", ...(o.args || [])],
-    env: { ...folderEnv, GEMINI_API_KEY: "parity-probe-no-key", GOOGLE_API_KEY: "parity-probe-no-key", GOOGLE_GEMINI_BASE_URL: base, ...o.env },
+    ...agyStandInStart(base, home, o),
     auth: "gemini-api-key",
     params: o.params,
     onPermission: o.onPermission,
@@ -3073,6 +3071,14 @@ async function agyOnStandIn(agent, base, homes, o) {
     promptMs: o.promptMs,
   });
 }
+/**
+ * How `agyOnStandIn` starts agy, in its --gemini-dir `home`, on the stand-in at `base`: its args after its own, and its
+ * variables over its environment. @param {string} base @param {string} home @param {{ args?: string[], env?: Record<string, string> }} [o]
+ */
+const agyStandInStart = (base, home, o = {}) => ({
+  args: ["--gemini-dir", home, "--disable-telemetry", ...(o.args || [])],
+  env: { ...(KNOWN_AGENTS.find((a) => a.id === "antigravity-acp")?.folderEnv || {}), GEMINI_API_KEY: "parity-probe-no-key", GOOGLE_API_KEY: "parity-probe-no-key", GOOGLE_GEMINI_BASE_URL: base, ...o.env },
+});
 /** The app-data folder agy is started with, under its --gemini-dir. @param {AgentSpec} agent */
 const agyAppDir = (agent) => (agent.args.indexOf("--app-data-dir") >= 0 && agent.args[agent.args.indexOf("--app-data-dir") + 1]) || "antigravity-acp";
 
@@ -3523,6 +3529,176 @@ const AGY = {
       stand.close();
       for (const home of homes) drop(home);
       drop(cwd);
+    }
+  },
+
+  // A change of the tools a session takes, as Filament opens a session again where its tools changed (acp/bridge.js:
+  // `session/resume` with its servers as they stand), offline on the stand-in for Gemini's API, in the mode a harness
+  // chat runs it in (`default`). The probe server's first list (parity-probe-mcp.mjs PROBE_MCP_SET): a turn calls the
+  // kept and the gone tool; the session opened again on the second list, a turn whose first request is read for what it
+  // declares (`tools.changeDeclared`), then calls the gone tool (`tools.changeGoneCall`), the new one and the kept one by
+  // its new field (`tools.changeFreshCall`). Then a second session on the first list, opened again on the second from a
+  // process of its own, as after Filament restarts, its first request read the same way.
+  /** @returns {Promise<Record<string, Trait>>} */
+  async toolsMove(agent) {
+    const probe = "toolsMove";
+    const cwd = workFolder({ "README.md": "probe\n" }, "filament-parity-PROBE-FOLDER-");
+    const notes = scratch();
+    const called = join(notes, "called.txt");
+    const server = (/** @type {"1" | "2"} */ set) => ({ ...probeServer(""), env: [{ name: "PROBE_MCP_SET", value: set }, { name: "PROBE_MCP_CALLED", value: called }] });
+    /** @type {[string, Record<string, string>][][]} */
+    const first = [[["probe_keep", { first: "x" }], ["probe_gone", {}]]];
+    // Each turn's calls in order, the n-th of a turn answering its n-th request; "ok" past them.
+    /** @type {Record<string, [string, Record<string, string>][][]>} */
+    const script = { ONE: first, TWO: [[["probe_gone", {}]], [["probe_fresh", {}], ["probe_keep", { second: "y" }]]], RONE: first, RTWO: [] };
+    /** Each turn's requests in order, by its words. @type {Record<string, any[]>} */
+    const turns = { ONE: [], TWO: [], RONE: [], RTWO: [] };
+    /** The probe server's tools as its model could read them at each turn's first request. @type {Record<string, ReturnType<typeof schemasOf>>} */
+    const read = {};
+    /** @type {string[]} */
+    const homes = [];
+    /**
+     * The probe server's part of a request's <mcp_servers> section: the name agy gives it there, the tools it declares
+     * whole (Eager) and those its model calls through call_mcp_tool (Lazy). @param {any} body
+     */
+    const listingOf = (body) => {
+      const part = (geminiSystemOf(body).match(/<mcp_servers>\n([\s\S]*?)<\/mcp_servers>/)?.[1] || "").split(/^# /m).slice(1).find((p) => p.startsWith("probe")) || "";
+      const [name = "", ...lines] = part.split(/\r?\n/);
+      const lazyAt = lines.indexOf("Lazy:");
+      const names = (/** @type {string[]} */ ls) => ls.map((l) => l.trim()).filter((l) => /^probe_[a-z_]+$/.test(l));
+      return { server: name.trim(), eager: names(lazyAt < 0 ? lines : lines.slice(0, lazyAt)), lazy: lazyAt < 0 ? [] : names(lines.slice(lazyAt + 1)) };
+    };
+    /**
+     * The probe server's tools as a request lists them, each with the form and fields of the schema agy keeps for it
+     * (`<appDataDir>/mcp/<server>/<tool>.json`, which its model reads), and the schemas kept there of tools it lists not.
+     * @param {any} body
+     */
+    function schemasOf(body) {
+      const l = listingOf(body);
+      const dir = join(/** @type {string} */ (homes.at(-1)), agyAppDir(agent), "mcp", l.server);
+      const files = l.server && existsSync(dir) ? readdirSync(dir).filter((n) => n.endsWith(".json")).map((n) => n.slice(0, -5)) : [];
+      /** @param {string} tool */
+      const schema = (tool) => {
+        try {
+          const j = JSON.parse(readFileSync(join(dir, `${tool}.json`), "utf8"));
+          return { form: /PROBE-([A-Z]+-FORM(?:-\d)?)/.exec(String(j?.description || ""))?.[1] ?? "?", fields: Object.keys((j?.inputSchema || j?.input_schema || j?.parameters || {}).properties || {}) };
+        } catch {
+          return { form: "?", fields: [] };
+        }
+      };
+      return { ...l, declared: Object.fromEntries([...l.eager, ...l.lazy].map((t) => [t, schema(t)])), unlisted: files.filter((f) => !l.eager.includes(f) && !l.lazy.includes(f)) };
+    }
+    let now = "";
+    const stand = await geminiStandIn((body) => {
+      // agy's own requests beside the turn's (a title) carry no system prompt of the session's.
+      if (!geminiSystemOf(body).includes("<user_information>")) return [{ text: "PROBE-TITLE" }];
+      const tag = [...JSON.stringify(body?.contents || []).matchAll(/PROBE-TOOLS-([A-Z]+)/g)].at(-1)?.[1];
+      if (tag && turns[tag] && !turns[tag].length) now = tag;
+      const asked = turns[now];
+      if (!asked) return [{ text: "ok" }];
+      asked.push(body);
+      if (asked.length === 1) read[now] = schemasOf(body);
+      const calls = script[now][asked.length - 1];
+      if (!calls) return [{ text: "ok" }];
+      // Declared whole, by its own name; listed Lazy, through call_mcp_tool.
+      const { server } = listingOf(body);
+      return calls.map(([name, args]) => {
+        const whole = geminiToolsOf(body).find((n) => n === `mcp_${server}_${name}`);
+        return { functionCall: whole ? { name: whole, args } : { name: "call_mcp_tool", args: { ServerName: server, ToolName: name, Arguments: args } } };
+      });
+    });
+    try {
+      const on = { ...agent, mode: "default" };
+      /** Its mode again, as a session opened again may not keep it. @param {AcpProcess} proc @param {string} sessionId */
+      const asking = (proc, sessionId) => proc.request("session/set_mode", { sessionId, modeId: "default" }, 60_000).catch(() => {});
+      /** @type {Record<string, string>} */
+      const ends = {};
+      const s = await agyOnStandIn(on, stand.base, homes, { cwd, params: { mcpServers: [server("1")] } });
+      const proc = /** @type {AcpProcess} */ (s.proc);
+      let reopenedAt = 0;
+      try {
+        ends.one = String((await s.prompt("PROBE-TOOLS-ONE: use the probe tools."))?.stopReason);
+        reopenedAt = Date.now();
+        await proc.request("session/resume", { sessionId: s.sessionId, cwd, mcpServers: [server("2")] }, 180_000);
+        await asking(proc, String(s.sessionId));
+        ends.two = String((await s.prompt("PROBE-TOOLS-TWO: use the probe tools again."))?.stopReason);
+      } finally {
+        await s.close();
+      }
+      const restartedAt = Date.now();
+      const r = await agyOnStandIn(on, stand.base, homes, { cwd, params: { mcpServers: [server("1")] } });
+      try {
+        ends.restartOne = String((await r.prompt("PROBE-TOOLS-RONE: use the probe tools."))?.stopReason);
+      } finally {
+        await r.close();
+      }
+      const start = agyStandInStart(stand.base, /** @type {string} */ (homes.at(-1)));
+      const again = new AcpProcess({ command: agent.command, args: [...agent.args, ...start.args], env: { ...envOf(agent), ...start.env }, cwd, log: () => {} });
+      again.start();
+      try {
+        await again.initialize();
+        await again.request("authenticate", { methodId: "gemini-api-key" }, 60_000);
+        again.onRequest("session/request_permission", (/** @type {any} */ p) => acpAnswer(p, ALLOW));
+        await again.request("session/resume", { sessionId: r.sessionId, cwd, mcpServers: [server("2")] }, 180_000);
+        await asking(again, String(r.sessionId));
+        ends.restartTwo = String((await again.request("session/prompt", { sessionId: r.sessionId, prompt: [{ type: "text", text: "PROBE-TOOLS-RTWO: reply ok." }] }, PROMPT_MS))?.stopReason);
+      } finally {
+        await ended(again);
+      }
+      /** Where a request still holds the first list's own words: its system prompt, its conversation. @param {any} body */
+      const firstWords = (body) => ({
+        system: ["KEEP-FORM-1", "GONE-FORM"].filter((w) => geminiSystemOf(body).includes(w)),
+        contents: ["KEEP-FORM-1", "GONE-FORM"].filter((w) => JSON.stringify(body?.contents || []).includes(w)),
+      });
+      /** Whether what its model could read keeps a tool gone since, or the kept one's first form. @param {ReturnType<typeof schemasOf> | undefined} r @param {any} body */
+      const staleIn = (r, body) =>
+        !!r && (Object.entries(r.declared).some(([name, x]) => /^probe_gone/.test(name) || (/^probe_keep/.test(name) && (x.form !== "KEEP-FORM-2" || !x.fields.includes("second")))) || firstWords(body).system.length > 0);
+      /**
+       * Each call's outcome, in the request after it: the function responses after its model's last calls (agy gives
+       * them as the model's own content), in its calls' order. @param {any} body @param {[string, Record<string, string>][]} calls
+       */
+      const outcomes = (body, calls) => {
+        const contents = Array.isArray(body?.contents) ? body.contents : [];
+        const from = contents.findLastIndex((/** @type {any} */ c) => (Array.isArray(c?.parts) ? c.parts : []).some((/** @type {any} */ p) => p?.functionCall));
+        const back = contents
+          .slice(from + 1)
+          .flatMap((/** @type {any} */ c) => (Array.isArray(c?.parts) ? c.parts : []))
+          .filter((/** @type {any} */ p) => p?.functionResponse)
+          .map((/** @type {any} */ p) => JSON.stringify(p.functionResponse.response ?? {}).slice(0, 300));
+        return calls.map(([name], i) => ({ name, text: back[i] ?? null }));
+      };
+      const short = (/** @type {ReturnType<typeof schemasOf> | undefined} */ r) => (r ? `as ${r.server}: ${Object.entries(r.declared).map(([n, d]) => `${n}:${d.form}:${d.fields.join("+")}`).join(" ")} (eager ${r.eager.length}, lazy ${r.lazy.length}${r.unlisted.length ? `, schemas kept unlisted: ${r.unlisted.join(", ")}` : ""})` : "nothing");
+      const calls = existsSync(called) ? readFileSync(called, "utf8").split("\n").filter(Boolean).map((l) => ({ name: l.split(" ")[0], at: Number(l.split(" ")[1]) })) : [];
+      const reached = (/** @type {string} */ name) => calls.some((c) => c.name === name && c.at >= reopenedAt && c.at < restartedAt);
+      const after = turns.TWO[0];
+      const restarted = turns.RTWO[0];
+      const gone = outcomes(turns.TWO[1], script.TWO[0]);
+      const fresh = outcomes(turns.TWO[2], script.TWO[1]);
+      const result = (/** @type {string} */ name) => fresh.some((o) => o.name === name && !!o.text?.includes(`PROBE-RESULT-${name}`));
+      return {
+        "tools.changeDeclared": {
+          // Stale where what its model reads of its tools (the listing and the schemas it keeps) keeps the first list's;
+          // the first list's words its conversation still holds are history.
+          value: after ? { stale: staleIn(read.TWO, after), restartStale: restarted ? staleIn(read.RTWO, restarted) : null, declared: read.TWO?.declared ?? {}, unlisted: read.TWO?.unlisted ?? [], history: firstWords(after).contents } : null,
+          probe,
+          seen: `its prompts ended ${Object.entries(ends).map(([k, v]) => `${k}: ${v}`).join(", ")}; before the change its calls came back ${JSON.stringify(outcomes(turns.ONE[1], script.ONE[0]))} and it listed ${short(read.ONE)}; the first request after it opened again ${after ? `listed ${short(read.TWO)}, the first list's words in ${JSON.stringify(firstWords(after))}` : "never came"}; opened again in a process of its own after the change, its first request ${restarted ? `listed ${short(read.RTWO)}, the first list's words in ${JSON.stringify(firstWords(restarted))}` : "never came"}`,
+        },
+        "tools.changeGoneCall": {
+          value: { reached: reached("probe_gone") },
+          probe,
+          seen: `a call of the tool gone since: ${JSON.stringify(gone)}`,
+        },
+        "tools.changeFreshCall": {
+          value: { fresh: result("probe_fresh"), keptNewField: result("probe_keep") },
+          probe,
+          seen: JSON.stringify(fresh),
+        },
+      };
+    } finally {
+      stand.close();
+      for (const home of homes) drop(home);
+      drop(cwd);
+      drop(notes);
     }
   },
   // Offline (s6 g-probe): what agy's own program does with an MCP server's tools and results, agy's model the stand-in

@@ -96,6 +96,75 @@
       "probe": "retention",
       "seen": "Nine prompts then /compact. Kept lists whole prompts by number. The marked prompt is number four (2,085 characters).",
       "at": "2026-12-15"
+    },
+    "acp.sessionCapabilities": {
+      "value": [
+        "additionalDirectories",
+        "close",
+        "fork",
+        "list",
+        "load",
+        "resume"
+      ],
+      "probe": "init",
+      "at": "2026-12-18"
+    },
+    "acp.mcpCapabilities": {
+      "value": [
+        "http"
+      ],
+      "probe": "init",
+      "at": "2026-12-18"
+    },
+    "tools.changeDeclared": {
+      "value": {
+        "stale": false,
+        "restartStale": false,
+        "declared": {
+          "probe_keep": {
+            "form": "KEEP-FORM-2",
+            "fields": [
+              "second"
+            ]
+          },
+          "probe_fresh": {
+            "form": "FRESH-FORM",
+            "fields": []
+          },
+          "probe_keep_up": {
+            "form": "KEEP-FORM-2",
+            "fields": [
+              "second"
+            ]
+          },
+          "probe_fresh_up": {
+            "form": "FRESH-FORM",
+            "fields": []
+          }
+        },
+        "unlisted": [],
+        "history": []
+      },
+      "probe": "toolsMove",
+      "seen": "its prompts ended one: end_turn, two: end_turn, restartOne: end_turn, restartTwo: end_turn; before the change its calls came back [{\"name\":\"probe_keep\",\"text\":\"{\\\"output\\\":\\\"PROBE-RESULT-probe_keep\\\"}\"},{\"name\":\"probe_gone\",\"text\":\"{\\\"output\\\":\\\"PROBE-RESULT-probe_gone\\\"}\"}] and it listed as probe: probe_keep:KEEP-FORM-1:first probe_gone:GONE-FORM: probe_keep_up:KEEP-FORM-1:first probe_gone_up:GONE-FORM: (eager 0, lazy 4); the first request after it opened again listed as probe_1c2de937: probe_keep:KEEP-FORM-2:second probe_fresh:FRESH-FORM: probe_keep_up:KEEP-FORM-2:second probe_fresh_up:FRESH-FORM: (eager 0, lazy 4), the first list's words in {\"system\":[],\"contents\":[]}; opened again in a process of its own after the change, its first request listed as probe: probe_keep:KEEP-FORM-2:second probe_fresh:FRESH-FORM: probe_keep_up:KEEP-FORM-2:second probe_fresh_up:FRESH-FORM: (eager 0, lazy 4), the first list's words in {\"system\":[],\"contents\":[]}",
+      "at": "2026-12-18"
+    },
+    "tools.changeGoneCall": {
+      "value": {
+        "reached": true
+      },
+      "probe": "toolsMove",
+      "seen": "a call of the tool gone since: [{\"name\":\"probe_gone\",\"text\":\"{\\\"error\\\":\\\"Encountered error in tool execution: calling \\\\\\\"tools/call\\\\\\\": no tool probe_gone\\\"}\"}]",
+      "at": "2026-12-18"
+    },
+    "tools.changeFreshCall": {
+      "value": {
+        "fresh": true,
+        "keptNewField": true
+      },
+      "probe": "toolsMove",
+      "seen": "[{\"name\":\"probe_fresh\",\"text\":\"{\\\"output\\\":\\\"PROBE-RESULT-probe_fresh\\\"}\"},{\"name\":\"probe_keep\",\"text\":\"{\\\"output\\\":\\\"PROBE-RESULT-probe_keep\\\"}\"}]",
+      "at": "2026-12-18"
     }
   },
   "partial": true
