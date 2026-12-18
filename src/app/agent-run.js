@@ -387,9 +387,11 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
   /**
    * The agent's own model call being written, for the speed gauge (`round-written`): when it first showed its writing
    * and when it last did (0 for not yet), and what its provider counted it wrote where the call's own message says it
-   * (Claude's raw message, on each of its blocks).
+   * (Claude's raw message, on each of its blocks). Claude Code sends a block as it ends, before its call's last count,
+   * so a block may carry the count the call started with: `msg` names the call, `fromHeld` is what the agent held as
+   * its first block came (claude-agent-acp's count at the call's start), `toHeld` its count at the call's end.
    */
-  let writing = { from: 0, at: 0, output: 0 };
+  let writing = { from: 0, at: 0, output: 0, msg: "", fromHeld: 0, toHeld: 0 };
   /** Claude's thinking estimate for its next call, heard before that call's output opened its round: where it began. */
   let nextFrom = 0;
   /** The agent's window as its own count last named it, null where it named none. */
@@ -508,13 +510,15 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
   const written = (output) => {
     const ms = writing.at - writing.from;
     if (output > 0) publish({ type: "round-written", round, output, ms: writing.from && ms >= RATED_MS ? ms : null });
-    writing = { from: nextFrom, at: nextFrom, output: 0 };
+    writing = { from: nextFrom, at: nextFrom, output: 0, msg: "", fromHeld: 0, toHeld: 0 };
     nextFrom = 0;
   };
 
   const closeRound = () => {
-    // A call whose message says its count is over with its round.
-    if (writing.output > 0) written(writing.output);
+    // A call whose message says its count is over with its round: the larger of what its blocks said and what the
+    // agent holds rose by across it, which is its count where the blocks carried the one it started with.
+    const rose = writing.fromHeld && writing.toHeld > writing.fromHeld ? writing.toHeld - writing.fromHeld : 0;
+    if (Math.max(writing.output, rose) > 0) written(Math.max(writing.output, rose));
     if (!round) return;
     if (roundThinking) publish({ type: "round-thinking", round, thinking: roundThinking });
     if (roundText) {
@@ -1334,6 +1338,9 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
     if (window) heldWindow = window;
     const exact = !ev.estimated;
     heldNow = { tokens, window, exact };
+    // The first count after the call's blocks, before any step of it ended, is its end's (claude-agent-acp's at the
+    // call's message_delta); one heard once a step ended is the next call's start.
+    if (exact && writing.fromHeld && !writing.toHeld && readyAt <= writing.at) writing.toHeld = tokens;
     const key = `${tokens}/${window}/${exact}`;
     if (key === lastHeld) return;
     lastHeld = key;
@@ -1414,6 +1421,7 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
       if (main && u) heardCall({ input: u.input_tokens, cacheRead: u.cache_read_input_tokens, cacheWrite: u.cache_creation_input_tokens, split: u.cache_creation }, msg);
       // Each block of the call ends as Claude sends it, its usage the call's: what it wrote, said as its round closes.
       if (main && msg && content.length && message.message?.model !== "<synthetic>") {
+        if (writing.msg !== msg) writing = { ...writing, msg, fromHeld: heldNow?.exact ? heldNow.tokens : 0, toHeld: 0 };
         writes();
         writing.output = Math.max(writing.output, Math.round(Number(u?.output_tokens)) || 0);
       }

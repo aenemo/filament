@@ -156,6 +156,59 @@ describe("the agent's count as it works (AC3-5)", () => {
     claude.close({ status: "done" });
     assert.deepEqual(apart.filter((e) => e.type === "round-written").map((e) => [e.output, e.ms]), [[100, 1000], [50, 1000]]);
   });
+
+  // (fails before: yes — the review of 12-18: Claude Code sends each block as it ends, before the call's message_delta,
+  // so its usage may hold the count the call started with; claude-agent-acp's own usage_update at that delta is the
+  // call's final count, which the gauge never read)
+  test("Claude's call whose blocks carry the count it started with: what it wrote is what the agent holds rose by across the call, as its count at the call's end says it — never a figure heard once its steps ran", () => {
+    let clock = 0;
+    /** @type {any[]} */
+    const events = [];
+    const run = createAgentRun({ publish: (e) => events.push(e), sink: { breakBlock: () => 0 }, rawMessages: true, now: () => clock });
+    const at = (/** @type {number} */ t, /** @type {any} */ ev) => {
+      clock = t;
+      run.take(ev);
+    };
+    const raw = (/** @type {string} */ id, /** @type {any[]} */ content, /** @type {number} */ output) =>
+      ({ type: "raw", message: { type: "assistant", parent_tool_use_id: null, message: { id, content, usage: { input_tokens: 3, output_tokens: output } } } });
+    const held = (/** @type {number} */ used) => ({ type: "usage", usage: { used, size: 200_000 } });
+    // Call 1: its start's count, its blocks with the count it started with (2), its end's; then its read runs.
+    at(1000, held(50_002));
+    at(1500, { type: "thought", text: "Where.", messageId: "m1" });
+    at(3000, raw("m1", [{ type: "thinking", thinking: "Where." }, { type: "tool_use", id: "c1", name: "Read", input: { file_path: "a.txt" } }], 2));
+    at(3100, { type: "tool", id: "c1", title: "Read a.txt", kind: "read", status: "pending", rawInput: { file_path: "a.txt" } });
+    at(3200, held(50_302));
+    at(5000, { type: "tool", id: "c1", status: "completed", content: [{ type: "content", content: { type: "text", text: "a" } }] });
+    // Call 2 starts with the read's result in it; its blocks again carry its start's count, and its end comes.
+    at(5100, held(50_902));
+    at(6000, { type: "text", text: "Done.", messageId: "m2" });
+    at(7000, raw("m2", [{ type: "text", text: "Done." }], 2));
+    at(7100, held(51_052));
+    clock = 8000;
+    run.close({ status: "done" });
+    assert.deepEqual(events.filter((e) => e.type === "round-written").map((e) => [e.output, e.ms]), [[300, 1500], [150, 1000]]);
+
+    // Blocks that carry the call's own count, and no figure at its end (claude-agent-acp says none where nothing moved):
+    // the next call's start, heard once the read ended, is none of this call's.
+    clock = 0;
+    events.length = 0;
+    const whole = createAgentRun({ publish: (e) => events.push(e), sink: { breakBlock: () => 0 }, rawMessages: true, now: () => clock });
+    for (const [t, ev] of /** @type {[number, any][]} */ ([
+      [1000, held(50_002)],
+      [1500, { type: "thought", text: "Where.", messageId: "m1" }],
+      [3000, raw("m1", [{ type: "tool_use", id: "c1", name: "Read", input: { file_path: "a.txt" } }], 300)],
+      [3100, { type: "tool", id: "c1", title: "Read a.txt", kind: "read", status: "pending", rawInput: { file_path: "a.txt" } }],
+      [5000, { type: "tool", id: "c1", status: "completed", content: [{ type: "content", content: { type: "text", text: "a" } }] }],
+      [5100, held(50_902)],
+      [6000, { type: "text", text: "Done.", messageId: "m2" }],
+      [7000, raw("m2", [{ type: "text", text: "Done." }], 150)],
+    ])) {
+      clock = t;
+      whole.take(ev);
+    }
+    whole.close({ status: "done" });
+    assert.deepEqual(events.filter((e) => e.type === "round-written").map((e) => [e.output, e.ms]), [[300, 1500], [150, 1000]]);
+  });
 });
 
 describe("the meter in a coding agent's session (AC3-5)", () => {
