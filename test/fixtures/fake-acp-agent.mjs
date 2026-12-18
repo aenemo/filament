@@ -1351,7 +1351,8 @@ async function handle(m) {
         answer = ` ${r.error ? `mcperr:${r.error.message}` : `mcp:${(r.result?.content || []).map((c) => c.text).join("")}`}`;
       }
       notify(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `kept:${kept.join(",")} heard:${words}${answer}` } });
-      return reply({ stopReason: "end_turn", usage: STEP_USAGE });
+      // FAKE_ACP_KEPT_STOP: how it ends (`refusal`: its model's provider refused it), else as a turn ends well.
+      return reply({ stopReason: process.env.FAKE_ACP_KEPT_STOP || "end_turn", usage: STEP_USAGE });
     }
     // `~failsecond`: the session's next prompt fails, overloaded, as an adapter fails one; this one goes on as it says.
     if (s.failNext) { s.failNext = false; return write({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: "Internal error", data: { errorKind: "overloaded", details: "Overloaded" } } }); }

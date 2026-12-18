@@ -7731,13 +7731,15 @@ export class AcpBridge extends TurnBridge {
       await goOn();
       // The work words queued in the turn run under, once the agent took them (`promptAtWork`): a step of it cut for room or
       // a switch answers their prompt cancelled, and the turn goes on from there as from its own prompt, that answer the
-      // turn's (`cutAnswer`), until every prompt it queued is answered with none such.
+      // turn's (`cutAnswer`) — after the answers of words queued before them, which came first — until every prompt it
+      // queued is answered with none such.
       if (room && queued && profile.queueCancelKeepsWork)
         while (!stopping() && !turn.planBack) {
-          const answer = await queued.cutAnswer(() => room.pending());
-          if (!answer || stopping()) break;
-          results.push(answer);
-          resultsAt = heardAt(answer);
+          const cut = await queued.cutAnswer(() => room.pending());
+          if (!cut) break;
+          results.push(...cut.before, cut.answer);
+          resultsAt = heardAt(cut.answer);
+          if (stopping()) break;
           await goOn();
         }
       // Only a prompt of the loops above goes on after a cancel: no step is cut past them, and words held for a cancel the

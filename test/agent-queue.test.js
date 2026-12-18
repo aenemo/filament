@@ -491,11 +491,46 @@ describe("the prompts a turn queues at the agent (adapters/agents/acp/queued.js)
     await new Promise((r) => setImmediate(r));
     cut = true;
     sent[1].answer({ stopReason: "cancelled", n: 2 });
-    assert.deepEqual(await claimed, { stopReason: "cancelled", n: 2 });
+    assert.deepEqual(await claimed, { answer: { stopReason: "cancelled", n: 2 }, before: [{ stopReason: "cancelled" }] }, "the uncut one, answered before it, read with it");
     cut = false;
-    assert.equal(await q.cutAnswer(() => true), null, "the uncut one is not the turn's, the cut one claimed once");
+    assert.equal(await q.cutAnswer(() => true), null, "the cut one claimed once");
     assert.deepEqual([q.untaken(), q.running()], [false, false], "all answered");
-    assert.deepEqual((await q.drained()).map((t) => t.answer), [{ stopReason: "cancelled" }], "the drain reads the uncut one alone");
+    assert.deepEqual(await q.drained(), [], "the turn read both");
+  });
+
+  // (fails before: yes — the P0 review of 12-18, finding 6: the drain read the answers that came before the one the turn
+  // went on from after it, the last of them taken for the turn's end)
+  test("cut: the answers before the one the turn goes on from are read with it, in order; those after it stay the drain's", async () => {
+    const { q, sent } = queue();
+    void q.send("first");
+    void q.send("never taken");
+    void q.send("second");
+    q.heard(echo("first"));
+    q.heard(echo("second"));
+    const claimed = q.cutAnswer(() => true);
+    sent[0].answer({ stopReason: "end_turn", n: 1 });
+    sent[1].fail(new Error("session gone"));
+    sent[2].answer({ stopReason: "cancelled", n: 2 });
+    assert.deepEqual(await claimed, { answer: { stopReason: "cancelled", n: 2 }, before: [{ stopReason: "end_turn", n: 1 }] }, "words never taken have no answer of the turn's");
+    void q.send("third");
+    q.heard(echo("third"));
+    sent[3].answer({ stopReason: "end_turn", n: 3 });
+    assert.equal(await q.cutAnswer(() => true), null);
+    /** @type {string | null} */
+    let lost = null;
+    const drained = await q.drained((e) => (lost = /** @type {Error} */ (e).message));
+    assert.deepEqual(drained.map((t) => t.answer), [{ stopReason: "end_turn", n: 3 }], "the answer after the cut alone");
+    assert.equal(lost, "session gone", "the failure of words never taken is the drain's still");
+    // The failure of words the agent took, answered before the cut, fails the turn there, as the drain's would.
+    const { q: failing, sent: asked } = queue();
+    void failing.send("a");
+    void failing.send("b");
+    failing.heard(echo("a"));
+    failing.heard(echo("b"));
+    const fails = failing.cutAnswer(() => true);
+    asked[0].fail(new Error("overloaded"));
+    asked[1].answer({ stopReason: "cancelled" });
+    await assert.rejects(fails, /overloaded/);
   });
 
   test("the page sends a note to a run whose agent queues words; it holds one only where the agent takes none mid-turn", () => {

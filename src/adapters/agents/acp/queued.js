@@ -48,8 +48,8 @@ export function echoOf(message) {
  */
 export function createQueued(prompt) {
   /**
-   * `claimed`: its answer was the turn's to go on from (`cutAnswer`), which `drained` reads no more.
-   * @type {{ text: string, pictures: number, took: boolean | "after", uuid: string, done: boolean, ran: boolean, claimed: boolean, settle: (took: boolean | "after") => void, answer: Promise<any> }[]}
+   * `read`: the turn read its answer already (`cutAnswer`), which `drained` reads no more.
+   * @type {{ text: string, pictures: number, took: boolean | "after", uuid: string, done: boolean, ran: boolean, read: boolean, settle: (took: boolean | "after") => void, answer: Promise<any> }[]}
    */
   const queued = [];
   /** A cycle of the agent's ended (its result) since it last took a prompt: words it takes now run after it. */
@@ -57,6 +57,8 @@ export function createQueued(prompt) {
   let closed = false;
   /** How many of the prompts queued, in order, `cutAnswer` has read the answers of. */
   let cutRead = 0;
+  /** How many of them came before the newest one the turn went on from: their answers came before its. */
+  let passed = 0;
   return {
     /** @param {string} text @param {import("./prompt.js").SteerImage[]} [images] @returns {Promise<boolean | "after">} */
     send(text, images = []) {
@@ -65,7 +67,7 @@ export function createQueued(prompt) {
       let settle = () => {};
       const took = new Promise((resolve) => (settle = resolve));
       const answer = prompt(text, images);
-      const q = { text: String(text).trim(), pictures: images.length, took: /** @type {boolean | "after"} */ (false), uuid: "", done: false, ran: false, claimed: false, settle, answer };
+      const q = { text: String(text).trim(), pictures: images.length, took: /** @type {boolean | "after"} */ (false), uuid: "", done: false, ran: false, read: false, settle, answer };
       const over = () => {
         q.done = true;
         if (!q.took) settle(false);
@@ -133,28 +135,37 @@ export function createQueued(prompt) {
     },
     /**
      * The next answer, in the order the words were queued, of a prompt the agent took and answered cancelled at a step
-     * the turn was cut at (`cut`, read as that answer comes): claimed for the turn, which goes on from it as from its
-     * own prompt's, so `drained` reads it no more. Each answer is read here once: one that was not the turn's stays the
-     * drain's, whatever is cut later. Null once every prompt queued so far is answered with none such.
+     * the turn was cut at (`cut`, read as that answer comes): the turn goes on from it as from its own prompt's. The
+     * agent answers what it queued in order, so the answers of prompts it took before that one came before it: the
+     * turn reads them with it (`before`), in order, never after the prompt it goes on with. `drained` reads none of
+     * them more; the answers that come after it stay the drain's. Each answer is judged here once, whatever is cut
+     * later. Null once every prompt queued so far is answered with none such. Rejects, as `drained` does, with the
+     * failure of a prompt the agent took before it.
      * @param {() => boolean} cut
-     * @returns {Promise<any | null>}
+     * @returns {Promise<{ answer: any, before: any[] } | null>}
      */
     async cutAnswer(cut) {
       while (cutRead < queued.length) {
         const q = queued[cutRead];
         const answer = await q.answer.catch(() => null);
         cutRead++;
-        if (q.took && answer?.stopReason === "cancelled" && cut()) {
-          q.claimed = true;
-          return answer;
-        }
+        if (!(q.took && answer?.stopReason === "cancelled" && cut())) continue;
+        const before = [];
+        for (const p of queued.slice(passed, cutRead - 1))
+          if (p.took) {
+            before.push(await p.answer);
+            p.read = true;
+          }
+        passed = cutRead;
+        q.read = true;
+        return { answer, before };
       }
       return null;
     },
     /**
      * Once every prompt queued is answered, those queued meanwhile too, the turn takes no more. → the answers of those
-     * the agent took, in order, with how. Rejects with the failure of one it took; the failure of one it never took is
-     * handed to `untaken` — the agent may have lost the session under it.
+     * the agent took that the turn has not read (`cutAnswer`), in order, with how. Rejects with the failure of one it
+     * took; the failure of one it never took is handed to `untaken` — the agent may have lost the session under it.
      * @param {(e: unknown) => void} [untaken]
      * @returns {Promise<{ answer: any, took: true | "after" }[]>}
      */
@@ -163,7 +174,7 @@ export function createQueued(prompt) {
       const answers = [];
       for (let i = 0; i < queued.length; i++) {
         const q = queued[i];
-        if (q.claimed) continue;
+        if (q.read) continue;
         const answer = await q.answer.catch((e) => {
           if (q.took) throw e;
           untaken(e);

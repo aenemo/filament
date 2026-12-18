@@ -414,10 +414,10 @@ describe("Claude Code's turn, its line moved under what it holds", () => {
   /**
    * Turn 15 of chat 4wtlhhsi, replayed: a `~queue3` turn holding 150,000, its line moved from 170,000 to 80,000 and words
    * queued while its first step runs, which Claude takes in at that step's end; then its second step ends, and the
-   * third and the turn's end follow where no room was made.
-   * @param {string} id @param {Record<string, string>} [env]
+   * third and the turn's end follow where no room was made. `words`: what is queued, in order.
+   * @param {string} id @param {Record<string, string>} [env] @param {string[]} [words]
    */
-  const queuedTurn = async (id, env = {}) => {
+  const queuedTurn = async (id, env = {}, words = ["and the tests too"]) => {
     const gate = join(dir, `${id}-gate`);
     mkdirSync(gate);
     const calls = join(dir, `${id}-calls.jsonl`);
@@ -428,8 +428,9 @@ describe("Claude Code's turn, its line moved under what it holds", () => {
     const run = bridge.run({ upstream, modelId: "fake-a", format: "anthropic", body: bodyOf("~queue3 ~holds 150000"), conversationId: id, headers: harness(170_000), onEvent: (/** @type {any} */ e) => void events.push(e), lineNow: () => lineNow });
     await until(() => events.some((e) => e.type === "tool" && e.id === "q1") || null, "the turn's first step under way");
     lineNow = 80_000;
-    const took = events.find((e) => e.type === "session")?.steer.send("and the tests too");
-    await until(() => lines(calls).some((c) => c.method === "queued prompt") || null, "the words queued at the agent");
+    const steer = events.find((e) => e.type === "session")?.steer;
+    const took = words.map((w) => steer.send(w));
+    await until(() => lines(calls).filter((c) => c.method === "queued prompt").length === words.length || null, "the words queued at the agent");
     writeFileSync(join(gate, "q1"), "");
     await until(() => events.some((e) => e.type === "tool" && e.id === "q2") || null, "the cycle that took the words at its next step");
     writeFileSync(join(gate, "q2"), "");
@@ -437,12 +438,12 @@ describe("Claude Code's turn, its line moved under what it holds", () => {
     await until(() => prompts(id).includes("/compact") || events.some((e) => e.type === "tool" && e.id === "q3") || null, "room made, or the step after");
     for (const f of ["q3", "end"]) writeFileSync(join(gate, f), "");
     const out = await run;
-    return { out, events, took: await took };
+    return { out, events, took: await Promise.all(took) };
   };
 
   test("words queued in the turn: no room while the agent has not taken them, said once; room in the cycle that runs them", async () => {
     const { out, events, took } = await queuedTurn("queued");
-    assert.equal(took, true, "taken into the running work");
+    assert.deepEqual(took, [true], "taken into the running work");
     const sent = prompts("queued");
     assert.deepEqual(sent.slice(0, 2), ["~queue3 ~holds 150000", "/compact"], sent.join(" | "));
     assert.deepEqual(carryOnParts(sent[2]), [{ text: MADE, by: "filament", at: sent[2].length - MADE.length }]);
@@ -468,11 +469,22 @@ describe("Claude Code's turn, its line moved under what it holds", () => {
     assert.deepEqual(out.point, { at: 170_000, line: 170_000, step: true });
   });
 
+  // (fails before: yes — the P0 review of 12-18, finding 6: the first words' answer, which came before the cut, was read
+  // after the turn went on, and the turn ended as it said)
+  test("two words queued, room made in the second's work: the turn ends as it went on, the answer to the first read before it", async () => {
+    const { out, events, took } = await queuedTurn("queuedtwo", { FAKE_ACP_KEPT_STOP: "refusal" }, ["and the tests too", "and the docs"]);
+    assert.deepEqual(took, [true, true], "both taken into the running work");
+    const sent = prompts("queuedtwo");
+    assert.deepEqual(sent.slice(0, 2), ["~queue3 ~holds 150000", "/compact"], sent.join(" | "));
+    assert.match(events.filter((e) => e.type === "text").map((e) => e.text).join(""), new RegExp(`kept:q1,q2 heard:${MADE.replace(/[[\].()]/g, "\\$&")}$`));
+    assert.equal(out.stopReason, "refusal", "the prompt the turn went on with was refused, the turn's last answer");
+  });
+
   // (fails before: no — a guard the mutation pass asked for: on an adapter whose cancel in the work queued words run under
   // no probe read, words it took into the running work hold room off until their cycle ends, as before X14c)
   test("words taken into the work on an adapter no probe read for it: no room until their cycle ends, said once", async () => {
     const { out, events, took } = await queuedTurn("joined", { FAKE_ACP_CLAUDE_VERSION: "0.114.0", FAKE_ACP_QUEUE_JOINS: "1" });
-    assert.equal(took, true, "taken into the running work");
+    assert.deepEqual(took, [true], "taken into the running work");
     assert.deepEqual(prompts("joined"), ["~queue3 ~holds 150000"], "no `/compact`");
     assert.match(events.filter((e) => e.type === "text").map((e) => e.text).join(""), /heard:and the tests too /);
     assert.equal(out.stopReason, "end_turn");
