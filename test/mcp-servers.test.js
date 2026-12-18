@@ -219,6 +219,37 @@ describe("credentials (HS-D8)", () => {
     }
   });
 
+  // (fails before: yes — g1's C4: the alignment opened the layer, where a value another key sealed opens as "", and wrote
+  // that back: a secret.key missing or another's cost the credential for good, with no one's act)
+  test("a chat's layer brought to its row as an older file opens keeps a credential another secret key sealed, as it was kept", () => {
+    const dir = mkdtempSync(join(tmpdir(), "filament-mcps-align-"));
+    /** @type {Archive[]} */
+    const opened = [];
+    const open = (/** @type {Buffer} */ secretKey) => {
+      const a = new Archive({ file: join(dir, "archive.db"), key: null, secretKey });
+      opened.push(a);
+      return a;
+    };
+    try {
+      const mine = randomBytes(32);
+      const a = open(mine);
+      const chain = a.chainForKey("h:align", { cwd: dir, client: "harness" });
+      a.setChainSettings(chain.id, { display: { pinned: true }, plugins: { mcp: [github] } });
+      // As 0.9.93 left a fork: its layer pinned, its row not.
+      a.db.prepare("UPDATE chains SET meta_json = ? WHERE id = ?").run("{}", chain.id);
+      a.schemaMetaSet("mirrorsAligned", 0);
+      a.close();
+      const other = open(randomBytes(32));
+      assert.equal(other.schemaMetaGet("mirrorsAligned"), 1);
+      assert.equal(other.chainSettings(chain.id).display?.pinned, undefined, "brought to its row: unpinned");
+      other.close();
+      assert.equal(open(mine).chainSettings(chain.id).plugins.mcp[0].env.GITHUB_TOKEN, TOKEN, "its own key opens it still");
+    } finally {
+      for (const a of opened) a.close();
+      removeTreeSync(dir);
+    }
+  });
+
   // (fails before: yes — a language server's options and settings went out in plain in every settings answer)
   test("a language server's credentials, under a credential's name or within one: masked wherever the knob sits — flat, nested, a change row —, the rest as written", () => {
     const out = maskAnswer({

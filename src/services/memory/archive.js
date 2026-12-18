@@ -2306,6 +2306,8 @@ export class Archive {
    * of a flag (session-settings.js `MIRRORS`) is brought to one. A knob the screens alone read is what the chat's row
    * showed — the lists drew it so, and the person acted on that —, so the layer takes the row's; any other is what the
    * chat's turns went under, so the row takes the layer's. Marked in schema_meta (`mirrorsAligned`), so it runs once.
+   * The layer is read as kept, its credentials sealed: a flag is none of them, and one this key cannot open stays
+   * as it was sealed.
    */
   #alignMirrors() {
     if (this.schemaMetaGet("mirrorsAligned") === 1) return;
@@ -2313,7 +2315,7 @@ export class Archive {
     const read = flags.map((m) => `CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.${m.meta}') END AS "${m.meta}"`).join(", ");
     this.#tx(() => {
       for (const r of this.#q(`SELECT id, settings_json, ${read} FROM chains`).all()) {
-        const layer = cryptLayer(parseJson(r.settings_json, null), this.secretKey, "open");
+        const layer = parseJson(r.settings_json, null);
         const flat = flatten(layer);
         const apart = flags.filter((m) => (flat[m.path] === m.on) !== !!r[m.meta]);
         const shown = apart.filter((m) => KNOBS[m.path].reach === "screens");
