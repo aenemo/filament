@@ -1703,8 +1703,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     if (walled?.(inner)) return null;
     const up = agentSessionOf(cfg, inner);
     if (up) {
-      // The open agent would summarize its whole session, including the unanswered message.
-      if (last.meta?.switchPending) return null;
+      // Where a move left its turn unanswered, the agent's summary leaves that message out (`unanswered`).
       const found = findUpstream(cfg, up);
       const ref = { upstream: up, chainId: chain.id, cwd, base: basesOf(compactions, turns).of(up) };
       const sealed = sealedIn(compactionHead(compactions), ref);
@@ -8951,7 +8950,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       : null;
     if (sealed && to && room?.writer && budget == null)
       throw refusal(409, `${toName} has no room left under its line for a summary of what only ${sealed.by || "the agent"}'s session holds`);
-    const selfWriter = room?.writer && budget != null ? { ...room.writer, budget } : room?.writer || null;
+    // A move's unanswered message goes on whole after the summary: the agent's session holds it, and leaves it out.
+    const selfWriter = room?.writer ? { ...room.writer, ...(budget != null ? { budget } : {}), ...(viewed.at(-1)?.meta?.switchPending ? { unanswered: true } : {}) } : null;
     // Compact and send: the person's message goes once the room is made, ahead of a wake (`roomFor`).
     const release = claimCompaction(chain, { sending });
     const stopper = compactionStop(chain, within);

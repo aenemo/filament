@@ -729,11 +729,15 @@ describe("through the app, on Codex", () => {
   let root = "";
   let projDir = "";
   let heard = "";
+  /** Where a test says Codex's next call comes (FAKE_CODEX_TICK_DIR). */
+  let ticks = "";
   before(async () => {
     root = mkdtempSync(join(tmpdir(), "filament-own-pointer-"));
     projDir = join(root, "project");
     heard = join(root, "codex-calls.jsonl");
+    ticks = join(root, "ticks");
     mkdirSync(projDir);
+    mkdirSync(ticks);
     writeFileSync(join(projDir, "README.md"), "hello agent\n");
     const git = (/** @type {string[]} */ ...args) => execFileSync("git", args, { cwd: projDir, stdio: "ignore" });
     git("init", "-q");
@@ -744,7 +748,7 @@ describe("through the app, on Codex", () => {
     shim = await startApp({
       configure: (cfg) => {
         cfg.upstreams = [
-          { id: "cx", name: "Codex", type: "codex", acp: { command: NODE, args: [CODEX], env: { FAKE_CODEX_CALLS: heard }, cwdDefault: projDir, permissions: "allow-all" } },
+          { id: "cx", name: "Codex", type: "codex", acp: { command: NODE, args: [CODEX], env: { FAKE_CODEX_CALLS: heard, FAKE_CODEX_TICK_DIR: ticks }, cwdDefault: projDir, permissions: "allow-all" } },
           { id: "cc", name: "Claude Code (agent via ACP)", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CLAUDE: "1", FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
           // An agent that says none of its compactions, as Gemini CLI compressed its history.
           { id: "qt", name: "Quiet (agent via ACP)", type: "acp", acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: projDir, permissions: "allow-all", hints: false } },
@@ -1408,6 +1412,39 @@ describe("through the app, on Codex", () => {
     assert.deepEqual([done.compaction.fromTurn, done.compaction.toTurn, done.compaction.detail.pointed], [3, 5, before]);
     const lead = shown((await preview(id, "five")).current.prompt.messages[0]);
     assert.ok(lead.startsWith(`${leadOver(3, 5)}\n[Of the turns before it, turns 1–2 are not in this copy: `), lead);
+  });
+
+  // (fails before: yes — the P0 review of 12-18, R-2: a move made while Codex's turn ran refused Codex's own summary, as
+  // its session held the unanswered message too, though it alone held turns 1–2: the move carried the pointer)
+  test("pmove 7, Ask off: a move made while a Codex turn runs, after Codex compacted its own way: Codex writes the summary of the turns only its session holds, the unanswered message left out, and that message goes on whole after it", async () => {
+    const id = await open("cx/gpt-6-astra");
+    for (const w of ["one", "two"]) await say(id, `${w} ${PAD}`);
+    const pointer = await ownCompact(id);
+    await askHandoff(false);
+    try {
+      const switchOf = async () => (await json(`${at(id)}/switch`)).switch;
+      const going = shim.api(`${at(id)}/turns`, { method: "POST", body: { content: "~steer three", stream: false } });
+      await until(async () => (await switchOf())?.on?.upstream === "cx" || null, "Codex's turn running");
+      const asked1 = up.received.length;
+      await pick(id, "m-1");
+      await until(async () => (await switchOf())?.pending || null, "the move waiting for Codex's next step");
+      writeFileSync(join(ticks, "tick"), "");
+      const r = await going;
+      assert.equal(r.status, 200, await r.clone().text());
+      const archive = /** @type {any} */ (shim.app.memory.archive);
+      const on = await until(() => archive.turnBodies(id).find((/** @type {any} */ t) => t.meta?.by === "switch" && t.finished) || null, "the turn on m-1");
+      const [, made, ...more] = rows(id);
+      assert.deepEqual([rows(id)[0].id, made?.method, made?.from_turn, made?.to_turn, made?.detail?.pointed, more.length], [pointer.id, "summary", 1, 2, undefined, 0]);
+      // Codex was told to leave the message it had not answered out of its summary.
+      assert.match(prompts().at(-1), /The person's newest message and the work done on it so far go on after your summary as they are: leave them out entirely/);
+      const req = up.received.slice(asked1).find((c) => Array.isArray(c.body?.messages) && c.body.messages.some((/** @type {any} */ m) => JSON.stringify(m).includes("~steer three")));
+      const sent = (req?.body.messages || []).map(shown);
+      assert.ok(sent[0]?.startsWith(leadOver(1, 2)), JSON.stringify(sent).slice(0, 400));
+      assert.ok(sent.at(-1)?.includes("~steer three"), "the unanswered message goes on whole after it");
+      assert.equal(on.model, "m-1");
+    } finally {
+      await askHandoff(true);
+    }
   });
 });
 

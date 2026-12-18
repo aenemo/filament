@@ -773,7 +773,12 @@ describe("a move to another engine, provider or account while the turn runs", ()
     // (fails before: yes — the record kept no word of what carried the move, nor of the summary struck before it)
     const carriedBy = all[2].meta?.carriedBy;
     assert.equal(carriedBy?.way, "fold", JSON.stringify(carriedBy));
-    assert.deepEqual(carriedBy.struck.map((/** @type {any} */ s) => [s.way, s.by]), [["side", "a summary by the side model"]]);
+    // The card offered ag's own summary too, which leaves the unanswered message out (the P0 review of 12-18, R-2): only
+    // the one chosen is made.
+    assert.deepEqual(carriedBy.struck.map((/** @type {any} */ s) => [s.way, s.by, s.why]), [
+      ["side", "a summary by the side model", carriedBy.struck[0].why],
+      ["handoff", "a summary by ag", "only the summary chosen on the switch's card is made"],
+    ]);
     assert.ok(carriedBy.struck[0].why, "why it was struck");
   });
 

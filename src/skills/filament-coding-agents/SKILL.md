@@ -176,7 +176,7 @@ The default is **At its next step**, once the agent's calls and hooks finish. Wi
 - **Another engine, account or `model.window`** moves at a safe step, outside plan proposals, after background
   agents finish. The new turn gets the unanswered message and pictures, with the selected history or the recommended
   form that fits at launch. Only earlier turns can be summarized (`handoff` or `side`, with an optional one-time
-  writer), never two. Agents take `words`, `fold`, `fold+2` or `plain`; the loop takes `send` or `fold` (a line per
+  writer), never two; an agent writing the `handoff` is told to leave the unanswered message out. Agents take `words`, `fold`, `fold+2` or `plain`; the loop takes `send` or `fold` (a line per
   tool call, no model call). An open session that has the question gets only the updates. Stop cancels. If the first
   turn ends normally, only held messages continue.
 - **Messages waiting in Filament** follow an approved step to the selected account. A message already handed

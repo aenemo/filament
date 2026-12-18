@@ -9620,7 +9620,8 @@ its next step (Filament's loop at a round's start; a coding agent once a call of
 running and none of its own background agents at work, never at the call that proposes a plan), its reply closing on
 Filament's line. The next model receives your unanswered message and pictures directly. A written summary covers
 only earlier turns. If you switch back to a session that still has the question, it only gets the updates.
-A coding agent that can only summarize its whole session cannot write this handoff.
+A coding agent that writes this handoff is told to leave your unanswered message, and its work on it, out of its
+summary.
 The chat shows which model is continuing your message and which turn it came from, even before the first word
 of the reply. New messages wait in the queue until the continuation finishes.
 **Stop** cancels a move, even during a summary. You can still adjust effort. A text question can follow a

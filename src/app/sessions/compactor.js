@@ -66,6 +66,13 @@ export const FORK_MIN_TOKENS = 2048;
 export const forkSummaryInstruction = (budget = null) =>
   `[Filament: this conversation has reached its compaction line. Write its compaction summary now: a later model continues the work from your summary alone, in place of everything above — the summary an earlier compaction left at the start included.\n\n${SUMMARY_SHAPE}\n\n${budget ? `Keep it within about ${budget.toLocaleString("en-US")} tokens: the model it is for has room for that much. ` : ""}Do not call tools. Return only the <summary> block.]`;
 export const FORK_SUMMARY_INSTRUCTION = forkSummaryInstruction();
+/**
+ * The same where the session's newest message is not answered yet (a move made while its turn ran): that message and
+ * the work done on it go on whole after the summary, which leaves them out (`SelfWriter`'s `unanswered`).
+ * @param {number | null} [budget]
+ */
+export const unansweredForkInstruction = (budget = null) =>
+  `[Filament: write this conversation's compaction summary now, of the history before the person's newest message: a later model continues the work from your summary in place of that history — the summary an earlier compaction left at the start included. The person's newest message and the work done on it so far go on after your summary as they are: leave them out entirely, including from the list of messages and next steps.\n\n${HISTORY_SHAPE}\n\n${budget ? `Keep it within about ${budget.toLocaleString("en-US")} tokens: the model it is for has room for that much. ` : ""}Do not call tools. Return only the <summary> block.]`;
 export const EARLIER_FORK_INSTRUCTION = `[Filament: summarize only the completed turns, including any previous summary. The user message immediately above this instruction is being worked on now. Exclude it entirely, including from the list of messages and next steps. Use only the history before it.\n\n${HISTORY_SHAPE}\n\nDo not call tools. Return only the <summary> block.]`;
 
 /** What a fork's summary costs beyond the cached conversation: the instruction itself, written once. */
@@ -111,9 +118,11 @@ export function foldedTurnsWeight(perTurn) {
  * @typedef {{ model: string, fork: boolean, why: string, cost: number | null, listCost: number | null, agent?: true }} Writer
  * @typedef {{ cost: number | null, listCost: number | null }} Priced
  * @typedef {{ model: string, write: (instruction: string, signal: AbortSignal | null) => Promise<import("../../core/ports.js").AgentSummary>,
- *   sealed?: import("./compaction.js").Pointed | null, budget?: number | null }} SelfWriter
+ *   sealed?: import("./compaction.js").Pointed | null, budget?: number | null, unanswered?: boolean }} SelfWriter
  *   `sealed`: what the copy's head, a pointer, left out, which the writer's session holds (the lead's reply to
  *   lt_bdb559f7): its summary stands for those turns too. `budget`: the tokens the side it is written for has room for.
+ *   `unanswered`: the session's newest message is one a move left unanswered, which goes on whole after the summary
+ *   (`unansweredForkInstruction`).
  */
 /**
  * Where a running compaction is, said as it moves (HarnessV3-FailurePoints §5.1 item 3): who writes the summary, or
@@ -890,7 +899,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
    * @param {SelfWriter} self @param {AbortSignal | null} signal
    */
   async function selfSummary(self, signal) {
-    const r = await self.write(forkSummaryInstruction(self.budget ?? null), signal);
+    const r = await self.write((self.unanswered ? unansweredForkInstruction : forkSummaryInstruction)(self.budget ?? null), signal);
     return { text: summaryOfReply(r.text), how: r.how === "fork" ? "agent-fork" : "agent", model: self.model, usage: r.usage };
   }
 
