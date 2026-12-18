@@ -462,6 +462,15 @@ describe("A9: a mark written before the copy followed it", () => {
       assert.deepEqual((await proved(chat, a)).d, { turn: 4, adopted: true, row: 9 });
     });
 
+    // (fails before: yes — g4's probe on a copy of the owner's data: a turn whose words ran past what a regular expression
+    // may hold — a summary handed over, tens of thousands of characters — left Codex's record unread, the mark never decided)
+    test("a turn whose words run past what a regular expression may hold is found all the same", async () => {
+      const a = thread();
+      const long = Array.from({ length: 3000 }, (_, i) => `${i + 1}. Step (${i}) of the plan: fix [it] *now* — café ✓.`).join("\n");
+      const chat = [ran(a, 1), ran(a, 2, { says: long, compact: true }), ran(a, 3)];
+      assert.deepEqual((await proved(chat, a)).d, { turn: 2, adopted: true, row: 9 });
+    });
+
     // (fails before: no — the reviewer sa_7615f86f's finding 2 on a count of turns: each was left for good)
     test("a thread given turns of the chat as its history holds them: after a summary of Filament's, after another agent's turns, a compaction as the turn began, a fork", async () => {
       // Filament summed up turns 1–7; the new thread Codex began at turn 9 was given the copy: the summary, then turn 8.

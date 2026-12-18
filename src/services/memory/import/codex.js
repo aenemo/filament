@@ -764,40 +764,52 @@ const matched = (text) => String(text).replace(/\s+/g, " ").trim();
  * `[file: …]`, `[document]`): none of the person's words.
  */
 const NOT_WORDS = /^[ \t]*\[(?:image|document|file: [^\]\n]*)\][ \t]*$/m;
+/** A letter, a digit or `_` at a text's start, or at its end. */
+const WORD_START = /^[\p{L}\p{N}_]/u;
+const WORD_END = /[\p{L}\p{N}_]$/u;
 /**
- * Words as they are looked for: whole, never part of a longer word at either end — where they begin or end with a
- * letter, a digit or `_`, none may stand next to them. @param {string} words
+ * Words as they are looked for: whole, never part of a longer word at either end — where they begin (`start`) or end
+ * (`end`) with a letter, a digit or `_`, none may stand next to them. Looked for as they are, not as a pattern made of
+ * them: a message's words run to tens of thousands of characters, past what a regular expression may hold.
+ * @typedef {{ words: string, start: boolean, end: boolean }} Piece
  */
-const wordsRe = (words) =>
-  new RegExp(
-    `${/^[\p{L}\p{N}_]/u.test(words) ? "(?<![\\p{L}\\p{N}_])" : ""}${words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${/[\p{L}\p{N}_]$/u.test(words) ? "(?![\\p{L}\\p{N}_])" : ""}`,
-    "gu",
-  );
+/** @param {string} words @returns {Piece} */
+const pieceOf = (words) => ({ words, start: WORD_START.test(words), end: WORD_END.test(words) });
 /** A message's words as they are looked for: the pieces between its pictures and files, in order. @param {string} text */
-const piecesOf = (text) => text.split(NOT_WORDS).map(matched).filter(Boolean).map(wordsRe);
+const piecesOf = (text) => text.split(NOT_WORDS).map(matched).filter(Boolean).map(pieceOf);
+/**
+ * Where a piece stands whole in a text, from `from` on: the first place, its start and end. Null where it does not.
+ * The code point on each side is read whole (two code units at most). @param {Piece} p @param {string} text @param {number} from
+ */
+const found = (p, text, from) => {
+  for (let i = text.indexOf(p.words, from); i >= 0; i = text.indexOf(p.words, i + 1)) {
+    const end = i + p.words.length;
+    if ((p.start && WORD_END.test(text.slice(Math.max(0, i - 2), i))) || (p.end && WORD_START.test(text.slice(end, end + 2)))) continue;
+    return { start: i, end };
+  }
+  return null;
+};
 /**
  * Where all the pieces stand in a text from `at` on, each whole, in order: the first place or the last, its start and
- * end. Null where they do not. @param {readonly RegExp[]} pieces @param {string} text @param {number} at @param {boolean} [last]
+ * end. Null where they do not. @param {readonly Piece[]} pieces @param {string} text @param {number} at @param {boolean} [last]
  * @returns {{ start: number, end: number } | null}
  */
 const placeOf = (pieces, text, at, last = false) => {
   /** @type {{ start: number, end: number } | null} */
   let place = null;
   for (let from = at; ; ) {
-    pieces[0].lastIndex = from;
-    const m = pieces[0].exec(text);
+    const m = found(pieces[0], text, from);
     if (!m) return place;
-    let end = m.index + m[0].length;
+    let end = m.end;
     for (const p of pieces.slice(1)) {
-      p.lastIndex = end;
-      const n = p.exec(text);
+      const n = found(p, text, end);
       // Where the rest do not follow this place, they follow no later one.
       if (!n) return place;
-      end = n.index + n[0].length;
+      end = n.end;
     }
-    place = { start: m.index, end };
+    place = { start: m.start, end };
     if (!last) return place;
-    from = m.index + 1;
+    from = m.start + 1;
   }
 };
 
