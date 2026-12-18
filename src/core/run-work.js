@@ -490,13 +490,13 @@ export function runningWork(events, { since = 0 } = {}) {
 }
 
 /**
- * @typedef {{ at: number, own: boolean, round: number, fromRound: number, toRound: number, by: string | null, summary: string, folded?: true, summaryCut?: true, cutAfter?: string | null, inferred?: true, partial?: true, compactionId?: string }} RunCompaction
+ * @typedef {{ at: number, own: boolean, round: number, fromRound: number, toRound: number, by: string | null, summary: string, folded?: true, summaryCut?: true, cutAfter?: string | null, inferred?: true, partial?: true, compactionId?: string, session?: string }} RunCompaction
  *   `at`: its event's number; `own`: a coding agent compacted its own context, else Filament's loop folded rounds
  *   `fromRound`–`toRound` of the turn (0 and 0 for an agent's own); `summary`: what the log kept of it, "" for none
  *   (`summaryCut`: cut short; `folded`: the loop's fold with no model call, its lines for a summary); for an agent's
  *   own, the call its summary stops after (`cutAfter`), whether Filament only inferred it from a drop in what the
- *   agent held (`inferred`) or its session held less than the chat (`partial`), and the agent's own id for it
- *   (`compactionId`), where it named one
+ *   agent held (`inferred`) or its session held less than the chat (`partial`), the agent's own id for it
+ *   (`compactionId`), where it named one, and the agent's session it was made in (`session`), where the log names it
  */
 /**
  * The newest compaction a run's log shows that took anything out of the agent's window (the owner's words of 10-19:
@@ -531,6 +531,7 @@ export function newestCompaction(events) {
       ...(own && e.inferred ? { inferred: /** @type {const} */ (true) } : {}),
       ...(own && e.partial ? { partial: /** @type {const} */ (true) } : {}),
       ...(own && e.compactionId ? { compactionId: String(e.compactionId) } : {}),
+      ...(own && e.session ? { session: String(e.session) } : {}),
     };
   }
   return out;

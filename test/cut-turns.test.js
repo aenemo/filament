@@ -288,7 +288,7 @@ describe("at start: the turns the last process left running (app/sessions/cut-tu
       await runs.close();
       const rows = a.getCompactions(chain).map((/** @type {any} */ r) => [r.method, r.from_turn, r.to_turn, r.detail.during, r.detail.cutAfter, r.detail.pointer ?? false, r.detail.by, r.summary_hash ? textOfMessage(a.getMessage(r.summary_hash).message) : null]);
       const { base, rows: on } = compactionBases(a.getCompactions(chain), modelTurnsOf(a.turnBodies(chain), Date.now()));
-      return { rows, mark: a.turnBodies(chain).at(-1)?.meta.ownCompaction, upstream: a.getCompactions(chain)[0]?.detail.upstream, cx: standsOn(base, on, "cx") };
+      return { rows, mark: a.turnBodies(chain).at(-1)?.meta.ownCompaction, upstream: a.getCompactions(chain)[0]?.detail.upstream, session: a.getCompactions(chain)[0]?.detail.session, cx: standsOn(base, on, "cx") };
     };
     const pointed = await kept({ cutAfter: "c1" });
     const line = "[Codex compacted its own context during turn 2 and handed Filament no summary: turn 1 and the work of turn 2 up to then are not in this copy. Carry on from where the conversation stands.]";
@@ -297,6 +297,10 @@ describe("at start: the turns the last process left running (app/sessions/cut-tu
     // (fails before: yes — the lead's H1: no figure in the log named the turn's agent, so the row moved Codex too, whose
     // session was let go with its own compaction) The row names its agent from the run, which stands where it stood.
     assert.deepEqual([pointed.upstream, pointed.cx], ["cx", 0]);
+    // (fails before: yes — the lead's letter on pmove: the row named no session, so a move could never ask the session
+    // that holds what the agent compacted, the path restarts take most) The session its log names; none from an older log.
+    const named = await kept({ cutAfter: "c1", session: "thr-1" });
+    assert.deepEqual([pointed.session, named.session, named.rows], [undefined, "thr-1", pointed.rows]);
     const summarized = await kept({ cutAfter: "c1", summary: "Kept: the listing." });
     assert.deepEqual([summarized.rows, summarized.mark], [[["own", 1, 1, 2, "c1", false, "Codex", "Kept: the listing."]], undefined]);
     assert.deepEqual((await kept({ cutAfter: "c1", summary: "Kept: the start of it", summaryCut: true })).rows.map((r) => r[5]), [true], "a summary the log cut short is no summary to start from");

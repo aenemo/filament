@@ -15,11 +15,11 @@ import { ActivityRenderer } from "../src/app/acp-render.js";
 import { alignEvents, roundCompactingWords, roundCompactionWords, roundNotes } from "../src/ui/harness/lib/labels.js";
 import { compactionWords, stationsFrom } from "../src/ui/harness/panes/run.js";
 
-/** A translator over a recording sink. @param {string} [agent] */
-function make(agent) {
+/** A translator over a recording sink. @param {string} [agent] @param {(() => string | null) | null} [session] */
+function make(agent, session = null) {
   /** @type {any[]} */
   const events = [];
-  const run = createAgentRun({ publish: (e) => events.push(e), sink: { breakBlock: () => 0 }, ...(agent ? { agent } : {}) });
+  const run = createAgentRun({ publish: (e) => events.push(e), sink: { breakBlock: () => 0 }, ...(agent ? { agent } : {}), session });
   return {
     run,
     /** @param {string} type */
@@ -282,6 +282,22 @@ describe("the agent's own compaction, on the run (AC2-1)", () => {
       t.run.take({ type: "text", text: "Going on.", messageId: "m2" });
       assert.deepEqual(t.of("compaction"), [{ type: "compaction", round: 1, own: true, by: "Codex", cutAfter: "c1", ...said, ...(said.inferred ? {} : { compactionId: "k1" }) }], JSON.stringify(said));
     }
+  });
+
+  // (fails before: yes — the lead's letter on pmove: the mark named no session, so the pointer of a turn a restart cut off
+  // named none, and a move could not ask the session that holds what the agent compacted)
+  test("its mark names the agent's session it was made in, as the turn's facts name it then; none where they name none", () => {
+    let now = "thr-1";
+    const t = make("Codex", () => now);
+    t.run.take({ type: "compaction", id: "k1", state: "completed" });
+    now = "thr-2";
+    t.run.take({ type: "compaction", id: "k2", state: "completed" });
+    t.run.take({ type: "text", text: "Going on.", messageId: "m2" });
+    assert.deepEqual(t.of("compaction").map((e) => e.session), ["thr-1", "thr-2"]);
+    const none = make("Codex", () => null);
+    none.run.take({ type: "compaction", id: "k1", state: "completed" });
+    none.run.take({ type: "text", text: "Going on.", messageId: "m2" });
+    assert.equal("session" in none.of("compaction")[0], false);
   });
 
   // (fails before: no — a guard the mutation pass asked for: no compaction sent word of itself while it ran)

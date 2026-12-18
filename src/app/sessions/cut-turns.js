@@ -113,8 +113,9 @@ function keep(runs, archive, o) {
   if (own?.own && own.cutAfter !== undefined && !own.inferred && !own.partial) {
     const whole = !!own.summary && !own.summaryCut;
     const by = own.by || "The agent";
-    // Its own id, where the agent named one, keeps it one row when a start that failed after it comes again.
-    followOwnCompaction({ archive, chainId: String(o.meta?.chain ?? ""), turnId, by, upstream: o.meta?.upstream ? String(o.meta.upstream) : null, ...(whole ? {} : { pointer: true }), compacted: { summary: whole ? own.summary : "", cutAfter: own.cutAfter ?? null, ...(own.compactionId ? { compactionId: own.compactionId } : {}) } });
+    // Its own id, where the agent named one, keeps it one row when a start that failed after it comes again; the session
+    // it was made in, where the log names it, holds what it compacted (a move asks that session for its summary).
+    followOwnCompaction({ archive, chainId: String(o.meta?.chain ?? ""), turnId, by, upstream: o.meta?.upstream ? String(o.meta.upstream) : null, ...(whole ? {} : { pointer: true }), session: own.session ?? null, compacted: { summary: whole ? own.summary : "", cutAfter: own.cutAfter ?? null, ...(own.compactionId ? { compactionId: own.compactionId } : {}) } });
     if (!whole) archive.mergeTurnMeta(turnId, { ownCompaction: { by, left: "unsaid", cutAfter: own.cutAfter ?? null } });
   }
   return { chainId: String(o.meta?.chain ?? ""), turnId, run: o.id, tools: w.tools };

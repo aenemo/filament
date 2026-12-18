@@ -4269,6 +4269,8 @@ export function createAcpTurn(deps) {
         saysPlace: chatTurn && !host,
         note: (text) => (rec.priorChanges ||= []).push(text),
         agent: agentName,
+        // The session the turn's end names on a row of the agent's own compaction (`followCompaction`).
+        session: () => run.facts?.sessionId ?? null,
         // A call's `command`, for the commit watch (app/watchers/commits.js): a call the session's gate reads as only
         // reading says none, where the session has that gate. The run asks it of a call its agent's own message names
         // (Claude's) and of no other: every other agent's command says one.

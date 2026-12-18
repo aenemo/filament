@@ -232,6 +232,9 @@ const unfenced = (s) => {
  *   HarnessV4_Git_Plan §11): a chat's own turn, not a sub-agent's
  * @param {(text: string) => void} [o.note]  a line for the request's record
  * @param {string} [o.agent]  the agent's name, which its own compactions' marks say
+ * @param {(() => string | null) | null} [o.session]  the agent's session the run goes on in now, as the turn's facts
+ *   name it: its own compactions' marks say it, so a turn a restart cuts off names the session that holds what it
+ *   compacted, as the turn's end does (sessions/cut-turns.js)
  * @param {((pictures: ({ data: string } | { path: string })[]) => { images: any[], notKept: { count: number, why: string } | null }) | null} [o.keepImages]
  *   the run log's keeper of the pictures a call handed the model (HarnessV4_Tasks U9): its `tool-end` names what it kept
  * @param {((call: { kind: string, title: string, rawInput: any, locations: any[], name: string, executed?: import("../adapters/agents/turn-bridge.js").LoopCall }) => boolean) | null} [o.reads]
@@ -246,7 +249,7 @@ const unfenced = (s) => {
  *   see, as the loop's is
  * @param {() => number} [o.now]
  */
-export function createAgentRun({ publish, sink, rawMessages = false, callsUnnamed = false, root = null, previewChars = 2000, tree = null, saysPlace = false, note = () => {}, agent = "", keepImages = null, reads = null, redact = null, now = Date.now }) {
+export function createAgentRun({ publish, sink, rawMessages = false, callsUnnamed = false, root = null, previewChars = 2000, tree = null, saysPlace = false, note = () => {}, agent = "", session = null, keepImages = null, reads = null, redact = null, now = Date.now }) {
   /** A call's result as the run keeps it. @param {string} text */
   const keptResult = (text) => (redact && text ? redact(text) : text);
   let round = 0;
@@ -419,8 +422,9 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
   const compactions = new Map();
   /**
    * The agent's compaction that has ended, held for the facts that may follow its end (Claude's adapter sends its
-   * figures in an update after it): marked before the agent's next piece of work, or at the turn's end.
-   * @type {{ id: string, round: number, facts: Record<string, any> } | null}
+   * figures in an update after it): marked before the agent's next piece of work, or at the turn's end; `sid`, the
+   * agent's session as it ended.
+   * @type {{ id: string, round: number, facts: Record<string, any>, sid: string | null } | null}
    */
   let compactionEnded = null;
   /**
@@ -1240,10 +1244,10 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
   /** The ended compaction's mark, in the round it ended in: 0 before the turn's first model call. */
   const markCompaction = () => {
     if (!compactionEnded) return;
-    const { id, round: r, facts } = compactionEnded;
+    const { id, round: r, facts, sid } = compactionEnded;
     compactionEnded = null;
     compactions.set(id, "marked");
-    publish({ type: "compaction", round: r, own: true, ...(agent ? { by: agent } : {}), ...facts });
+    publish({ type: "compaction", round: r, own: true, ...(agent ? { by: agent } : {}), ...(sid ? { session: sid } : {}), ...facts });
   };
   /**
    * The agent compacting its own context (Codex's `contextCompaction`, Claude's compaction): its start is the loop's
@@ -1315,7 +1319,9 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
     if (ev.state !== "completed" && ev.state !== "failed") return;
     markCompaction();
     compactions.set(id, "ended");
-    compactionEnded = { id, round, facts };
+    // The session it was made in, as it ends: its mark may be said later (`markCompaction`).
+    const sid = session?.() || null;
+    compactionEnded = { id, round, facts, sid: sid ? String(sid) : null };
     compactedAt = now();
     readyAt = compactedAt;
   };

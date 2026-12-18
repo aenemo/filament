@@ -1581,3 +1581,91 @@ describe("an update over marks written before the copy followed them (A9, I4)", 
     }
   });
 });
+
+// The lead's letter on pmove: restarts come with every update, and Codex's thread still holds what it sealed after one.
+describe("after a restart cut the turn Codex compacted its own context in", () => {
+  const CODEX = join(FIXTURES, "fake-codex-app-server.mjs");
+  const PAD = "and the words around them ".repeat(300).trim();
+  /** @type {Awaited<ReturnType<typeof fakeUpstream>>} */
+  let up;
+  let root = "";
+  let projDir = "";
+  before(async () => {
+    root = mkdtempSync(join(tmpdir(), "filament-own-pointer-restart-"));
+    projDir = join(root, "project");
+    mkdirSync(projDir);
+    writeFileSync(join(projDir, "README.md"), "hello agent\n");
+    const git = (/** @type {string[]} */ ...args) => execFileSync("git", args, { cwd: projDir, stdio: "ignore" });
+    git("init", "-q");
+    git("add", ".");
+    git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "init");
+    up = await fakeUpstream(() => anthropicReply("Loop here.", { model: "m-1", usage: { input_tokens: 10, output_tokens: 5 } }));
+  });
+  after(async () => {
+    await up.close();
+    await removeDirs(root);
+  });
+  /** @param {any} cfg */
+  const configure = (cfg) => {
+    cfg.upstreams = [
+      { id: "cx", name: "Codex", type: "codex", acp: { command: NODE, args: [CODEX], cwdDefault: projDir, permissions: "allow-all" } },
+      { id: "m", name: "m", type: "anthropic", baseUrl: up.url, apiKey: "s", enabled: true, pricing: { "m-1": { input: 1, output: 1, contextTokens: 200000 } } },
+    ];
+    cfg.routes = [
+      { match: "cx/*", upstream: "cx", upstreamModel: "{1}", enabled: true },
+      { match: "m-1", upstream: "m", upstreamModel: "{model}", enabled: true },
+    ];
+    cfg.agentLoop = { enabled: true, permissions: "auto", roots: [root], readerModel: "" };
+    // The cut turn is not gone on with by itself: the move is the next message's.
+    cfg.sessions = { ...(cfg.sessions || {}), resumeAfterRestart: false };
+  };
+
+  // (fails before: yes — the run log named no session, so the pointer the start wrote of the cut turn named none, and the
+  // move never asked the thread that holds turns 1–2)
+  test("the pointer the start writes of it names Codex's thread, and a move to the loop is offered Codex's summary from that thread", async () => {
+    const first = await startApp({ configure, keep: true });
+    let firstUp = true;
+    /** @type {Awaited<ReturnType<typeof startApp>> | null} */
+    let second = null;
+    try {
+      const id = String((await (await first.api("/api/sessions", { method: "POST", body: { cwd: projDir, model: "cx/gpt-6-astra", preset: "plain", settings: { context: { compaction: { model: "m-1" } } } } })).json()).id);
+      const turns = `/api/sessions/${encodeURIComponent(id)}/turns`;
+      let rid = "";
+      for (const w of ["one", "two"]) {
+        const r = await first.api(turns, { method: "POST", body: { content: `${w} ${PAD}`, stream: false } });
+        assert.equal(r.status, 200, await r.clone().text());
+        rid = String(r.headers.get("x-filament-request-id"));
+      }
+      const thread = String((await first.record(rid))?.acp?.sessionId || "");
+      assert.ok(thread, "turns 1–2 ran on Codex's thread");
+      // The process dies in turn 3, after Codex compacted its own context there and handed no summary over: the archive
+      // keeps the turn running and its run log open, its compaction's mark naming the thread (agent-run.js).
+      /** @type {any} */ (first.app).memory.archive.beginTurn(id, { requestId: "r-cut", model: "cx/gpt-6-astra", upstream: "cx", client: "harness", window: "harness", running: true, userMessage: { role: "user", content: "three" } });
+      /** @type {any} */ (first.app).runs.startRun({ id: "r-cut", kind: "coding-agent", meta: { engine: "codex", upstream: "cx", model: "gpt-6-astra", chain: id } });
+      for (const e of [
+        { type: "round-start", round: 1 },
+        { type: "tool-start", round: 1, id: "c1", name: "Bash", args: "ls" },
+        { type: "tool-end", round: 1, id: "c1", name: "Bash", ok: true, preview: "a b" },
+        { type: "compaction", round: 1, own: true, by: "Codex", cutAfter: "c1", session: thread },
+      ])
+        /** @type {any} */ (first.app).events.publish("run:r-cut", e);
+      await first.stop();
+      firstUp = false;
+      second = await startApp({ configure, dataDir: first.dataDir });
+      const archive = /** @type {any} */ (second.app).memory.archive;
+      const head = archive.getCompactions(id).at(-1);
+      assert.deepEqual([head?.method, head?.detail.pointer, head?.detail.during, head?.detail.cutAfter, head?.detail.session], ["own", true, 3, "c1", thread], JSON.stringify(archive.getCompactions(id)));
+      assert.ok(archive.turnBodies(id).at(-1)?.meta.cut, "the start gave the cut turn its work: the pointer is the start's");
+      const set = await second.api(`/api/sessions/${encodeURIComponent(id)}/settings`, { method: "PATCH", body: { patch: { model: { name: "m-1" } } } });
+      assert.equal(set.status, 200, await set.clone().text());
+      const asked = await second.api(turns, { method: "POST", body: { content: "four", stream: false } });
+      const body = /** @type {any} */ (await asked.json());
+      assert.equal(asked.status, 409, JSON.stringify(body));
+      assert.deepEqual([body.switchQuestion?.handoff?.way, body.switchQuestion?.handoff?.holds, body.switchQuestion?.suggested], ["self", true, "handoff"]);
+    } finally {
+      if (firstUp) await first.stop();
+      if (second) await second.stop();
+      else await removeDirs(first.dataDir);
+    }
+  });
+});
