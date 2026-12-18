@@ -3100,15 +3100,13 @@ export class Archive {
   keepWorktreeEdits(id, edits) {
     this.#q("DELETE FROM worktree_edits WHERE set_id = ?").run(id);
     const add = this.#q("INSERT INTO worktree_edits (set_id, n, detail, original) VALUES (?, ?, ?, ?)");
-    for (const [i, { before, ...detail }] of edits.entries())
-      add.run(id, i, JSON.stringify(this.key ? { ...detail, sealed: true } : detail), before && this.#sealBytes(before));
+    for (const [i, { before, ...detail }] of edits.entries()) add.run(id, i, JSON.stringify(detail), before && this.#sealBytes(before));
   }
-  /** A record an earlier build kept is unsealed. @param {string} id @param {number} started */
+  /** @param {string} id @param {number} started */
   worktreeEdits(id, started) {
     return this.#q("SELECT detail, original FROM worktree_edits WHERE set_id = ? AND n < ? ORDER BY n DESC").all(id, started).map((r) => {
-      const { sealed, ...detail } = JSON.parse(String(r.detail));
-      const before = r.original == null ? null : sealed ? this.#openBytes(r.original, `the original of ${detail.path}`) : toBuf(r.original);
-      return { ...detail, before };
+      const detail = JSON.parse(String(r.detail));
+      return { ...detail, before: r.original == null ? null : this.#openBytes(r.original, `the original of ${detail.path}`) };
     });
   }
   /** Retain the slot to distinguish completed restores from missing records after a restart.

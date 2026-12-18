@@ -490,16 +490,16 @@ test("set apply recovers after a process exit and retries only the unresolved fi
   assert.deepEqual(archive.worktreeEdits(run.id, 3), []);
 });
 
-test("an apply's originals read back as kept, sealed or kept plain by an earlier build", () => {
-  const archive = new Archive({ file: ":memory:", key: randomBytes(32) });
-  try {
-    const was = Buffer.from("as it was");
-    for (const id of ["now", "earlier"]) archive.keepWorktreeSet({ id, version: 0, phase: "applying" }, []);
-    archive.keepWorktreeEdits("now", [{ path: "a/file.txt", before: was }, { path: "a/new.txt", before: null }]);
-    assert.deepEqual(archive.worktreeEdits("now", 2), [{ path: "a/new.txt", before: null }, { path: "a/file.txt", before: was }]);
-    archive.db.prepare("INSERT INTO worktree_edits (set_id, n, detail, original) VALUES (?, 0, ?, ?)").run("earlier", JSON.stringify({ path: "a/file.txt" }), was);
-    assert.deepEqual(archive.worktreeEdits("earlier", 1), [{ path: "a/file.txt", before: was }]);
-  } finally { archive.close(); }
+test("an apply's originals read back as kept, sealed or not", () => {
+  for (const key of [randomBytes(32), null]) {
+    const archive = new Archive({ file: ":memory:", key });
+    try {
+      const was = Buffer.from("as it was");
+      archive.keepWorktreeSet({ id: "set", version: 0, phase: "applying" }, []);
+      archive.keepWorktreeEdits("set", [{ path: "a/file.txt", before: was }, { path: "a/new.txt", before: null }]);
+      assert.deepEqual(archive.worktreeEdits("set", 2), [{ path: "a/new.txt", before: null }, { path: "a/file.txt", before: was }]);
+    } finally { archive.close(); }
+  }
 });
 
 test("set apply rechecks the destination after recording intent and leaves an intervening edit alone", { skip: !hasGit }, async (t) => {
