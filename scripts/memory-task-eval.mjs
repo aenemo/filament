@@ -30,8 +30,11 @@ import { OWNER_HEADER, ownerKeyOf } from "../src/services/owner.js";
 import { findUpstream, routeMatches } from "../src/core/routing.js";
 import { engineState, EMBEDDING_MODEL } from "../src/adapters/sidecar/install.js";
 import { AGENT_ENV_SCRUB } from "../src/adapters/agents/agent-process.js";
+import { RUNTIME } from "../src/core/runtime.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+/** What runs this runtime's program as Node: on Electron its own variable, as Filament's shell gives its commands. */
+const AS_NODE = RUNTIME.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {};
 export const DEFAULT_FIXTURE = join(ROOT, "evals", "memory", "ledger");
 export const RESULTS = join(ROOT, "evals", "memory", "results");
 export const DEFAULT_MODELS = ["zai/glm-5.3", "grok-4.6"];
@@ -168,7 +171,7 @@ export function checkContext(repo, before) {
   // A test runner's own variable taken out: a `node --test` that inherits it reports to that runner instead of running.
   const { NODE_TEST_CONTEXT: _runner, ...env } = process.env;
   const run = (/** @type {string} */ cmd, /** @type {string[]} */ args, { timeoutMs = 120_000 } = {}) => {
-    const r = spawnSync(cmd, args, { cwd: repo, encoding: "utf8", timeout: timeoutMs, windowsHide: true, env: { ...env, NODE_OPTIONS: "" } });
+    const r = spawnSync(cmd, args, { cwd: repo, encoding: "utf8", timeout: timeoutMs, windowsHide: true, env: { ...env, ...AS_NODE, NODE_OPTIONS: "" } });
     return { code: r.status, out: `${r.stdout || ""}${r.stderr || ""}${r.error ? String(r.error.message) : ""}` };
   };
   return {
@@ -635,7 +638,7 @@ async function runChildren({ cells, argv, jobs, log }) {
       const i = next++;
       const [model, arm] = cells[i];
       const file = join(dir, `${i}.json`);
-      const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...argv, "--cell", `${model}::${arm}`, "--cell-out", file], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+      const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...argv, "--cell", `${model}::${arm}`, "--cell-out", file], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env: { ...process.env, ...AS_NODE } });
       const said = (/** @type {Buffer} */ b) => String(b).split(/\r?\n/).filter((l) => l.trim() && !/ExperimentalWarning|--trace-warnings/.test(l)).forEach((l) => log(`[${model} · ${arm}] ${l}`));
       child.stdout.on("data", said);
       child.stderr.on("data", said);
