@@ -75,7 +75,7 @@ describe("Claude Code over ACP, through the app", () => {
   // (fails before: yes — the bridge reopened a session for none of the Space's changes: the turn said no Space, and the
   // session's record kept none, so Claude Code went on with the tools it listed as its session opened, a Space made
   // since never among them, and one deleted still listed)
-  test("its Space made between two messages: the session opens again with the space tool and the server's words for it, and switched on the same; switched off or deleted, asked first, then held without it; the Space as it was, the session stays", async () => {
+  test("its Space made between two messages: the session opens again with the space tool and the server's words for it; deleted or switched off, asked first, then held without it; made again or switched on, held at its address, which serves it again; the Space as it was, the session stays", async () => {
     const r = await shim.api("/api/sessions", { method: "POST", body: { cwd: folder, model: "coder-1", preset: "plain" } });
     assert.equal(r.status, 200, await r.clone().text());
     const id = String((await r.json()).id);
@@ -114,31 +114,38 @@ describe("Claude Code over ACP, through the app", () => {
     const kept = await said(id, "the Space as it was ~holds 40000");
     assert.equal(/** @type {any} */ (promptWith("the Space as it was")).mcpUrl, second.mcpUrl, `nothing moved: the session, and its cache, stay as they were\n${kept}`);
 
-    await switchTo(false);
-    await askedThenSent("switched off ~holds 40000", "tools switched off: space");
-    const third = /** @type {any} */ (promptWith("switched off"));
+    // (fails before: yes — the review of a18: no switch of the chat's says a Space deleted, so the print asked nothing,
+    // and the session holding its tool went fresh unasked though a way made the chat smaller)
+    assert.equal((await shim.api(space, { method: "DELETE" })).status, 200, "the Space deleted");
+    await askedThenSent("the Space deleted", "cli keeps the tool definitions its session first read, and Filament's space is gone since");
+    const third = /** @type {any} */ (promptWith("the Space deleted"));
     assert.equal(third.sessionId, first.sessionId);
     // (fails before: yes — a18: Claude Code keeps the definitions it first read, so opening it again took nothing away
     // and cost a new process and a cold prefix; held at its address, the tool is served no more)
     assert.equal(third.mcpUrl, second.mcpUrl, "held at its address, not opened again");
     assert.deepEqual(await spaceAt(third.mcpUrl), [false, false]);
 
-    // A tool that comes asks nothing: the session opens again to take it in.
-    await switchTo(true);
-    const on = await said(id, "switched on ~holds 40000");
-    const fourth = /** @type {any} */ (promptWith("switched on"));
-    assert.equal(fourth.sessionId, first.sessionId, on);
-    assert.notEqual(fourth.mcpUrl, third.mcpUrl, "opened again with it");
+    // A tool that comes back asks nothing. The session holds it still from its first read, past Send as it is (R-9), so it
+    // goes on at its address, which serves the tool again: opened again, it would take nothing new and cost a cold prefix.
+    assert.equal((await shim.api(space, { method: "POST" })).status, 200, "the Space made again");
+    const again = await said(id, "the Space made again ~holds 40000");
+    const fourth = /** @type {any} */ (promptWith("the Space made again"));
+    assert.equal(fourth.sessionId, first.sessionId, again);
+    assert.equal(fourth.mcpUrl, third.mcpUrl, `held at its address, which serves it again\n${again}`);
     assert.deepEqual(await spaceAt(fourth.mcpUrl), [true, true]);
 
-    // (fails before: yes — the review of a18: no switch of the chat's says a Space deleted, so the print asked nothing,
-    // and the session holding its tool went fresh unasked though a way made the chat smaller)
-    assert.equal((await shim.api(space, { method: "DELETE" })).status, 200, "the Space deleted");
-    await askedThenSent("the Space deleted", "cli keeps the tool definitions its session first read, and Filament's space is gone since");
-    const fifth = /** @type {any} */ (promptWith("the Space deleted"));
-    assert.equal(fifth.sessionId, first.sessionId);
+    // Switched off, what the agent is given ahead of the chat changed: asked first, then held without it.
+    await switchTo(false);
+    await askedThenSent("switched off ~holds 40000", "tools switched off: space");
+    const fifth = /** @type {any} */ (promptWith("switched off"));
     assert.equal(fifth.mcpUrl, fourth.mcpUrl, "held at its address, not opened again");
     assert.deepEqual(await spaceAt(fifth.mcpUrl), [false, false]);
+
+    await switchTo(true);
+    const on = await said(id, "switched on ~holds 40000");
+    const sixth = /** @type {any} */ (promptWith("switched on"));
+    assert.equal(sixth.mcpUrl, fifth.mcpUrl, `held at its address, which serves it again\n${on}`);
+    assert.deepEqual(await spaceAt(sixth.mcpUrl), [true, true]);
   });
 });
 
