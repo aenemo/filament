@@ -6,6 +6,7 @@
 // sends — a property removed or retyped, one newly required, a value no longer taken, an alternative gone, a bound held
 // tighter — is called as it no longer is. New tools, words alone, input that only grew and the same schema written
 // otherwise change nothing such a call meets, and a change undone is none. Pure.
+import { shortHash } from "./hash.js";
 
 /**
  * How a call made a tool's way meets a value of its input: its type or types (`t`), the values it takes where it names
@@ -291,6 +292,17 @@ export function withAdded(first, now) {
 
 /** Whether a session that keeps the definitions it first read would call a tool as it no longer is. @param {ToolsMoved} m */
 export const staleMaking = (m) => m.gone.length + m.changed.length > 0;
+
+/**
+ * The stale part of what moved (`moved`) as one key: the tools gone, and those that take their input otherwise with how
+ * they take it now (`now`), in the order the session first read them. The same key is the same change: tools new since,
+ * or listed now in another order, move none of it; another tool gone, or one changed again, does.
+ * @param {ToolsMoved} moved @param {ToolsRead} now
+ */
+export function staleChange(moved, now) {
+  const is = flat(now);
+  return shortHash(stable({ gone: moved.gone, changed: moved.changed.map((k) => [k, is.get(k)]) }));
+}
 
 /** @param {string[]} names */
 const listed = (names) => (names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", "));

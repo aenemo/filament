@@ -23,7 +23,7 @@ import { pushNote, appendNotes, cwdSourceText } from "../../../core/notes.js";
 import { mainCounted } from "../../../core/answering-model.js";
 import { SETTINGS_UNREAD } from "../../../core/redact.js";
 import { agentArgs, agentFollowsInTurn, agentKey, agentLaunchEnv, agentTitle, agentToolsAnew, catalogueSignIn, confirmedOf, pagesRefused, signInAdvice } from "../../../core/catalogues.js";
-import { movedWords, notTaken, staleMaking, toolsMoved, withAdded } from "../../../core/tools-read.js";
+import { movedWords, notTaken, staleChange, staleMaking, toolsMoved, withAdded } from "../../../core/tools-read.js";
 import { accountRecord, agyEveryModel, agyIdentity, claudeExtra, claudeIdentity, claudeUsageExtra, claudeUsageWindows, claudeWindow, mergeWindows, sameIdentity } from "../../../core/agent-limits.js";
 import { classifyFailure, saysSignedOut } from "./failures.js";
 import { SummaryRefusal } from "../../../core/failure.js";
@@ -6656,8 +6656,13 @@ export class AcpBridge extends TurnBridge {
       // The session writes a summary in this turn's place in its queue: `summarize` would wait for this very turn.
       /** @type {Parameters<import("../turn-bridge.js").ToolsStale>[0]["write"]} */
       const write = (instruction, signal) => this.#summarize({ upstream, instruction, signal }, convKey);
+      // The same change under the compaction the chat stands on, which the session went on past before (`toolsWent`): a
+      // summary tried for it then is not tried again, nor what was said then said again (the lead's ruling on review #6).
+      const change = moved ? staleChange(moved, readNow.read) : "";
+      const head = compactionOf(headers);
+      const went = prior.toolsWent?.change === change && prior.toolsWent.head === head ? prior.toolsWent : null;
       /** @type {Awaited<ReturnType<import("../turn-bridge.js").ToolsStale>>} */
-      const answer = toolsStale ? await toolsStale({ moved, write }).catch((/** @type {any} */ e) => ({ goOn: `Filament could not make its copy ready for a fresh session (${String(e?.message || e).slice(0, 200)})` })) : { fresh: true };
+      const answer = toolsStale ? await toolsStale({ moved, write, went: went && { why: went.why, tried: went.tried } }).catch((/** @type {any} */ e) => ({ goOn: `Filament could not make its copy ready for a fresh session (${String(e?.message || e).slice(0, 200)})`, tried: true })) : { fresh: true };
       if (!("goOn" in answer)) {
         this.convs.delete(convKey);
         /** @type {any[]} */
@@ -6678,8 +6683,11 @@ export class AcpBridge extends TurnBridge {
       // The person's word takes the tools as they stand (`toolsTaken`): the same change asks nothing again, and one since,
       // or one the word did not cover, is weighed against what the session first read, which it holds still.
       if (answer.chosen) prior.toolsTaken = readNow.read;
-      notes.push(`acp: ${title} keeps the tool definitions session ${prior.sessionId.slice(0, 8)} first read, and ${what} since: it goes on in it as it is, as ${answer.goOn}`);
-      onEvent({ type: "text", own: true, text: `_filament: ${title} goes on in its session with the tool definitions it first read, though ${what} since: ${answer.goOn}._\n\n` });
+      else prior.toolsWent = { change, head, why: answer.goOn, tried: answer.tried === true };
+      if (went?.why !== answer.goOn) {
+        notes.push(`acp: ${title} keeps the tool definitions session ${prior.sessionId.slice(0, 8)} first read, and ${what} since: it goes on in it as it is, as ${answer.goOn}`);
+        onEvent({ type: "text", own: true, text: `_filament: ${title} goes on in its session with the tool definitions it first read, though ${what} since: ${answer.goOn}._\n\n` });
+      }
     }
     // Held, the session goes on at its address, which serves its tools by the switches as they stand now (`#mcpAt`): a
     // tool switched off is refused there, though its agent holds its definition still, and the next turn finds no flip.

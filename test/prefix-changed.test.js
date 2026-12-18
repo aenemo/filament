@@ -581,20 +581,32 @@ describe("a coding agent's session", () => {
     assert.ok(!opened().slice(before).includes("session/new"), JSON.stringify(opened().slice(before)));
   });
 
-  // (fails before: yes — as above, where the summary could not be written: nothing said why the session went on)
-  test("where the session cannot write that summary, the turn goes on in it, and says why", async () => {
+  /** How many summaries of Filament's the agents were asked to write so far. */
+  const summaries = () =>
+    readFileSync(join(root, "prompts.jsonl"), "utf8").trim().split("\n").filter((l) => String(JSON.parse(l).text || "").startsWith("[Filament: this conversation has reached its compaction line.")).length;
+
+  // (fails before: yes — as above, where the summary could not be written: nothing said why the session went on; and the
+  // lead's ruling on review #6: it was tried again, paid, at every message while the same change stood)
+  test("where the session cannot write that summary, the turn goes on in it and says why, once: no message after tries it again until the chat is compacted", async () => {
     const id = await open("barefail/fake-a");
     for (const w of ["one ~holds 5000", "two"]) assert.equal((await send(id, w)).status, 200);
     await ownCompact(id);
     readAs(id, retired);
     const before = opened().length;
+    const tries = summaries();
     const went = await send(id, "three");
     assert.equal(went.status, 200, JSON.stringify(went.body));
     assert.match(went.notes, /acp: barefail keeps the tool definitions session \w{8} first read, and Filament's retired_tool is gone since: it goes on in it as it is, as its session alone holds turns 1–2, which barefail's own compaction left out of Filament's copy, and its summary of them was not written \(.+\)/);
     assert.deepEqual(archive().getCompactions(id).map((/** @type {any} */ c) => c.method), ["own"]);
     assert.ok(!opened().slice(before).includes("session/new"), JSON.stringify(opened().slice(before)));
-    // Nobody chose it: the session still holds what it first read, weighed again at the next message.
-    assert.match((await send(id, "four")).notes, /and Filament's retired_tool is gone since: it goes on in it as it is/);
+    // Nobody chose it: one paid try for the change, said once — the messages after try none and say nothing of it.
+    for (const w of ["four", "five"]) assert.doesNotMatch((await send(id, w)).notes, /it goes on in it as it is/);
+    assert.equal(summaries() - tries, 1);
+    // Compacted again, the session holds another head of the chat's: that one's summary is tried.
+    await ownCompact(id);
+    const again = summaries();
+    assert.match((await send(id, "six")).notes, /and Filament's retired_tool is gone since: it goes on in it as it is, as its session alone holds turns 1–5, .* and its summary of them was not written/);
+    assert.equal(summaries() - again, 1);
   });
 
   // (fails before: yes — the review of a18: a turn begun again in a fresh session lost what it had said once of its

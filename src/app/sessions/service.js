@@ -5473,14 +5473,17 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
        * that session reads. Where the copy's head is a pointer whose turns only that session holds (`sealedIn`), the
        * session writes its summary of them first, through its bridge (`write`) — one paid summary, in the room a fresh
        * session has for it (`sealedRoomFor`), as a move's is — and the turn is composed again from it; where it cannot,
-       * the turn goes on in that session and says why.
+       * the turn goes on in that session and says why. One paid try for each stale change (the lead's ruling on review #6):
+       * a summary tried for this same change under the compaction the chat stands on is not tried again (`went`), until the
+       * change moves or the chat is compacted — by its agent, by the person's Compact, or by a switch's move.
        * @type {import("../../adapters/agents/turn-bridge.js").ToolsStale}
        */
-      const toolsStale = async ({ write }) => {
+      const toolsStale = async ({ write, went }) => {
         // Only the person's own Send as it is on a card that listed what moved takes the tools as the session holds them,
         // and the same change asks nothing again: not an answer of Filament's in the card's place, nor a card that listed
         // none of it.
         if (input?.sendAsIs === true && !answered && listsTools && printAsks.length + staleAsks.length > 0) return { goOn: "you chose Send as it is", chosen: true };
+        if (went?.tried) return { goOn: went.why, tried: true };
         /** The print the fresh session reads, kept with the compaction the chat stands on. @param {number} on */
         const keepPrint = (on) => void (print && archive().mergeMeta(chain.id, { [print.key]: { ...print.now, head: on, at: now() } }));
         const head = compactionHead(compactions);
@@ -5512,7 +5515,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
           live.skip = null;
           if (sessionTurns && lock) sessionTurns.setPhase(chain.key, lock, null);
         }
-        if (!made.ok) return { goOn: `${holds}, and its summary of them was not written (${made.error})` };
+        if (!made.ok) return { goOn: `${holds}, and its summary of them was not written (${made.error})`, tried: true };
         compactions = compactionsOf(chain.id);
         adapted = adaptForCompose(modelTurns(chain.id, owedMove?.question?.turn), eff, chain, compactions, { loop: !agentUp });
         c = await composeWith.compose(adapted, compactions);

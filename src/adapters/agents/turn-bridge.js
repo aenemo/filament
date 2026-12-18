@@ -257,8 +257,10 @@ const ASK_IDS = new WeakMap();
  * moved since (core/tools-read.js; `moved` null where the session kept no record of them): a fresh session from the
  * request's copy (`fresh`), or from the request it composed again (`body`: the copy's head, which only that session held,
  * written out by it first, through `write`: the session's summary as its turn holds it), or the session goes on as it
- * is, and why (`goOn`; `chosen`: the person's word, which takes the tools as they stand).
- * @typedef {(o: { moved: import("../../core/tools-read.js").ToolsMoved | null, write: (instruction: string, signal: AbortSignal | null) => Promise<import("../../core/ports.js").AgentSummary> }) => Promise<{ fresh: true } | { body: any, headers: Record<string, string>, composition?: any } | { goOn: string, chosen?: boolean }>} ToolsStale
+ * is, and why (`goOn`; `chosen`: the person's word, which takes the tools as they stand; `tried`: that summary was
+ * tried and not written). `went`: how the session went on past this same change under the compaction the chat stands on,
+ * where it did — a summary tried for it is not tried again.
+ * @typedef {(o: { moved: import("../../core/tools-read.js").ToolsMoved | null, write: (instruction: string, signal: AbortSignal | null) => Promise<import("../../core/ports.js").AgentSummary>, went: { why: string, tried: boolean } | null }) => Promise<{ fresh: true } | { body: any, headers: Record<string, string>, composition?: any } | { goOn: string, chosen?: boolean, tried?: boolean }>} ToolsStale
  */
 /**
  * The agent's own commands among the person's words sent while it works (`/compact`), by its session's word (the

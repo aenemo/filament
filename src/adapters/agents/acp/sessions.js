@@ -223,6 +223,9 @@ export function kept(c, share = null) {
     ...(c.toolsRead && typeof c.toolsRead === "object" ? { toolsRead: c.toolsRead } : {}),
     // Its tools as they stood when the person chose to go on with what it first read (core/tools-read.js `notTaken`).
     ...(c.toolsTaken && typeof c.toolsTaken === "object" ? { toolsTaken: c.toolsTaken } : {}),
+    // How it went on past a stale change of its tools with no word of the person's, and under which compaction (the
+    // bridge's `toolsWent`): the same change there has no summary tried again, after a restart too.
+    ...(c.toolsWent && typeof c.toolsWent === "object" ? { toolsWent: { change: String(c.toolsWent.change ?? ""), head: typeof c.toolsWent.head === "number" ? c.toolsWent.head : null, why: String(c.toolsWent.why ?? ""), tried: c.toolsWent.tried === true } } : {}),
     steerSaid: c.steerSaid,
     // The chat's mode as the session last heard it, Read-only or none (prompt.js `modeAhead`).
     ...(c.modeSaid ? { modeSaid: c.modeSaid } : {}),

@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { callLost, callShape, movedWords, notTaken, staleMaking, toolsMoved, toolsRead, withAdded } from "../src/core/tools-read.js";
+import { callLost, callShape, movedWords, notTaken, staleChange, staleMaking, toolsMoved, toolsRead, withAdded } from "../src/core/tools-read.js";
 import { agentToolsAnew } from "../src/core/catalogues.js";
 import { coderAgentToolFor } from "../src/app/agent/tools.js";
 import { SessionMap } from "../src/adapters/agents/acp/sessions.js";
@@ -178,6 +178,21 @@ describe("what a call made the first way relies on", () => {
     assert.deepEqual(notTaken(toolsMoved(first, then), then, then), { gone: [], changed: [], added: [] }, "as it stood then");
     assert.deepEqual(notTaken(toolsMoved(first, same), then, same), { gone: ["filament/c"], changed: [], added: [] }, "c gone since");
     assert.deepEqual(notTaken(toolsMoved(first, since), then, since), { gone: [], changed: ["filament/a"], added: [] }, "a moved since");
+  });
+
+  // (fails before: yes — the lead's ruling on review #6: nothing told one stale change from another)
+  test("a stale change as one key: a tool new since, or the tools listed otherwise, moves none of it; another gone, or one changed again, does", () => {
+    const tool = (/** @type {string} */ name, /** @type {any} */ props = {}) => ({ name, inputSchema: schema(props) });
+    const narrowed = tool("a", { k: { type: "string", enum: ["x"] } });
+    const first = toolsRead([{ server: "filament", tools: [tool("a", { k: { type: "string", enum: ["x", "y"] } }), tool("b"), tool("c")] }]);
+    const now = toolsRead([{ server: "filament", tools: [narrowed, tool("c")] }]);
+    const key = staleChange(toolsMoved(first, now), now);
+    const more = toolsRead([{ server: "filament", tools: [tool("d"), tool("c"), narrowed] }]);
+    assert.equal(staleChange(toolsMoved(first, more), more), key, "d new, the rest listed otherwise");
+    const gone = toolsRead([{ server: "filament", tools: [narrowed] }]);
+    assert.notEqual(staleChange(toolsMoved(first, gone), gone), key, "c gone too");
+    const again = toolsRead([{ server: "filament", tools: [tool("a", { k: { type: "string", enum: ["y"] } }), tool("c")] }]);
+    assert.notEqual(staleChange(toolsMoved(first, again), again), key, "a changed again");
   });
 
   // (a guard: a read kept before the input's own kind was read is no read of it)
@@ -463,6 +478,39 @@ describe("a session whose agent keeps what it first read, at the bridge", () => 
       assert.equal(await b.staleTools(where), "Filament's tasks takes its input otherwise");
       const four = await turn(b, up, "four");
       assert.ok(four.notes.some((n) => LET_GO.test(n)), four.notes.join("\n"));
+    } finally {
+      await b.shutdown();
+    }
+  });
+
+  // (fails before: yes — the lead's ruling on review #6: a session that went on past its stale tools, their summary not
+  // written, was weighed as if it never had, and said so again, at every message)
+  test("a stale change the session went on past: the same change under that compaction is told how it went, and said once, after a restart too; another change is weighed anew", async () => {
+    const up = agent("wentpast");
+    const stateFile = join(dir, "wentpast.json");
+    const served = { now: tasks(["a", "b"]) };
+    let b = bridge(stateFile, served);
+    /** @type {any[]} */
+    const went = [];
+    const stale = async (/** @type {any} */ o) => (went.push(o.went), { goOn: "its summary was not written (overloaded)", tried: true });
+    const GOES_ON = /it goes on in it as it is, as its summary was not written \(overloaded\)/;
+    try {
+      await turn(b, up, "one");
+      served.now = tasks(["a"]);
+      const two = await turn(b, up, "two", { stale });
+      assert.ok(two.notes.some((n) => GOES_ON.test(n)), two.notes.join("\n"));
+      assert.match(two.said, /goes on in its session with the tool definitions it first read/);
+      const three = await turn(b, up, "three", { stale });
+      assert.ok(!three.notes.some((n) => GOES_ON.test(n)), three.notes.join("\n"));
+      assert.doesNotMatch(three.said, /tool definitions/);
+      b = await restarted(b, stateFile, served);
+      const four = await turn(b, up, "four", { stale });
+      assert.ok(!four.notes.some((n) => GOES_ON.test(n)), four.notes.join("\n"));
+      served.now = tasks(["c"]);
+      const five = await turn(b, up, "five", { stale });
+      assert.ok(five.notes.some((n) => GOES_ON.test(n)), five.notes.join("\n"));
+      const tried = { why: "its summary was not written (overloaded)", tried: true };
+      assert.deepEqual(went, [null, tried, tried, null]);
     } finally {
       await b.shutdown();
     }
