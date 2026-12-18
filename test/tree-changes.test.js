@@ -1044,6 +1044,30 @@ describe("a deleted chat's writes are kept while a round still to be recorded ma
     a.close();
   });
 
+  // (fails before: yes — the second read of 12-18: a pause a rewind took, which its Undo gives back, held nothing; nor
+  // did one that ran out in the opening its answer may still run in)
+  test("a pause a rewind took, and one that runs out meanwhile, keep what was written after their places were taken through the opening they were alive in", () => {
+    let a = open("parked-taken");
+    const rewound = turn(a, "rewound").chain;
+    const lapsing = turn(a, "lapsing").chain;
+    const taken = a.roundsNow();
+    writer(a);
+    a.mergeMeta(rewound, { rewind: { at: t, turn: 1, what: "conversation", paused: { kind: "question", treeFrom: { "C:/p": { at: sha("c"), taken } }, expires: t + 3_600_000 } } });
+    a.close();
+    a = open("parked-taken");
+    anotherDelete(a);
+    assert.equal(kept(a), 1, "an Undo gives the pause back, and its answer goes on from the place as it was taken");
+    a.mergeMeta(rewound, { rewind: undefined });
+    a.mergeMeta(lapsing, { paused: { kind: "question", treeFrom: { "C:/p": { at: sha("c"), taken } }, expires: t + 500 } });
+    anotherDelete(a);
+    assert.equal(kept(a), 1, "run out since this opening began, its answer may have begun before and run on");
+    a.close();
+    a = open("parked-taken");
+    anotherDelete(a);
+    assert.equal(kept(a), 0, "run out before an opening began, no answer of it runs in it");
+    a.close();
+  });
+
   // (fails before: yes — the area D review of 12-18: a place a pause the build before parked is a bare commit, which
   // json_extract cannot read, and every delete while it lived failed whole)
   test("a pause parked before its places' times were kept stops no delete, and holds nothing back", () => {
