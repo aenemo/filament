@@ -1144,7 +1144,9 @@ export const COMMANDS = [
     more: REPOSITORIES_HELP,
     async run(r) {
       const { client } = await ready(r);
-      const done = await runRepositories(client, r, flagValue(r.flags, "folder") || (client.remote ? await folderThere(client) : process.cwd()));
+      // A folder named here is resolved here, as `chat --folder` resolves it; one on another machine goes as typed.
+      const folder = flagValue(r.flags, "folder");
+      const done = await runRepositories(client, r, folder ? (client.remote ? folder : resolve(folder)) : client.remote ? await folderThere(client) : process.cwd());
       if (!json(r, done.json)) r.out(done.lines.join("\n"));
     },
   },

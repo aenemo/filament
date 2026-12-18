@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import fs, { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { PassThrough, Readable } from "node:stream";
 import { runCli } from "../src/cli/main.js";
@@ -258,10 +258,10 @@ test("inventory changes stay together across four repositories, a pinned submodu
 
 test("the CLI freezes a project selection and starts only its reviewed worktrees", { skip: !hasGit }, async (t) => {
   const f = await fixture(t);
-  /** @param {string[]} args @param {number} [expected] */
-  const run = async (args, expected = 0) => {
+  /** @param {string[]} args @param {number} [expected] @param {string} [folder] */
+  const run = async (args, expected = 0, folder = f.home) => {
     const out = [], err = [];
-    const code = await runCli([...args, "--folder", f.home, "--json"], {
+    const code = await runCli([...args, "--folder", folder, "--json"], {
       dataDir: f.shim.dataDir, term: /** @type {any} */ ({ input: Readable.from([]), output: new PassThrough(), tty: false }),
       out: (s) => out.push(s), err: (s) => err.push(s), write: () => {},
     });
@@ -270,6 +270,9 @@ test("the CLI freezes a project selection and starts only its reviewed worktrees
   };
   const before = await run(["repositories"]);
   assert.deepEqual(before.members.map((/** @type {any} */ m) => m.folder), f.folders);
+  // (fails before: yes — the range read for 0.9.94: a relative --folder went as typed, and the server takes only an
+  // absolute folder, though `chat --folder` resolves the same flag)
+  assert.deepEqual(await run(["repositories"], 0, relative(process.cwd(), f.home)), before, "a folder relative to this one");
   const saved = await run(["repositories", "save", "--revision", before.revision, "--folders", JSON.stringify(f.folders)]);
   const ids = saved.members.map((/** @type {any} */ m) => m.id);
   const flags = ["--repositories", ids.join(","), "--revision", saved.revision, "--branch", "from-cli", "--bases", JSON.stringify({ [ids[1]]: "main" })];
