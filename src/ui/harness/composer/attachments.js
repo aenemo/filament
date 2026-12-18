@@ -98,6 +98,19 @@ export const attachmentBlock = (a) =>
     : a.kind === "pdf" ? { type: "document", title: String(a.name || "document.pdf"), source: { type: "base64", media_type: "application/pdf", data: a.data } }
       : { type: "text", text: `\n\nFile: ${a.name}\n\`\`\`\n${a.text}\n\`\`\`` };
 
+/**
+ * A message's content as its send carries it: its attachments, its words, then a thread's brief (`brief`, Filament's
+ * one block); one empty text where it has none of them.
+ * @param {string} text @param {readonly any[]} attachments @param {string | null} [brief]
+ * @returns {any[]}
+ */
+export const messageContent = (text, attachments, brief = null) => {
+  const content = attachments.map(attachmentBlock);
+  if (text) content.push({ type: "text", text });
+  if (brief) content.push({ type: "text", text: brief });
+  return content.length ? content : [{ type: "text", text: "" }];
+};
+
 /** A file's size in words: 812 bytes, 14 KB, 2.4 MB. @param {number} n */
 const sizeWords = (n) => (n < 1024 ? `${n} bytes` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / (1024 * 1024)).toFixed(1).replace(/\.0$/, "")} MB`);
 /** What a message carries of an attachment: a picture's or a PDF's base64, a file's or a result's text. @param {any} a */

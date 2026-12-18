@@ -37,7 +37,7 @@ import { DROPPED_AGAIN_WORDS, cancelledWords } from "./lib/come-back.js";
 import { setTabTitle, setTitleLead, notifyRunEnded, ensureNotificationPermission } from "./notify.js";
 import { createPopped, followSwitch, followable, mainLine, popBridgeOf, popTabOf } from "./panes/pop-out.js";
 import { createComposer, VIEW_ONLY_WORDS } from "./composer/composer.js";
-import { attachmentBlock, pdfRefused } from "./composer/attachments.js";
+import { attachmentBlock, messageContent, pdfRefused } from "./composer/attachments.js";
 import { queueState, queueAdd, queueUnheard, turnEnded, turnSettled, openedIdle, queueRestored, awayNext, awayBack, queuedText, queuedFiles, queuedOverrules, queuedAnswer, queuedVia } from "./composer/queue.js";
 import { keptQueues, keptLostWords } from "./composer/kept-queue.js";
 import { switchAnswer, switchWords } from "./composer/mode.js";
@@ -2007,6 +2007,11 @@ async function wakeAgain(chat, wake, why) {
     return refuserOf(why)(errText(e), chatOf(state.currentId) === chat);
   }
 }
+/** The content a message a card asked about carries as it goes again (`sendAgain`). @param {any} turn */
+function againContent(turn) {
+  const again = againOf(turn);
+  return messageContent(again.brief ? "" : again.text, again.attachments, again.brief ?? null);
+}
 /**
  * A turn's message sent again by a way on (Retry, a card's answers, Continue on), in the turn's own chat: its words and
  * the pictures and files that went with them (`againOf`), so a message of pictures alone goes again too — and the saved
@@ -2173,7 +2178,7 @@ async function compactAndSend(chat, turn, choice, once, carry) {
   /** @type {boolean | string} */
   let made = false;
   try {
-    made = await compactSession(chat, c.method, c.way, c.once, { sending: true });
+    made = await compactSession(chat, c.method, c.way, c.once, { sending: true, message: againContent(turn) });
   } finally {
     if (made !== true) {
       turn.makingRoom = 0;
@@ -2224,7 +2229,7 @@ async function roomAndSend(chat, turn, room) {
   /** @type {boolean | string} */
   let made = false;
   try {
-    made = await compactNow(chat, { ...room, sending: true });
+    made = await compactNow(chat, { ...room, sending: true, message: againContent(turn) });
   } finally {
     if (made !== true) {
       turn.makingRoom = 0;
@@ -7269,11 +7274,11 @@ async function steerCompact(chat, method = null) {
  * message: `choiceCompaction`); `sending`: the card's Compact and send, whose message goes on once room is made
  * (compactNow).
  * @param {any} chat @param {string | null} [method] @param {"own" | "self" | "ours" | null} [way]
- * @param {{ writer?: "session" | "model", model?: string } | null} [once] @param {{ sending?: boolean }} [o]
+ * @param {{ writer?: "session" | "model", model?: string } | null} [once] @param {{ sending?: boolean, message?: any[] | null }} [o]
  */
-async function compactSession(chat, method = null, way = null, once = null, { sending = false } = {}) {
+async function compactSession(chat, method = null, way = null, once = null, { sending = false, message = null } = {}) {
   if (chat.live) return compactMidTurn(chat, method);
-  return compactNow(chat, { method, way, once, sending });
+  return compactNow(chat, { method, way, once, sending, message });
 }
 
 /**
@@ -7283,10 +7288,11 @@ async function compactSession(chat, method = null, way = null, once = null, { se
  * and that the message is on its way where its chat is shown (another chat shown, the message may wait in its own
  * chat's queue, or be refused there, said in that queue); one that could not answers the words of why, for the card to
  * say, in place of a toast. `by: "last"`: written as the model that answered the chat's last turn — a switch's handoff.
- * @param {any} chat @param {{ method?: string | null, way?: "own" | "self" | "ours" | null, onceTurnEnds?: boolean, once?: { writer?: "session" | "model", model?: string } | null, sending?: boolean, by?: "last" | null }} [o]
+ * `message`: the content that send carries (`againContent`), which the server weighs in the room a summary may take.
+ * @param {any} chat @param {{ method?: string | null, way?: "own" | "self" | "ours" | null, onceTurnEnds?: boolean, once?: { writer?: "session" | "model", model?: string } | null, sending?: boolean, by?: "last" | null, message?: any[] | null }} [o]
  * @returns {Promise<true | false | string>}
  */
-async function compactNow(chat, { method = null, way = null, onceTurnEnds = false, once = null, sending = false, by = null } = {}) {
+async function compactNow(chat, { method = null, way = null, onceTurnEnds = false, once = null, sending = false, by = null, message = null } = {}) {
   if (viewOnlyPage()) {
     if (sending) return VIEW_ONLY_WORDS;
     toast(VIEW_ONLY_REFUSED, "err");
@@ -7299,7 +7305,7 @@ async function compactNow(chat, { method = null, way = null, onceTurnEnds = fals
   /** @type {boolean | string} */
   let made = false;
   try {
-    return (made = await compactAsk(chat, { method, way, onceTurnEnds, once, sending, by }));
+    return (made = await compactAsk(chat, { method, way, onceTurnEnds, once, sending, by, message }));
   } finally {
     chat.compactAsked = Math.max(0, (Number(chat.compactAsked) || 1) - 1);
     sidebar.refreshNow();
@@ -7308,11 +7314,11 @@ async function compactNow(chat, { method = null, way = null, onceTurnEnds = fals
   }
 }
 
-/** `compactNow`'s ask, and what its answer says. @param {any} chat @param {{ method: string | null, way: string | null, onceTurnEnds: boolean, once: any, sending: boolean, by?: string | null }} o */
-async function compactAsk(chat, { method, way, onceTurnEnds, once, sending, by = null }) {
+/** `compactNow`'s ask, and what its answer says. @param {any} chat @param {{ method: string | null, way: string | null, onceTurnEnds: boolean, once: any, sending: boolean, by?: string | null, message?: any[] | null }} o */
+async function compactAsk(chat, { method, way, onceTurnEnds, once, sending, by = null, message = null }) {
   try {
     // `sending`: the server holds the chat's wakes for the message (the owner's of 11-09), which goes first.
-    const r = await api(`/sessions/${encodeURIComponent(String(chat.chainId))}/compact`, { method: "POST", body: { ...(method ? { method } : {}), ...(way ? { way } : {}), ...(method && once ? { once } : {}), ...(onceTurnEnds ? { onceTurnEnds: true } : {}), ...(by ? { by } : {}), ...(sending ? { sending: true } : {}) } });
+    const r = await api(`/sessions/${encodeURIComponent(String(chat.chainId))}/compact`, { method: "POST", body: { ...(method ? { method } : {}), ...(way ? { way } : {}), ...(method && once ? { once } : {}), ...(onceTurnEnds ? { onceTurnEnds: true } : {}), ...(by ? { by } : {}), ...(sending ? { sending: true, ...(message ? { message } : {}) } : {}) } });
     toast(sending
       ? `Room made${compactionFacts(r.compaction)}${chatOf(state.currentId) === chat ? " — your message is on its way" : ""}`
       : `${compactionWords(r.compaction)}${compactionFacts(r.compaction) || (r.compaction.chars ? ` (${fmt.n(r.compaction.chars)} chars)` : "")} — Undo is on its row until you send`);
@@ -8135,10 +8141,7 @@ setInterval(() => keepQueues(), QUEUE_KEEP_MS);
  */
 function armWaiting(chat, turn, payload) {
   const { text, attachments = [], holder, opts = {} } = payload;
-  const content = [];
-  for (const a of attachments) content.push(attachmentBlock(a));
-  if (text) content.push({ type: "text", text });
-  if (!content.length) content.push({ type: "text", text: "" });
+  const content = messageContent(text, attachments);
   /** Lets go of the session view the row's Stop follows (`offerStop`). */
   let unwatch = () => {};
   /** The row is spent — its message went, or was cancelled: its line and buttons go, where they are drawn. */
@@ -8678,12 +8681,8 @@ async function sendMessage(text, attachments, modifier, { allow = null, card = n
   const failedRow = Number.isInteger(continues) ? turnNumbered(chat.turns, continues) : null;
   const goesOnFrom = failedRow?.status === "error" && newestOnRecord(chat.turns) === failedRow && !coderNameOf(chat) ? failedRow : null;
 
-  const content = [];
-  for (const a of attachments) content.push(attachmentBlock(a));
-  if (text) content.push({ type: "text", text });
   // A thread's brief again: Filament's one block is the message whole.
-  if (brief) content.push({ type: "text", text: brief.block });
-  if (!content.length) content.push({ type: "text", text: "" });
+  const content = messageContent(text, attachments, brief?.block ?? null);
   // The chat's first message carries its load: a message on no record before it (`unsent`) was not the first.
   const first = !chat.turns.some((t) => !t.past && !unsent(t));
   /** @type {any} */

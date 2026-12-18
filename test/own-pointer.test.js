@@ -32,6 +32,7 @@ import { rollout, tagged } from "./helpers/codex-rollout.js";
 import { besidePrompt, filamentMessage } from "../src/adapters/agents/context.js";
 import { REFUSED_USER } from "../src/app/sessions/shapes.js";
 import { NODE } from "./helpers/runtime.js";
+import { estimateTokens } from "../src/core/tokens.js";
 
 /** A pointer row: Codex compacted during turn 8 after call c3, turns 1–7 before it. */
 const POINTER = { id: 5, method: "own", kind: "plain", from_turn: 1, to_turn: 7, created_at: 800, text: pointerLine({ by: "Codex", from: 1, to: 7, during: 8, cutKnown: true }), detail: { during: 8, cutAfter: "c3", by: "Codex", how: "agent-own", pointer: true } };
@@ -1442,6 +1443,33 @@ describe("through the app, on Codex", () => {
       assert.ok(sent[0]?.startsWith(leadOver(1, 2)), JSON.stringify(sent).slice(0, 400));
       assert.ok(sent.at(-1)?.includes("~steer three"), "the unanswered message goes on whole after it");
       assert.equal(on.model, "m-1");
+    } finally {
+      await askHandoff(true);
+    }
+  });
+
+  // (fails before: yes — the P0 review of 12-18, R-5: the room Codex's summary may take was weighed with an empty
+  // message, so a long one took the summary's room past the line)
+  test("pmove 8, Ask off: the room Codex's summary of what only its session holds may take is weighed with the message the move is for", async () => {
+    /** The room Codex is told its summary has, where a move to m-1 is for `message`. @param {string} message */
+    const roomFor = async (message) => {
+      const id = await open("cx/gpt-6-astra");
+      for (const w of ["one", "two"]) await say(id, `${w} ${PAD}`);
+      await ownCompact(id);
+      const line = await shim.api(`${at(id)}/settings`, { method: "PATCH", body: { patch: { context: { compaction: { thresholdPercent: 20 } } } } });
+      assert.equal(line.status, 200, await line.clone().text());
+      await pick(id, "m-1");
+      await say(id, message);
+      assert.deepEqual(rows(id).map((/** @type {any} */ c) => c.method), ["own", "summary"]);
+      return Number(/Keep it within about ([\d,]+) tokens/.exec(prompts().at(-1))?.[1].replace(/,/g, ""));
+    };
+    await askHandoff(false);
+    try {
+      const small = await roomFor("three");
+      const long = `three ${"word ".repeat(4000)}`;
+      const big = await roomFor(long);
+      // Weighed as the chat's calibration weighs it, which earlier turns may have moved: before, it took nothing off.
+      assert.ok(big > 0 && small - big >= estimateTokens(long) / 2, `${small} → ${big}`);
     } finally {
       await askHandoff(true);
     }

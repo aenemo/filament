@@ -592,7 +592,7 @@ describe("the card that asks before a message is sent", () => {
     assert.match(timeline, /compactingSaid = progress \? \{ p: progress, o \} : null;\s+\/\/ [^\n]+\n\s+if \(cardWork\) \{\s+cardWork\(progress, o\);\s+progress = null;\s+\}/);
     assert.match(timeline, /chat = c;\s+turnTops = null;\s+cardWork = null;/);
     const app = readFileSync("src/ui/harness/app.js", "utf8");
-    assert.match(app, /async function compactAndSend\(chat, turn, choice, once, carry\) \{\n {2}if \(turnRunsIn\(chat\) \|\| !chat\.chainId\) return false;\n {2}const c = choiceCompaction\(choice, once\?\.model \?\? null\);[\s\S]{0,300}?made = await compactSession\(chat, c\.method, c\.way, c\.once, \{ sending: true \}\);[\s\S]{0,200}?if \(made !== true\) return made \|\| false;/);
+    assert.match(app, /async function compactAndSend\(chat, turn, choice, once, carry\) \{\n {2}if \(turnRunsIn\(chat\) \|\| !chat\.chainId\) return false;\n {2}const c = choiceCompaction\(choice, once\?\.model \?\? null\);[\s\S]{0,300}?made = await compactSession\(chat, c\.method, c\.way, c\.once, \{ sending: true, message: againContent\(turn\) \}\);[\s\S]{0,200}?if \(made !== true\) return made \|\| false;/);
     assert.match(app, /ways: askChoices\(\{ plan, agent: !!plan\.agent, agentName, now: Date\.now\(\), chosen: sessionKind\(chat\.view\), changed: ask\.kind === "changed" \|\| !!ask\.changes\?\.length, allowed: ask\.ways \}\),/, "the kind the session chose is chosen first");
     // The message goes again past the cold question: the card was its answer.
     // The whole message: its pictures and files go again with the words (`againOf`), a message of pictures alone too.
@@ -1174,8 +1174,8 @@ describe("the card a switch asks with", () => {
     assert.match(app, /switchOptions: async \(chat, ask\) => \{\s+const s = ask\.switch;\s+if \(sessionChat\(\) !== chat \|\| !chat\.chainId \|\| ask\.kind !== "switched" \|\| !s\) return null;\s+if \(s\.loop \|\| s\.resumes \|\| ask\.forms\) return switchChoices\(ask, s\);\s+return composePreview\(\)\.then\(\(pv\) => switchChoices\(pv, s\)/, "its forms, apart from the card's ways");
     // The handoff: the compaction as the model that answered last — or by the side model, on Filament's copy (the owner's
     // of 11-27) —, then the message past the card.
-    assert.match(app, /async function roomAndSend\(chat, turn, room\) \{[^]*?made = await compactNow\(chat, \{ \.\.\.room, sending: true \}\);[^]*?return await sendAsked\(chat, turn, \{ sendAsIs: true \}\);/);
-    assert.match(app, /\.\.\.\(onceTurnEnds \? \{ onceTurnEnds: true \} : \{\}\), \.\.\.\(by \? \{ by \} : \{\}\), \.\.\.\(sending \? \{ sending: true \} : \{\}\) \} \}\);/, "the compaction asks the server as the model that answered last, its message to follow");
+    assert.match(app, /async function roomAndSend\(chat, turn, room\) \{[^]*?made = await compactNow\(chat, \{ \.\.\.room, sending: true, message: againContent\(turn\) \}\);[^]*?return await sendAsked\(chat, turn, \{ sendAsIs: true \}\);/);
+    assert.match(app, /\.\.\.\(onceTurnEnds \? \{ onceTurnEnds: true \} : \{\}\), \.\.\.\(by \? \{ by \} : \{\}\), \.\.\.\(sending \? \{ sending: true, \.\.\.\(message \? \{ message \} : \{\}\) \} : \{\}\) \} \}\);/, "the compaction asks the server as the model that answered last, its message to follow, and weighed");
     assert.match(app, /overrules = \[\], carry = null, replaces = null, chat: away = null, goes = null, went = null, boxed = false, ours = false, fresh = false, via = null, brief = null, continues = null, why = noRefusal\(\) \} = \{\}\) \{/);
     assert.match(app, /overrules: overrulesSent\(overrules\),\s+carry,/);
     const api = readFileSync("src/ui/harness/lib/api.js", "utf8");
@@ -1190,6 +1190,8 @@ describe("the card a switch asks with", () => {
     /** @type {any[]} */
     const sends = [];
     const written = { compaction: {}, boundary: { id: 9, afterTurn: 4 } };
+    /** The refused message's content, which the room is weighed with. */
+    const message = [{ type: "text", text: "the message" }];
     const covered = Object.assign(new Error("nothing to compact: every completed turn is already under the summary of turns 1–4"), { status: 409, body: { error: "nothing to compact: every completed turn is already under the summary of turns 1–4", covered: true } });
     const { roomAndSend, switchRoom } = lift(["roomAndSend", "switchRoom", "compactNow", "compactAsk?", "roomMade?", "roomNotMade?", "compactingBetween?"], {
       state: { currentId: "c1" },
@@ -1203,6 +1205,7 @@ describe("the card a switch asks with", () => {
         return written;
       },
       sendAsked: async (/** @type {any} */ _c, /** @type {any} */ _t, /** @type {any} */ o) => (sends.push(o), sends.length > 1 ? true : "Another tab writes this session"),
+      againContent: () => message,
     });
     const chat = { id: "c1", chainId: "s-c1", turns: [] };
     const turn = {};
@@ -1210,7 +1213,7 @@ describe("the card a switch asks with", () => {
     assert.equal(await roomAndSend(chat, turn, switchRoom(handoff)), "Another tab writes this session", "written, its send refused: the card comes back");
     assert.equal(await roomAndSend(chat, turn, switchRoom(handoff)), true, "pressed again: the message goes on from the summary that stands");
     assert.deepEqual(sends, [{ sendAsIs: true }, { sendAsIs: true }]);
-    assert.deepEqual(asked.map((b) => b.by), ["last", "last"]);
+    assert.deepEqual(asked.map((b) => [b.by, b.message]), [["last", message], ["last", message]]);
   });
 
   // (fails before: yes — the hunt of 11-09, the handoff's twin: Compact and send made its room and its send was refused;
@@ -1222,6 +1225,8 @@ describe("the card a switch asks with", () => {
     /** @type {any[]} */
     const sends = [];
     const written = { compaction: {}, boundary: { id: 9, afterTurn: 4 } };
+    /** The refused message's content, which the room is weighed with. */
+    const message = [{ type: "text", text: "the message" }];
     const covered = Object.assign(new Error("nothing to compact: every completed turn is already under the summary of turns 1–4"), { status: 409, body: { error: "nothing to compact: every completed turn is already under the summary of turns 1–4", covered: true } });
     const { compactAndSend } = lift(["compactAndSend", "compactSession", "compactNow", "compactAsk?", "roomMade?", "roomNotMade?", "compactingBetween?"], {
       state: { currentId: "c1" },
@@ -1236,14 +1241,16 @@ describe("the card a switch asks with", () => {
         return written;
       },
       sendAsked: async (/** @type {any} */ _c, /** @type {any} */ _t, /** @type {any} */ o) => (sends.push(o), sends.length > 1 ? true : "Another tab writes this session"),
+      againContent: () => message,
     });
     const chat = { id: "c1", chainId: "s-c1", turns: [] };
     const turn = {};
     assert.equal(await compactAndSend(chat, turn, "same", null, null), "Another tab writes this session", "room made, its send refused: the card comes back");
     assert.equal(await compactAndSend(chat, turn, "same", null, null), true, "pressed again: the message goes, the room made for it standing");
     assert.deepEqual(sends, [{ sendAsIs: true, carry: null }, { sendAsIs: true, carry: null }]);
-    // Each asks the server to hold the chat's wakes for the message (the owner's of 11-09).
-    assert.deepEqual(asked, [{ method: "summary", once: { writer: "session" }, sending: true }, { method: "summary", once: { writer: "session" }, sending: true }]);
+    // Each asks the server to hold the chat's wakes for the message (the owner's of 11-09), and hands it the message to
+    // weigh the room by (the P0 review of 12-18, R-5).
+    assert.deepEqual(asked, [{ method: "summary", once: { writer: "session" }, sending: true, message }, { method: "summary", once: { writer: "session" }, sending: true, message }]);
   });
 });
 

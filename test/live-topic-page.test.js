@@ -24,7 +24,7 @@ import { withoutAsked } from "../src/ui/harness/conversation/interaction.js";
 import { mergedTurns, placeBoundary, runningOn, endedOn } from "../src/ui/harness/conversation/history.js";
 import { ownLast } from "../src/ui/harness/lib/agent-words.js";
 import * as history from "../src/ui/harness/conversation/history.js";
-import { attachmentBlock } from "../src/ui/harness/composer/attachments.js";
+import { attachmentBlock, messageContent } from "../src/ui/harness/composer/attachments.js";
 import { awayBack, awayNext, queueAdd, queueState, queuedAnswer, queuedFiles, queuedOverrules, queuedText, queuedVia } from "../src/ui/harness/composer/queue.js";
 import { againOf, sentOnce, canResumeLimit, steerForkOf, steerForkRefusal, STEER_FORK_USAGE } from "../src/ui/harness/lib/labels.js";
 import { isClientView } from "../src/ui/harness/widgets/compaction.js";
@@ -769,6 +769,7 @@ function pageLift(scope, post, more = []) {
     unsent: history.unsent,
     nextNumber: history.nextNumber,
     renumbered: history.renumbered,
+    messageContent,
   };
   // A test's own names stand: a /flow's words, the copy kept for a reload. Its post is the one it hands in.
   for (const [k, v] of Object.entries(given)) if (!(k in scope)) scope[k] = v;
@@ -1743,6 +1744,7 @@ describe("a message that waits for a running turn", () => {
       wstore: { read: () => ({ text: "", attachments: [pic], holder: OWN }), save() {}, clear() {} },
       holderFromView,
       attachmentBlock,
+      messageContent,
       createWaitingQueue: () => ({ text: "Waiting", cancel() {}, stop: async () => {} }),
       onSessionView: () => () => {},
       transcript: standIn({}),

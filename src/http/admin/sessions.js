@@ -2133,8 +2133,9 @@ export function sessionRoutes(a) {
         const once = b.once && typeof b.once === "object" ? { model: b.once.model ?? null, writer: b.once.writer ?? null } : null;
         // `by: "last"`: the model that answered the chat's last turn writes it, where another has been picked since (a
         // switch's handoff while its cache is warm).
-        // `sending`: the person's message goes once room is made (Compact and send): no wake runs ahead of it.
-        return sendJson(r.res, 200, await native().compact(r.params.id, { method: b.method ?? null, way: b.way ?? null, once, onceTurnEnds: b.onceTurnEnds === true, signal: hangUp.signal, by: b.by === "last" ? "last" : null, sending: b.sending === true }));
+        // `sending`: the person's message goes once room is made (Compact and send): no wake runs ahead of it. `message`:
+        // its content, as the send will carry it, weighed in the room a summary may take.
+        return sendJson(r.res, 200, await native().compact(r.params.id, { method: b.method ?? null, way: b.way ?? null, once, onceTurnEnds: b.onceTurnEnds === true, signal: hangUp.signal, by: b.by === "last" ? "last" : null, sending: b.sending === true, message: b.sending === true ? b.message ?? null : null }));
       })),
     ],
     [
