@@ -5,6 +5,8 @@
 // takes 2 ms took 469 ms behind one preview, and a running turn's stream stalled with it. The preview now lets the
 // event loop in between compositions. The app runs in this process, so the test's own timer cannot fire while the
 // server is blocked: without the yields, the state request is not even sent until the preview is over.
+// It goes a quarter into a preview as long as one measured first, so it lands while the compositions run however fast
+// the machine (a fixed 20 ms landed at a 28 ms preview's end).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -15,7 +17,7 @@ import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { compose } from "../src/app/sessions/compose.js";
 
 const TURNS = 20;
-const reply = (/** @type {number} */ n) => `Answer ${n}. ${"The reply goes over what the file says, line by line, at some length. ".repeat(290)}`;
+const reply = (/** @type {number} */ n) => `Answer ${n}. ${"The reply goes over what the file says, line by line, at some length. ".repeat(1200)}`;
 
 /** @type {Awaited<ReturnType<typeof fakeUpstream>>} */
 let up;
@@ -60,13 +62,17 @@ after(async () => {
 test("a request that arrives while the widgets' preview composes is answered before the preview ends", async () => {
   let previewDone = 0;
   let stateDone = 0;
-  const preview = shim.api(`/api/sessions/${encodeURIComponent(id)}/compose?dry=1&compaction=1`).then(async (r) => {
+  const ask = () => shim.api(`/api/sessions/${encodeURIComponent(id)}/compose?dry=1&compaction=1`).then(async (r) => {
     assert.equal(r.status, 200);
     const pv = await r.json();
     previewDone = performance.now();
     return pv;
   });
-  await new Promise((r) => setTimeout(r, 20));
+  const started = performance.now();
+  await ask();
+  const took = previewDone - started;
+  const preview = ask();
+  await new Promise((r) => setTimeout(r, took / 4));
   const state = shim.api("/api/state").then(async (r) => {
     assert.equal(r.status, 200);
     await r.text();
