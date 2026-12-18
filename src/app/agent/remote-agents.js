@@ -618,7 +618,7 @@ export function createRemoteAgents({ machines, wait = pause, sourceSet }) {
       const more = list.length - MODELS_SAID;
       return [
         `Models that answer on ${m.name} (${like ? `${list.length} of ${all.length}, named like "${want.slice(0, 80)}"` : list.length}) — name one as model, with machine "${m.name}":`,
-        ...list.slice(0, MODELS_SAID).map((x) => `- ${addressWords(x?.id, MODEL_ID_MOST)}${x?.label ? ` (${fieldThere(x.label)})` : ""}`),
+        ...list.slice(0, MODELS_SAID).map((x) => `- ${addressWords(x?.id, { most: MODEL_ID_MOST })}${x?.label ? ` (${fieldThere(x.label)})` : ""}`),
         ...(more > 0 ? [`- and ${more} more, not listed here`] : []),
         ...unnarrowed,
       ].join("\n");
@@ -997,7 +997,7 @@ export function createRemoteAgents({ machines, wait = pause, sourceSet }) {
               busy: num(cpu.busyPercent),
               memFree: num(caps?.memory?.freeBytes),
               memTotal: num(caps?.memory?.totalBytes),
-              models: models ? answering(models).slice(0, 300).map((x) => addressWords(x?.id, MODEL_ID_MOST)) : null,
+              models: models ? answering(models).slice(0, 300).map((x) => addressWords(x?.id, { most: MODEL_ID_MOST })) : null,
               clones: Array.isArray(clones?.clones)
                 ? clones.clones.slice(0, 20).map((/** @type {any} */ x) => ({ path: addressWords(x?.path), head: /^[0-9a-f]{40,64}$/.test(String(x?.head)) ? String(x.head) : null, branch: x?.branch ? addressWords(x.branch) : null, dirty: typeof x?.dirty === "boolean" ? x.dirty : null }))
                 : null,

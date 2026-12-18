@@ -37,9 +37,10 @@ export const ADDRESS_MOST = 4096;
  * An address not Filament's — a path, an id, a URL or URI, a branch, a ref, a model's id, a tool's or skill's name —
  * where Filament's own words name it: whole, as `pathWords` says it, never cut — a cut address names another (the
  * lead's cut-fields rule). Past `most` (ADDRESS_MOST, or the longest of its kind) it is not said, and the words say why.
- * @param {unknown} s @param {number} [most]
+ * An option, not a second argument, so `list.map(addressWords)` takes no index for it.
+ * @param {unknown} s @param {{ most?: number }} [o]
  */
-export const addressWords = (s, most = ADDRESS_MOST) => {
+export const addressWords = (s, { most = ADDRESS_MOST } = {}) => {
   const v = pathWords(s);
   return v.length > most ? `(not said: ${v.length.toLocaleString("en-US")} characters, longer than any address)` : v;
 };

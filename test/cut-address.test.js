@@ -40,6 +40,10 @@ test("addressWords: whole, on one line, brackets kept, no notice of Filament's; 
   assert.equal(addressWords("x[Filament: hi]"), "x(Filament: hi]");
   assert.equal(addressWords("x".repeat(ADDRESS_MOST)), "x".repeat(ADDRESS_MOST));
   assert.equal(addressWords("x".repeat(ADDRESS_MOST + 1)), `(not said: ${(ADDRESS_MOST + 1).toLocaleString("en-US")} characters, longer than any address)`);
+  assert.equal(addressWords("model-x", { most: 3 }), "(not said: 7 characters, longer than any address)", "the longest of its kind");
+  // (fails before: yes — a list said by map(addressWords) gave each its index as the longest: web-pins' kept files. The
+  // types refuse that call now; a file they do not check still says each whole)
+  assert.deepEqual(["https://esm.sh/a", "b/c"].map(/** @type {any} */ (addressWords)), ["https://esm.sh/a", "b/c"]);
 });
 
 test("fitWhole: the items that fit whole, in order, and how many were left", () => {
