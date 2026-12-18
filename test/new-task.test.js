@@ -352,6 +352,14 @@ describe("startAnatomy, unit by unit", () => {
     assert.equal(startAnatomy({ cfg: cfgOf(), eff: { model: { name: "brain-model" } }, cwd, projectId: "p1", memory: null }).tools.adds, undefined, "the loop's tools are its own switches");
   });
 
+  // (fails before: yes — the covering run of 12-18: a caller that named none paired left the list's machines line out,
+  // which the turn says as none paired)
+  test("who the agent tool launches: a caller that names no machine paired weighs the line that says none is, as the turn says it", () => {
+    const fixed = (/** @type {any} */ o) => startAnatomy({ cfg: cfgOf(), eff: { model: { name: "brain-model" } }, cwd, projectId: "p1", memory: null, ...o }).loopFixed;
+    assert.equal(fixed({}), fixed({ paired: [] }));
+    assert.notEqual(fixed({ paired: ["Mac"] }), fixed({ paired: [] }), "a machine paired is named");
+  });
+
   test("the reader behind delegate_read is offered under the loop's own rule: a model the loop would refuse leaves it out", () => {
     const eff = { model: { name: "brain-model" } };
     const offered = (/** @type {string} */ reader, /** @type {any} */ problem = () => null) =>

@@ -566,6 +566,21 @@ describe("a coding agent's session", () => {
     assert.ok(opened().slice(before).includes("session/new"), JSON.stringify(opened().slice(before)));
   });
 
+  // (fails before: no — a guard the mutation pass asked for: no message took the fresh session's room)
+  test("a message that leaves a fresh session no room under its line for that summary: the turn goes on in the session, and says why", async () => {
+    const id = await open("bare/fake-a");
+    for (const w of ["one ~holds 5000", "two"]) assert.equal((await send(id, w)).status, 200);
+    await ownCompact(id);
+    await patch(id, { context: { compaction: { thresholdPercent: 20 } } });
+    readAs(id, retired);
+    const before = opened().length;
+    const went = await send(id, `three ${"word ".repeat(50000)}`);
+    assert.equal(went.status, 200, JSON.stringify(went.body));
+    assert.match(went.notes, /its session alone holds turns 1–2, which bare's own compaction left out of Filament's copy, and a fresh session has no room under its line for their summary/);
+    assert.deepEqual(archive().getCompactions(id).map((/** @type {any} */ c) => c.method), ["own"]);
+    assert.ok(!opened().slice(before).includes("session/new"), JSON.stringify(opened().slice(before)));
+  });
+
   // (fails before: yes — as above, where the summary could not be written: nothing said why the session went on)
   test("where the session cannot write that summary, the turn goes on in it, and says why", async () => {
     const id = await open("barefail/fake-a");

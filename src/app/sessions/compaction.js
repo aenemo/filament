@@ -802,6 +802,15 @@ export const ownStart = (head, first, upstream, session) =>
 export const madeIn = (c, upstream, session) => session != null && c.detail?.session != null && String(c.detail.session) === String(session) && (c.detail?.upstream ?? null) === (upstream ?? null);
 
 /**
+ * What the copy's head left out that the session named holds (`heldOf`): the head is a pointer that very session made
+ * (`madeIn`). Null where it holds none of it.
+ * @param {{ from_turn?: any, to_turn?: any, detail?: any, method?: string | null } | null | undefined} head
+ * @param {string | null | undefined} upstream @param {string | null | undefined} session
+ * @returns {Pointed | null}
+ */
+export const heldIn = (head, upstream, session) => (head && isPointer(head) && madeIn(head, upstream, session) ? heldOf(head) : null);
+
+/**
  * A summary not written yet as the copy's head would hold it, for a composition to weigh (`summaryStart`): over a
  * pointer, with what that pointer left out, which its lead says (`pointedText`).
  * @param {{ fromTurn: number, pointed: Pointed | null }} start @param {number} toTurn @param {string} text

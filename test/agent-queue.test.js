@@ -531,6 +531,19 @@ describe("the prompts a turn queues at the agent (adapters/agents/acp/queued.js)
     asked[0].fail(new Error("overloaded"));
     asked[1].answer({ stopReason: "cancelled" });
     await assert.rejects(fails, /overloaded/);
+    // (fails before: no — a guard the mutation pass asked for) A second cut reads the answers since the first: none twice.
+    const { q: twice, sent: put } = queue();
+    for (const w of ["a", "b", "c", "d"]) void twice.send(w);
+    for (const w of ["a", "b", "c", "d"]) twice.heard(echo(w));
+    const one = twice.cutAnswer(() => true);
+    put[0].answer({ stopReason: "end_turn", n: 1 });
+    put[1].answer({ stopReason: "cancelled", n: 2 });
+    assert.deepEqual(await one, { answer: { stopReason: "cancelled", n: 2 }, before: [{ stopReason: "end_turn", n: 1 }] });
+    const two = twice.cutAnswer(() => true);
+    put[2].answer({ stopReason: "end_turn", n: 3 });
+    put[3].answer({ stopReason: "cancelled", n: 4 });
+    assert.deepEqual(await two, { answer: { stopReason: "cancelled", n: 4 }, before: [{ stopReason: "end_turn", n: 3 }] });
+    assert.deepEqual(await twice.drained(), [], "each read once");
   });
 
   test("the page sends a note to a run whose agent queues words; it holds one only where the agent takes none mid-turn", () => {

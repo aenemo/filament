@@ -575,6 +575,10 @@ describe("A9: a mark written before the copy followed it", () => {
       const handed = (/** @type {ReturnType<typeof rollout>} */ r) =>
         r.add("response_item", { type: "message", role: "developer", content: [{ type: "input_text", text: filamentMessage([wake]) }] }).add("response_item", { type: "message", role: "assistant", content: [{ type: "output_text", text: "Answer 1." }] });
       assert.deepEqual((await proved([woke, ran(d, 2, { wake, seed: handed, compact: true }), ran(d, 3)], d)).d, { turn: 2, adopted: true, row: 9 });
+      // (fails before: no — a guard the mutation pass asked for) Its words given where a place of them begins inside an
+      // earlier one: the last place is the one that begins last, the turn before given ahead of it.
+      const e = thread();
+      assert.deepEqual((await proved([ran(null, 1, { says: "Yes." }), ran(e, 2, { says: "Yes. Yes.", sent: "Yes. Yes. Yes.", compact: true }), ran(e, 3)], e)).d, { turn: 2, adopted: true, row: 9 });
     });
 
     // (fails before: yes — the reviewer sa_21c6a6aa's finding 3: the copy folds a file as `[document]`, the turn's own
@@ -1383,6 +1387,11 @@ describe("through the app, on Codex", () => {
       assert.ok(notes.includes("compose: asked: the switch to m-1 went as the chat stands, as its card recommends: Settings › Experimental › Ask before a handoff is off"), notes.join("\n"));
       assert.deepEqual([...new Set(notes.filter((n) => n.includes("stays sealed")))], ["compose: agent: the chat moved from Cursor, and no summary was written of what an agent's own compaction left out of Filament's copy: turn 1 stays sealed in Cursor's session and can only be recalled"]);
       assert.deepEqual(rows(id).map((/** @type {any} */ c) => c.id), [pointer.id]);
+      // (fails before: no — a guard the mutation pass asked for) Back on Cursor, in the session that holds turn 1: nothing
+      // is said to stay sealed.
+      await pick(id, "cu/composer-2.5");
+      const back = await say(id, "four");
+      assert.ok(!back.notes.some((n) => /stays? sealed/.test(n)), back.notes.join("\n"));
     } finally {
       await askHandoff(true);
     }
@@ -1413,6 +1422,17 @@ describe("through the app, on Codex", () => {
     assert.deepEqual([done.compaction.fromTurn, done.compaction.toTurn, done.compaction.detail.pointed], [3, 5, before]);
     const lead = shown((await preview(id, "five")).current.prompt.messages[0]);
     assert.ok(lead.startsWith(`${leadOver(3, 5)}\n[Of the turns before it, turns 1–2 are not in this copy: `), lead);
+  });
+
+  // (fails before: no — a guard the mutation pass asked for: no test compacted the same thread twice)
+  test("pmove 6b: the thread that compacted its own way compacts again: its row stands for every turn it holds, from turn 1", async () => {
+    const id = await open("cx/gpt-6-astra");
+    for (const w of ["one", "two"]) await say(id, `${w} ${PAD}`);
+    const first = await ownCompact(id);
+    for (const w of ["three", "four"]) await say(id, `${w} ${PAD}`);
+    const second = await ownCompact(id);
+    assert.equal(second.detail.session, first.detail.session);
+    assert.deepEqual([second.from_turn, second.to_turn, second.detail.pointed], [1, 4, undefined]);
   });
 
   // (fails before: yes — the P0 review of 12-18, R-2: a move made while Codex's turn ran refused Codex's own summary, as
@@ -1472,6 +1492,54 @@ describe("through the app, on Codex", () => {
       assert.ok(big > 0 && small - big >= estimateTokens(long) / 2, `${small} → ${big}`);
     } finally {
       await askHandoff(true);
+    }
+  });
+
+  // (fails before: no — a guard the mutation pass asked for: the card's Compact and send was not held to it)
+  test("pmove 8b, Ask on: the card's Compact and send weighs the room of Codex's summary with the message it sends", async () => {
+    /** The room Codex is told its summary has, where the card's press sends `message` to m-1. @param {string} message */
+    const roomFor = async (message) => {
+      const id = await open("cx/gpt-6-astra");
+      for (const w of ["one", "two"]) await say(id, `${w} ${PAD}`);
+      await ownCompact(id);
+      const line = await shim.api(`${at(id)}/settings`, { method: "PATCH", body: { patch: { context: { compaction: { thresholdPercent: 20 } } } } });
+      assert.equal(line.status, 200, await line.clone().text());
+      await pick(id, "m-1");
+      const asked = await send(id, message);
+      assert.equal(asked.status, 409, asked.text);
+      const made = await shim.api(`${at(id)}/compact`, { method: "POST", body: { way: "self", by: "last", sending: true, message: [{ type: "text", text: message }] } });
+      assert.equal(made.status, 200, await made.clone().text());
+      return Number(/Keep it within about ([\d,]+) tokens/.exec(prompts().at(-1))?.[1].replace(/,/g, ""));
+    };
+    const small = await roomFor("three");
+    const long = `three ${"word ".repeat(4000)}`;
+    const big = await roomFor(long);
+    assert.ok(big > 0 && small - big >= estimateTokens(long) / 2, `${small} → ${big}`);
+  });
+
+  // (fails before: no — a guard the mutation pass asked for: no card was asked for a message that took the room)
+  test("pmove 8c, Ask on: a message that leaves no room under the side's line for Codex's summary: the card offers none, into the loop or another agent", async () => {
+    /** The handoff the card offers for a move to `to` with `message`. @param {string} to @param {string} message */
+    const offered = async (to, message) => {
+      const id = await open("cx/gpt-6-astra");
+      for (const w of ["one", "two"]) await say(id, `${w} ${PAD}`);
+      await ownCompact(id);
+      const line = await shim.api(`${at(id)}/settings`, { method: "PATCH", body: { patch: { context: { compaction: { thresholdPercent: 20 } } } } });
+      assert.equal(line.status, 200, await line.clone().text());
+      await pick(id, to);
+      const asked = await send(id, message);
+      return asked.body?.switchQuestion?.handoff ?? null;
+    };
+    const long = `three ${"word ".repeat(50000)}`;
+    // Cursor's window as m-1's, so its line is where m-1's is.
+    await upstreamAs("cu", (u) => ({ ...u, pricing: { "composer-2.5": { input: 1, output: 1, contextTokens: 200000 } } }));
+    try {
+      for (const to of ["m-1", "cu/composer-2.5"]) {
+        assert.equal((await offered(to, "three"))?.holds, true, to);
+        assert.equal(await offered(to, long), null, to);
+      }
+    } finally {
+      await upstreamAs("cu", null);
     }
   });
 });

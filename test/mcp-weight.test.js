@@ -168,6 +168,20 @@ test("skills listed: the skill tool is the loop's own part, before a turn as the
   assert.ok(Math.abs(sent - before - plainShare) <= 2, `the server's share, not the skill tool's: ${sent - before} and ${plainShare}`);
 });
 
+// (fails before: yes — the covering run of 12-18: the board weighed the loop's part as if no machine were paired and
+// no saved agent named, short of the turn by the list beside the agent tool)
+test("a machine paired for the agents: the board weighs the loop's part as its turn sends it, the machine named", async () => {
+  const keep = (/** @type {any[]} */ remotes) => writeFileSync(join(shim.dataDir, "remotes.json"), `${JSON.stringify({ remotes }, null, 2)}\n`);
+  keep([{ name: "Mac", url: "https://127.0.0.1:1", token: "tok-mac", machine: { id: "id-mac", name: "Mac" }, device: { id: "dev-mac", name: "here", scope: "agent" }, connectedAt: 1 }]);
+  try {
+    const id = await sessionWith([]);
+    const sent = await turnFixed(id, "hi");
+    assert.equal(await fixedOf(id), sent);
+  } finally {
+    keep([]);
+  }
+});
+
 // (fails before: no — the guard was there from the start; a mutation pass showed nothing held it)
 test("a fork's turn leaves the session's weight as the main agent measured it", async () => {
   const id = await sessionWith([NOTES]);

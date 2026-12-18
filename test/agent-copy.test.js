@@ -18,7 +18,7 @@ import { flattenMessages } from "../src/core/wire/flatten.js";
 import { CARRY_WORDS } from "../src/core/context-words.js";
 import { CARRY_FORMS, KNOBS, RESULTS_BY_FORM } from "../src/services/session-settings.js";
 import { callsOf, renderTurn, shapeAt } from "../src/app/sessions/shapes.js";
-import { afterOwnCompaction, compactionHead, copyTurns, copyWindow, cutTurn, earlierOf, heldOf, keptTurn, leadOf, madeDuring, ofCopyAlone, ownCompactionMark, ownWriter, pointedOf, ROUNDS_LINE, sessionsWentOn, standsFor, windowFrom } from "../src/app/sessions/compaction.js";
+import { afterOwnCompaction, compactionHead, copyTurns, copyWindow, cutTurn, earlierOf, heldIn, heldOf, keptTurn, leadOf, madeDuring, ofCopyAlone, ownCompactionMark, ownWriter, pointedOf, ROUNDS_LINE, sessionsWentOn, standsFor, windowFrom } from "../src/app/sessions/compaction.js";
 import { followOwnCompaction } from "../src/app/sessions/agent-copy.js";
 import { agentHeld, seenBy } from "../src/app/sessions/agent-line.js";
 import { openWords } from "../src/app/agent/still-open.js";
@@ -486,6 +486,9 @@ describe("the row the turn's end writes, with no model call", () => {
     assert.equal(fresh.summaryText, same.summaryText, "the copy's line names the same turns as out of it");
     const freshRow = { from_turn: fresh.fromTurn, to_turn: fresh.toTurn, method: "own", detail: fresh.detail };
     assert.deepEqual([pointedOf(freshRow), heldOf(freshRow)], [{ by: "Codex", from: 1, to: 8, during: 9 }, { by: "Codex", from: 5, to: 8, during: 9 }], "out of the copy, and what its session holds of that");
+    // (fails before: no — a guard the mutation pass asked for) What a session the chat goes on in holds of it: the
+    // session that made it, what it held; any other, none.
+    assert.deepEqual([heldIn(freshRow, "cx", "t-2"), heldIn(freshRow, "cx", "t-1"), heldIn(freshRow, "cc", "t-2"), heldIn({ ...freshRow, detail: { ...freshRow.detail, pointer: false } }, "cx", "t-2")], [{ by: "Codex", from: 5, to: 8, during: 9 }, null, null, null]);
     const handed = row("t-2", "S");
     assert.deepEqual([handed.fromTurn, handed.detail.pointed], [5, { by: "Codex", from: 1, to: 4 }]);
     const head = { from_turn: handed.fromTurn, to_turn: handed.toTurn, method: "own", text: "S", detail: handed.detail };

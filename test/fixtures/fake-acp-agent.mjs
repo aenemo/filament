@@ -3535,7 +3535,8 @@ async function handle(m) {
           echo(p.words);
           if (joins) q.joined.push(p.id);
           else {
-            write({ jsonrpc: "2.0", id: q.active, result: { stopReason: "end_turn" } });
+            // The prompt handed off answers with what its cycles spent, as Claude's adapter settles it (`turnOutcome`).
+            write({ jsonrpc: "2.0", id: q.active, result: { stopReason: "end_turn", usage: STEP_USAGE } });
             q.active = p.id;
           }
           speak(`heard:${p.words} `);

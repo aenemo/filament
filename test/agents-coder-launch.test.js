@@ -887,6 +887,17 @@ describe("through the app", () => {
     assert.ok(!third.includes(`<filament-context kind="${LAUNCH_BLOCK}">`), third);
     await whole(id, "plain fourth");
     assert.equal(/** @type {any} */ (promptWith("plain fourth")).prompt, `${askLine(["product"])}\nplain fourth`, "said once: whom it may ask alone rides each prompt (AG-74)");
+    // (fails before: no — a guard the mutation pass asked for: no machine was paired for its agents) A machine paired
+    // since: the list is said anew, naming it.
+    const keep = (/** @type {any[]} */ remotes) => writeFileSync(join(shim.dataDir, "remotes.json"), `${JSON.stringify({ remotes }, null, 2)}\n`);
+    keep([{ name: "Mac", url: "https://127.0.0.1:1", token: "tok-mac", machine: { id: "id-mac", name: "Mac" }, device: { id: "dev-mac", name: "here", scope: "agent" }, connectedAt: 1 }]);
+    try {
+      await whole(id, "plain fifth");
+      const fifth = /** @type {any} */ (promptWith("plain fifth")).prompt;
+      assert.ok(fifth.startsWith(`${UPDATE_HEAD}\n\n<filament-context kind="${LAUNCHES_BLOCK}">`) && fifth.includes("\nMachines paired for Filament's agents (machine): Mac.\n"), fifth);
+    } finally {
+      keep([]);
+    }
   });
 
   // (fails before: yes — the review of 11-10: an agent that takes no MCP server over HTTP was given none of Filament's,

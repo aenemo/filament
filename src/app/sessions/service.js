@@ -66,7 +66,7 @@ import { normalizeCwd, projectIdOf, projectNameOf } from "../../core/project-id.
 import { projectFolderOf, repositoryFolderOf } from "../../services/project-folder.js";
 import { adoptOpenings, openingsOf, standingOf } from "../agent/openings.js";
 import { compose, DEFAULT_WINDOW } from "./compose.js";
-import { LINE_MAX, LINE_MIN, SUMMARY_ESTIMATE_CEILING, afterOwnCompaction, compactionBases, compactionHead, compactionsInForce, copyTurns, copyWindow, earlierOf, heldOf, isPointer, linePercentOf, madeDuring, madeIn, messagesTranscript, ofCopyAlone, ownStill, ownWriter, pendingRow, pointedOf, pointedUnder, sessionsWentOn, summaryGone, summaryStart, summaryTranscript, usableWindow, windowFrom } from "./compaction.js";
+import { LINE_MAX, LINE_MIN, SUMMARY_ESTIMATE_CEILING, afterOwnCompaction, compactionBases, compactionHead, compactionsInForce, copyTurns, copyWindow, earlierOf, heldIn, isPointer, linePercentOf, madeDuring, messagesTranscript, ofCopyAlone, ownStill, ownWriter, pendingRow, pointedOf, pointedUnder, sessionsWentOn, summaryGone, summaryStart, summaryTranscript, usableWindow, windowFrom } from "./compaction.js";
 import { adoptOwnMark, markUnkept, ownCompactionRow, readThread } from "./agent-copy.js";
 import { ASSUMED_WINDOW, FORK_MIN_TOKENS, createCompactor, summaryEstimate, learningWords, learningDetail, compactionSettingsOf, foldedTurnsWeight, sameRouteModel } from "./compactor.js";
 import { afterSummaryCandidates, backAfterSummary, handoverFor } from "./reattach.js";
@@ -1728,12 +1728,11 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * rule 1): the head is a pointer — the agent compacted its own context and handed no summary over — made by that agent
    * in that very session, as its row names it (`detail.session`, the proof `ownCounted` takes). A session started since
    * from the copy holds the pointer's line alone, and the one that made it none of what was sealed before it in another
-   * (`heldOf`). Null where the session holds none of it.
+   * (`heldIn`). Null where the session holds none of it.
    * @param {any} head  the copy's (`compactionHead`) @param {import("../agent-self.js").AgentSessionRef} ref
    * @returns {import("./compaction.js").Pointed | null}
    */
-  const sealedIn = (head, ref) =>
-    isPointer(head) && madeIn(head, ref.upstream, agentSelf?.session(ref)) ? heldOf(head) : null;
+  const sealedIn = (head, ref) => heldIn(head, ref.upstream, agentSelf?.session(ref));
   /**
    * The room a summary by the session that holds what the copy's pointer left out may take in the side it is written for
    * (the lead's reply to lt_bdb559f7, rule 2): weighed by that side's line and window (`transferFits`), not by whether it

@@ -478,6 +478,10 @@ describe("Claude Code's turn, its line moved under what it holds", () => {
     assert.deepEqual(sent.slice(0, 2), ["~queue3 ~holds 150000", "/compact"], sent.join(" | "));
     assert.match(events.filter((e) => e.type === "text").map((e) => e.text).join(""), new RegExp(`kept:q1,q2 heard:${MADE.replace(/[[\].()]/g, "\\$&")}$`));
     assert.equal(out.stopReason, "refusal", "the prompt the turn went on with was refused, the turn's last answer");
+    // (fails before: no — a guard the mutation pass asked for) What the first word's cycle spent, as its answer says it
+    // (the fake's STEP_USAGE, 10 in), is the turn's: one word queued spends that less.
+    const one = await queuedTurn("queuedone", { FAKE_ACP_KEPT_STOP: "refusal" });
+    assert.equal(out.usage.input - one.out.usage.input, 10, `${JSON.stringify(out.usage)} against ${JSON.stringify(one.out.usage)}`);
   });
 
   // (fails before: no — a guard the mutation pass asked for: on an adapter whose cancel in the work queued words run under
