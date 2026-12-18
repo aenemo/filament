@@ -19,6 +19,7 @@ import { buildAgentTools, loadsWhole } from "../agent-tools.js";
 import { CODER_GRAPH_TEXT } from "../agent-context.js";
 import { CONTEXT_HEAD } from "../../adapters/agents/context.js";
 import { withoutPlugins } from "../agent-plugins.js";
+import { callShape } from "../../core/tools-read.js";
 
 /**
  * A chat's print: `build` the build's words and tools; `mcp` each MCP server by name, its shape; `off` the tools it
@@ -27,8 +28,9 @@ import { withoutPlugins } from "../agent-plugins.js";
  * flip changes what the agent's session opens with (`agentPrint`); a print kept before k13 has none. `gives` what of
  * Filament's its session is given whose coming or going opens it again (`AGENT_GIVES`); one kept before k19 has none.
  * `weighs` the switches and what of Filament's whose flip opens its session again, as its bridge said them then (k18:
- * they move with its mode, and with what its agent says it can open again); one kept before k18 has none.
- * @typedef {{ v: 1, build: string, mcp: Record<string, string>, off: string[], skills: Record<string, string>, skillTool: boolean, web: string[], browser: boolean, opens?: string[], gives?: string[], weighs?: string[] }} LoopPrint
+ * they move with its mode, and with what its agent says it can open again); one kept before k18 has none. `tools` the
+ * build's tools as a call meets them, of the part of `build` they are (`agentToolsPrint`); one kept before a18 has none.
+ * @typedef {{ v: 1, build: string, mcp: Record<string, string>, off: string[], skills: Record<string, string>, skillTool: boolean, web: string[], browser: boolean, opens?: string[], gives?: string[], weighs?: string[], tools?: string }} LoopPrint
  */
 
 /** @type {string | null} */
@@ -68,6 +70,8 @@ const mcpShape = (m) => {
 
 /** @type {string | null} */
 let agentBuilt = null;
+/** @type {string | null} */
+let agentToolsBuilt = null;
 /**
  * What the build gives a coding agent's session ahead of its history: Filament's tools as its server lists them, every
  * one it may be offered, marked to load whole (`loadsWhole`), and the standing words that say how its task graph works
@@ -78,6 +82,19 @@ export function agentBuildPrint() {
   if (agentBuilt) return agentBuilt;
   agentBuilt = sha(JSON.stringify([buildAgentTools().map(loadsWhole), CODER_GRAPH_TEXT, CONTEXT_HEAD]));
   return agentBuilt;
+}
+/**
+ * Tools as a call meets them: each by its name and its input's call shape (core/tools-read.js). The words that stand
+ * for a session are read as they stand at each open (acp/bridge.js `snapshot: false`), and a tool's own words change
+ * no call, so a release that moved only words leaves no session stale.
+ * @param {{ name: string, description?: string, inputSchema?: any }[]} tools
+ */
+export const toolsPrintOf = (tools) => sha(JSON.stringify(tools.map((t) => [t.name, callShape(t.inputSchema ?? null)])));
+/** The build's tools as a call meets them (`toolsPrintOf`), of what `agentBuildPrint` reads. */
+export function agentToolsPrint() {
+  if (agentToolsBuilt) return agentToolsBuilt;
+  agentToolsBuilt = toolsPrintOf(buildAgentTools());
+  return agentToolsBuilt;
 }
 
 /** The chat's MCP servers by name, each its shape. @param {any} doc @returns {Record<string, string>} */
@@ -128,7 +145,7 @@ export function agentPrint(settings, { reopens = [], memory = false, upstream = 
     },
   };
   const gives = AGENT_GIVES.filter((n) => reopens.includes(n) && given[n]());
-  return { v: 1, build: agentBuildPrint(), mcp: mcpOf(doc), off: [], skills: {}, skillTool: false, web: [], browser: false, opens: [...opens].sort(), gives, weighs };
+  return { v: 1, build: agentBuildPrint(), tools: agentToolsPrint(), mcp: mcpOf(doc), off: [], skills: {}, skillTool: false, web: [], browser: false, opens: [...opens].sort(), gives, weighs };
 }
 
 /** What a print's `gives` names are said as. */
@@ -165,16 +182,40 @@ const listed = (names) => (names.length > 3 ? `${names.slice(0, 3).join(", ")} a
  * `updated`: the build moved what the chat sends though its print did not (warm-prefix.js `relaidOf`).
  * @param {LoopPrint | null | undefined} was @param {LoopPrint} now @param {{ updated?: boolean }} [o] @returns {string[]}
  */
-export function printChanges(was, now, { updated = false } = {}) {
+export function printChanges(was, now, o = {}) {
+  return printMoves(was, now, o).map((m) => m.said);
+}
+
+/**
+ * Whether the print moved what a session holds of the tools it first read: a definition gone, or one it may hold
+ * defined anew — not only some added (core/tools-read.js; the lead's reply to lt_d54ddc90). A release weighs its tool
+ * definitions alone where both prints kept them (`tools`).
+ * @param {LoopPrint | null | undefined} was @param {LoopPrint} now @returns {boolean}
+ */
+export function printWithdraws(was, now) {
+  return printMoves(was, now).some((m) => m.withdraws);
+}
+
+/**
+ * Each change between two prints (`printChanges`), and whether it takes away, or defines anew, what the earlier one
+ * offered (`printWithdraws`).
+ * @param {LoopPrint | null | undefined} was @param {LoopPrint} now @param {{ updated?: boolean }} [o]
+ * @returns {{ said: string, withdraws: boolean }[]}
+ */
+function printMoves(was, now, { updated = false } = {}) {
   if (!was || was.v !== 1) return [];
+  /** @type {{ said: string, withdraws: boolean }[]} */
   const out = [];
-  if (was.build !== now.build || updated) out.push("Filament was updated: what it tells the agent, or its tools, changed");
+  /** @param {string} said @param {boolean} withdraws */
+  const push = (said, withdraws) => out.push({ said, withdraws });
+  if (was.build !== now.build || updated)
+    push("Filament was updated: what it tells the agent, or its tools, changed", !(typeof was.tools === "string" && was.tools === now.tools));
   const added = Object.keys(now.mcp).filter((n) => !(n in was.mcp));
   const gone = Object.keys(was.mcp).filter((n) => !(n in now.mcp));
   const moved = Object.keys(now.mcp).filter((n) => n in was.mcp && was.mcp[n] !== now.mcp[n]);
-  if (added.length) out.push(`MCP server${added.length === 1 ? "" : "s"} ${listed(added)} connected`);
-  if (gone.length) out.push(`MCP server${gone.length === 1 ? "" : "s"} ${listed(gone)} removed`);
-  if (moved.length) out.push(`MCP server${moved.length === 1 ? "" : "s"} ${listed(moved)} changed`);
+  if (added.length) push(`MCP server${added.length === 1 ? "" : "s"} ${listed(added)} connected`, false);
+  if (gone.length) push(`MCP server${gone.length === 1 ? "" : "s"} ${listed(gone)} removed`, true);
+  if (moved.length) push(`MCP server${moved.length === 1 ? "" : "s"} ${listed(moved)} changed`, true);
   // A coding agent's switches, where the print it last sent kept them (`opens`): those both weighed alone (`weighs`), as a
   // switch's flip opens its session again in one mode and not in another (k18) — the agent's own mode moving, or a print
   // kept before k18, is no flip of the person's.
@@ -184,27 +225,27 @@ export function printChanges(was, now, { updated = false } = {}) {
   const [wasOff, nowOff] = (agents ? [was.opens ?? [], now.opens ?? []] : [was.off, now.off]).map((l) => l.filter((n) => weighedBoth(n) && !RETIRED_TOOLS.includes(n)));
   const offNow = nowOff.filter((n) => !wasOff.includes(n));
   const onNow = wasOff.filter((n) => !nowOff.includes(n));
-  if (offNow.length) out.push(`tools switched off: ${listed(offNow)}`);
-  if (onNow.length) out.push(`tools switched on: ${listed(onNow)}`);
+  if (offNow.length) push(`tools switched off: ${listed(offNow)}`, true);
+  if (onNow.length) push(`tools switched on: ${listed(onNow)}`, false);
   const skillsOn = Object.keys(now.skills).filter((n) => !(n in was.skills));
   const skillsOff = Object.keys(was.skills).filter((n) => !(n in now.skills));
   const reworded = Object.keys(now.skills).filter((n) => n in was.skills && was.skills[n] !== now.skills[n]);
-  if (skillsOn.length) out.push(`skill${skillsOn.length === 1 ? "" : "s"} ${listed(skillsOn)} turned on`);
-  if (skillsOff.length) out.push(`skill${skillsOff.length === 1 ? "" : "s"} ${listed(skillsOff)} turned off`);
-  if (reworded.length) out.push(`skill${reworded.length === 1 ? "" : "s"} ${listed(reworded)} described anew`);
-  if (!skillsOn.length && !skillsOff.length && was.skillTool !== now.skillTool) out.push(`the skill tool ${now.skillTool ? "offered" : "no longer offered"}`);
+  if (skillsOn.length) push(`skill${skillsOn.length === 1 ? "" : "s"} ${listed(skillsOn)} turned on`, false);
+  if (skillsOff.length) push(`skill${skillsOff.length === 1 ? "" : "s"} ${listed(skillsOff)} turned off`, true);
+  if (reworded.length) push(`skill${reworded.length === 1 ? "" : "s"} ${listed(reworded)} described anew`, true);
+  if (!skillsOn.length && !skillsOff.length && was.skillTool !== now.skillTool) push(`the skill tool ${now.skillTool ? "offered" : "no longer offered"}`, !now.skillTool);
   const webOn = now.web.filter((w) => !was.web.includes(w));
   const webOff = was.web.filter((w) => !now.web.includes(w));
-  if (webOn.length) out.push(`web ${webOn.join(" and ")} switched on`);
-  if (webOff.length) out.push(`web ${webOff.join(" and ")} switched off`);
-  if (was.browser !== now.browser) out.push(`the browser switched ${now.browser ? "on" : "off"}`);
+  if (webOn.length) push(`web ${webOn.join(" and ")} switched on`, false);
+  if (webOff.length) push(`web ${webOff.join(" and ")} switched off`, true);
+  if (was.browser !== now.browser) push(`the browser switched ${now.browser ? "on" : "off"}`, !now.browser);
   // What a coding agent's session is given, where the print it last sent kept it (`gives`, k19): what both weighed alone,
   // as its switches — a chat's first print, taken before its agent said it opens no session again, weighs them all
   // (k19-weigh).
   if (Array.isArray(was.gives) && Array.isArray(now.gives)) {
     const wasGives = was.gives;
     const nowGives = now.gives;
-    for (const n of AGENT_GIVES) if (weighedBoth(n) && wasGives.includes(n) !== nowGives.includes(n)) out.push(GIVES_WORDS[n][nowGives.includes(n) ? 0 : 1]);
+    for (const n of AGENT_GIVES) if (weighedBoth(n) && wasGives.includes(n) !== nowGives.includes(n)) push(GIVES_WORDS[n][nowGives.includes(n) ? 0 : 1], !nowGives.includes(n));
   }
   return out;
 }

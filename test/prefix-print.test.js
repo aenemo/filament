@@ -7,7 +7,7 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentBuildPrint, agentPrint, buildPrint, loopPrint, printChanges } from "../src/app/agent/prefix.js";
+import { agentBuildPrint, agentPrint, agentToolsPrint, buildPrint, loopPrint, printChanges, printWithdraws, toolsPrintOf } from "../src/app/agent/prefix.js";
 import { buildAgentTools } from "../src/app/agent-tools.js";
 import { acpSessionSwitches } from "../src/adapters/agents/acp/toolset.js";
 import { CODEX_SESSION_SWITCHES } from "../src/adapters/agents/codex/bridge.js";
@@ -146,5 +146,53 @@ describe("a coding agent's print", () => {
     // A skill in a folder the agent reads by itself is its own skill tool's: Filament's offers none for it.
     const own = { library: [{ name: "greet", path: join(tmpdir(), "work", ".claude", "skills", "greet") }] };
     assert.deepEqual(agentPrint(doc({ skills: own }), { reopens: acpSessionSwitches({ holds: true }), upstream: { type: "acp", acp: { command: "claude-agent-acp" } }, cwd: join(tmpdir(), "work") }).gives, []);
+  });
+
+  // (fails before: yes — a18: every change asked, though a session that keeps the definitions it first read takes new
+  // ones in as it goes on, and an update that moved only the standing words leaves no tool stale)
+  test("what withdraws from a session's tools: a definition gone or defined anew, not one added", () => {
+    const claude = { reopens: acpSessionSwitches({ holds: true }), memory: true };
+    const a = agentPrint(doc(), claude);
+    assert.equal(a.tools, agentToolsPrint());
+    assert.notEqual(a.tools, a.build, "the build's tool definitions alone, without its standing words");
+    assert.equal(printWithdraws(a, a), false);
+    assert.equal(printWithdraws(null, a), false, "a chat that kept none asks nothing");
+    // An update: its tools defined anew withdraw; its words alone do not; a print kept before a18 is not known to keep them.
+    assert.equal(printWithdraws({ ...a, build: "0000000000000000", tools: "0000000000000000" }, a), true);
+    assert.equal(printWithdraws({ ...a, build: "0000000000000000" }, a), false);
+    const old = /** @type {any} */ ({ ...a, build: "0000000000000000" });
+    delete old.tools;
+    assert.equal(printWithdraws(old, a), true);
+    // Servers: one connected adds; one removed, or changed, withdraws.
+    const more = agentPrint(doc({ plugins: { mcp: [{ name: "github", type: "http", url: "https://api.example/mcp" }, { name: "linear", type: "http", url: "https://linear.example/mcp" }] } }), claude);
+    assert.equal(printWithdraws(a, more), false);
+    assert.equal(printWithdraws(more, a), true);
+    assert.equal(printWithdraws(a, agentPrint(doc({ plugins: { mcp: [{ name: "github", type: "http", url: "https://other.example/mcp" }] } }), claude)), true);
+    // Switches: one off withdraws, one on adds; what it is given the same.
+    const bash = agentPrint(doc({ loop: { tools: { bash: false } } }), claude);
+    assert.equal(printWithdraws(a, bash), true);
+    assert.equal(printWithdraws(bash, a), false);
+    const browser = agentPrint(doc({ plugins: { ...doc().plugins, browser: true } }), claude);
+    assert.equal(printWithdraws(a, browser), false);
+    assert.equal(printWithdraws(browser, a), true);
+    // The words of each change are the same as before.
+    assert.deepEqual(printChanges(browser, a), ["the browser switched off"]);
+    // A loop's print reads the same way, its browser and web its own lines.
+    const loop = loopPrint(doc());
+    const loopBrowser = loopPrint(doc({ plugins: { ...doc().plugins, browser: true } }));
+    assert.deepEqual([printWithdraws(loop, loopBrowser), printWithdraws(loopBrowser, loop)], [false, true]);
+  });
+
+  // (fails before: yes — a18: the print read each tool's whole schema, so an update that moved only a tool's words
+  // asked as if its calls had changed)
+  test("the tools' print reads their calls: words moved leave it, a property taken away or retyped moves it", () => {
+    const tool = (/** @type {any} */ props, required = ["path"]) => ({ name: "read", inputSchema: { type: "object", description: "Reads a file.", properties: props, required } });
+    const base = toolsPrintOf([tool({ path: { type: "string", description: "The file." }, limit: { type: "number" } })]);
+    assert.equal(toolsPrintOf(buildAgentTools()), agentToolsPrint());
+    assert.equal(toolsPrintOf([{ ...tool({ path: { type: "string", description: "Its path." }, limit: { type: "number", title: "Lines" } }), description: "Reads it." }]), base, "words alone");
+    assert.notEqual(toolsPrintOf([tool({ path: { type: "string" } })]), base, "a property taken away");
+    assert.notEqual(toolsPrintOf([tool({ path: { type: "string" }, limit: { type: "string" } })]), base, "a property retyped");
+    assert.notEqual(toolsPrintOf([tool({ path: { type: "string" }, limit: { type: "number" } }, ["path", "limit"])]), base, "a property newly required");
+    assert.notEqual(toolsPrintOf([{ ...tool({ path: { type: "string" }, limit: { type: "number" } }), name: "open" }]), base, "a tool renamed");
   });
 });

@@ -98,9 +98,9 @@ export function forkGiven(opened) {
 
 /**
  * The values the file keeps once for every record that holds them, by field, each as its record keeps it from the
- * conversation's: the commands an agent published, and what a session was opened with (`keptOpened`). An agent's
- * sessions hold the same, and they are most of the map: 3.2 MB of 3.7 MB at 83 chats. A record names its own by their
- * keys (`shares`).
+ * conversation's: the commands an agent published, what a session was opened with (`keptOpened`), and what it first
+ * read of its tools (core/tools-read.js). An agent's sessions hold the same, and they are most of the map: 3.2 MB of
+ * 3.7 MB at 83 chats. A record names its own by their keys (`shares`).
  *
  * A conversation's value of these is replaced whole, never changed in place, and frozen through (`frozenWhole`): a
  * session's commands as the agent says them (`absorbUpdate`), what it was opened with as the bridge gives it
@@ -110,7 +110,7 @@ export function forkGiven(opened) {
  * change every chat that holds it.
  * @type {Readonly<Record<string, (v: any) => any>>}
  */
-const SHARED = Object.freeze({ commands: (v) => v, opened: keptOpened });
+const SHARED = Object.freeze({ commands: (v) => v, opened: keptOpened, toolsRead: (v) => v });
 
 /**
  * A value of those the file keeps once (`SHARED`), frozen through where it stands: a write into any part of it throws
@@ -218,6 +218,9 @@ export function kept(c, share = null) {
     // this record outside a turn, it holds none of them (`keptOpened`), and the chat's next turn says so where they went.
     ...(Array.isArray(c.toolsMcpNames) ? { toolsMcpNames: c.toolsMcpNames.map(String) } : {}),
     ...(Array.isArray(c.mcpHeard) ? { mcpHeard: c.mcpHeard.map(String) } : {}),
+    // What the session first read of its tools, each tool's call shape (core/tools-read.js): an agent that keeps them is
+    // weighed against it at each turn, after a restart too.
+    ...(c.toolsRead && typeof c.toolsRead === "object" ? { toolsRead: c.toolsRead } : {}),
     steerSaid: c.steerSaid,
     // The chat's mode as the session last heard it, Read-only or none (prompt.js `modeAhead`).
     ...(c.modeSaid ? { modeSaid: c.modeSaid } : {}),

@@ -507,7 +507,7 @@ describe("the thread tool in a running Filament: a coding agent's session", () =
 
   // (fails before: yes — the session's toolsAt carried no thread, so its list never had it; and the switch flipped
   // nothing the bridge weighed, so the session went on with the list it opened with)
-  test("a harness chat's own agent lists thread, held by name; the switch off opens its session again without it", async () => {
+  test("a harness chat's own agent lists thread, held by name; switched off and sent as it is, its address lists it no more", async () => {
     const id = await chat();
     await turn(id, "hello");
     const opened = opens().at(-1);
@@ -526,11 +526,10 @@ describe("the thread tool in a running Filament: a coding agent's session", () =
     const told = prompts().slice(saidBefore).join("\n");
     assert.ok(!told.includes(rule), told);
     assert.equal(told.split("Filament's words on when a thread and when a sub-agent no longer stand in this session.").length, 2, "its going is said once");
-    assert.equal(opens().length, before + 1, "opened again");
-    const reopened = opens().at(-1);
-    assert.match(String(reopened?.method), /^session\/(resume|load)$/);
-    assert.notEqual(reopened.mcpUrl, opened.mcpUrl, "at a new address, with its tools as they are now");
-    const now = await listedAt(String(reopened.mcpUrl));
+    // (fails before: yes — a18: an agent that keeps the definitions it first read takes nothing away from its session
+    // opened again, which cost a new process and a cold prefix; sent as it is, it goes on held at its address)
+    assert.equal(opens().length, before, "held, not opened again");
+    const now = await listedAt(String(opened.mcpUrl));
     assert.ok(!now.includes("thread"), now.join(", "));
     assert.ok(now.includes("flow"), now.join(", "));
   });

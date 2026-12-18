@@ -99,7 +99,8 @@
  * itself as a turn of the harness chat its session belongs to (HarnessV3-ACP AC3-9): no prompt goes out. `holds` says
  * whether the bridge keeps a session for a harness chat, the one its next turn goes on in (HarnessV4_Tasks C26).
  * `record` says where the agent keeps its own record of that session, for Filament to read: its id and the folder its
- * files are under (Codex's rollouts), and whether the session holds less than the chat for good; or null.
+ * files are under (Codex's rollouts), and whether the session holds less than the chat for good; or null. `staleTools`
+ * says, in words, what of the tool definitions that session first read went stale since, where its agent keeps them.
  * `summarizes` says how the agent can write Filament's summary of a harness chat from the session it holds open — in a fork of it,
  * or in the session itself — or that it can't (null); `summarize` has it write one (HarnessV3-ACP AC5-4). `compacts`
  * says whether the agent compacts that session itself when asked — keeping a fork of it from before, or not — or that
@@ -158,6 +159,7 @@
  *   holds?: (where: AgentChat) => boolean,
  *   record?: (where: AgentChat) => { session: string, folder: string, partial: boolean } | null,
  *   session?: (where: AgentChat) => string | null,
+ *   staleTools?: (where: AgentChat) => Promise<string | null>,
  *   summarizes?: (where: AgentChat) => "fork" | "session" | null,
  *   summarize?: (o: AgentChat & { instruction: string, signal?: AbortSignal | null }) => Promise<AgentSummary>,
  *   compacts?: (where: AgentChat) => "fork" | "session" | null,

@@ -1122,6 +1122,8 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
   mcp.contextFor = (token) => bridge.contextForMcpToken(token) || codexBridge.contextForMcpToken(token) || sdkBridge.contextForMcpToken(token);
   // A session's split of its agent's budget for its servers' tools, made as it opens (s6 g-agy: Antigravity's).
   bridge.toolSplitFor = (token) => mcp.splitFor(token);
+  // What a session reads of its tools as it stands, weighed against what it first read (core/tools-read.js).
+  bridge.toolsReadFor = (token, o) => mcp.readFor(token, o);
   // What the door reaches that a session's list does not hold, for its context (s6 g-door), an ACP agent's and Codex's.
   bridge.toolDoorFor = codexBridge.toolDoorFor = (door, token, at) => mcp.doorWords(door, token ?? null, at ?? null);
   // The admin routes that look across the agents (their status, a process killed, a conversation forgotten).

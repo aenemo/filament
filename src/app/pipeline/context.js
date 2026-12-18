@@ -68,6 +68,9 @@
  *   how its seed is made to fit when the agent refuses it for its size — Filament compacts its copy of the chat and
  *   composes the turn again (HarnessV3-FailurePoints D9); `"ask"` where the message asks before room is made, so the
  *   refusal stays the turn's (HarnessV4_Tasks C26)
+ * @property {import("../../adapters/agents/turn-bridge.js").ToolsStale} [toolsStale]  a session turn on a coding agent:
+ *   what the chat says of its session where the agent keeps the tool definitions it first read and some moved since
+ *   (core/tools-read.js) — Send as it is goes on in it, and a head only that session holds is written out by it first
  * @property {string | null} [send]  a session turn's: the page's own name for the send (`sendId`), which the turn it
  *   begins or goes on in keeps (the archive's `sends`) — how a page whose reply's head never came knows its turn
  * @property {boolean} [brief]  a session turn's: its message is a thread's brief (core/threads.js), Filament's own —

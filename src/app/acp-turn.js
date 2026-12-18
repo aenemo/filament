@@ -176,6 +176,8 @@ import { UNREAD_DEVICE, fullControl, heldGrant } from "../services/devices.js";
  * @property {import("../adapters/agents/turn-bridge.js").Reseed | "ask" | null} [reseed]  a session turn's: how its seed
  *   is made to fit when the agent refuses it for its size (HarnessV3-FailurePoints D9), or `"ask"`: it is not, and the
  *   refusal is the turn's (HarnessV4_Tasks C26)
+ * @property {import("../adapters/agents/turn-bridge.js").ToolsStale | null} [toolsStale]  a session turn's: what its chat
+ *   says of an agent's session whose tools moved since it first read them (core/tools-read.js)
  * @property {(() => number | null) | null} [lineNow]  a harness session's own turn: its compaction line as it stands, in
  *   tokens, read at each of its agent's steps, so a line moved under what the agent holds makes room in the turn
  *   (adapters/agents/acp/room-step.js); null where none is known
@@ -496,6 +498,7 @@ export function createAcpTurn(deps) {
     phase = null,
     named = null,
     reseed = null,
+    toolsStale = null,
     lineNow = null,
     workerSpeed,
     switching = null,
@@ -6472,6 +6475,7 @@ export function createAcpTurn(deps) {
             chain: chatTurn ? chainRef : null,
             toolsAt,
             reseed,
+            toolsStale,
             // A window the agent names as it refuses a prompt for size is its model's from now on, as one named at a
             // turn's end is (HarnessV4_Tasks C33).
             windowSaid: (/** @type {number} */ tokens) => deps.noteAgentWindow?.(upstream.id, windowName, tokens),

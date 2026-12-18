@@ -253,6 +253,14 @@ const ASK_IDS = new WeakMap();
  * @typedef {(said: ReturnType<typeof overflowSaid>) => Promise<{ body: any, headers: Record<string, string>, composition?: any } | { error: string, stop?: boolean }>} Reseed
  */
 /**
+ * What a harness chat says of its agent's session where the agent keeps the tool definitions it first read and some
+ * moved since (core/tools-read.js; `moved` null where the session kept no record of them): a fresh session from the
+ * request's copy (`fresh`), or from the request it composed again (`body`: the copy's head, which only that session held,
+ * written out by it first, through `write`: the session's summary as its turn holds it), or the session goes on as it
+ * is, and why (`goOn`; `chosen`: the person's word, which takes the tools as they stand).
+ * @typedef {(o: { moved: import("../../core/tools-read.js").ToolsMoved | null, write: (instruction: string, signal: AbortSignal | null) => Promise<import("../../core/ports.js").AgentSummary> }) => Promise<{ fresh: true } | { body: any, headers: Record<string, string>, composition?: any } | { goOn: string, chosen?: boolean }>} ToolsStale
+ */
+/**
  * The agent's own commands among the person's words sent while it works (`/compact`), by its session's word (the
  * `session` event's `ownCommands`). `holds` names the command the words are, which waits for the turn's end; null for
  * words. `unsure`: words shaped like a command, sent before the agent said its commands, can't be told yet — the

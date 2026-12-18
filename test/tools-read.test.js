@@ -1,0 +1,355 @@
+// @ts-check
+// What a coding agent's session read of its tools, and what moved since (the lead's replies to lt_d54ddc90 and
+// lt_a9458d1c): an agent that keeps the definitions it first read (Claude Code, as the parity probe's `toolsMove` saw)
+// calls a tool gone since, or one whose input lost what its calls send, as it no longer is — those make its session
+// stale. New tools, new words and input that only grew it goes on past, and a change undone is none.
+import { test, describe, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { callLost, callShape, movedWords, staleMaking, toolsMoved, toolsRead, withAdded } from "../src/core/tools-read.js";
+import { agentToolsAnew } from "../src/core/catalogues.js";
+import { SessionMap } from "../src/adapters/agents/acp/sessions.js";
+import { AcpBridge } from "../src/adapters/agents/acp/bridge.js";
+import { COMPACTION_HEADER } from "../src/adapters/agents/compactions.js";
+import { FAKE_ACP_AGENT } from "./helpers/app.js";
+import { NODE } from "./helpers/runtime.js";
+import { removeDirs } from "./helpers/wait.js";
+
+/** @param {Record<string, any>} properties @param {string[]} [required] */
+const schema = (properties, required = []) => ({ type: "object", properties, ...(required.length ? { required } : {}) });
+const base = schema({ query: { type: "string", description: "What to find." }, kind: { type: "string", enum: ["a", "b"] }, opts: { type: "object", properties: { deep: { type: "boolean" } } } }, ["query"]);
+/** @param {any} s */
+const lost = (s) => callLost(callShape(base), callShape(s));
+
+describe("what a call made the first way relies on", () => {
+  // (fails before: yes — a18: there was no record of what a session read)
+  test("a property removed or retyped, one newly required, a value no longer taken: the call may fail", () => {
+    assert.equal(lost(schema({ query: base.properties.query, kind: base.properties.kind }, ["query"])), true, "a nested object removed");
+    assert.equal(lost(schema({ ...base.properties, opts: { type: "object", properties: {} } }, ["query"])), true, "a nested property removed");
+    assert.equal(lost(schema({ ...base.properties, query: { type: "number" } }, ["query"])), true, "retyped");
+    assert.equal(lost(schema({ ...base.properties, query: { anyOf: [{ type: "string" }, { type: "number" }] } }, ["query"])), true, "retyped as alternatives");
+    assert.equal(lost(schema(base.properties, ["query", "kind"])), true, "newly required");
+    assert.equal(lost(schema({ ...base.properties, limit: { type: "number" } }, ["query", "limit"])), true, "a new property, required");
+    assert.equal(lost(schema({ ...base.properties, kind: { type: "string", enum: ["a"] } }, ["query"])), true, "an enum value removed");
+    assert.equal(lost(schema({ ...base.properties, query: { type: "string", enum: ["x"] } }, ["query"])), true, "values named where none were");
+  });
+
+  test("words, a new optional property, a value added, a requirement let go: the call still holds", () => {
+    assert.equal(lost(base), false);
+    assert.equal(lost(schema({ ...base.properties, query: { type: "string", description: "Other words." } }, ["query"])), false, "description only");
+    assert.equal(lost({ ...base, description: "The tool's own words moved." }), false);
+    assert.equal(lost(schema({ ...base.properties, limit: { type: "number" } }, ["query"])), false, "a new optional property");
+    assert.equal(lost(schema({ ...base.properties, kind: { type: "string", enum: ["b", "a", "c"] } }, ["query"])), false, "an enum value added");
+    assert.equal(lost(schema({ ...base.properties, kind: { type: "string" } }, ["query"])), false, "values no longer named");
+    assert.equal(lost(schema(base.properties)), false, "nothing required now");
+    const alt = schema({ v: { anyOf: [{ type: "string", description: "one" }, { type: "number" }] } });
+    assert.equal(callLost(callShape(alt), callShape(schema({ v: { anyOf: [{ type: "string", description: "two" }, { type: "number" }] } }))), false, "alternatives whose words moved");
+  });
+
+  test("an array's items are read as a property of their own", () => {
+    const list = schema({ ids: { type: "array", items: { type: "string" } } });
+    assert.deepEqual(callShape(list).p, { ids: ["array"], "ids[]": ["string"] });
+    assert.equal(callLost(callShape(list), callShape(schema({ ids: { type: "array", items: { type: "number" } } }))), true);
+    // (fails before: yes — the review of a18: an array's array was read no deeper than its own type)
+    const grid = (/** @type {string} */ type) => schema({ rows: { type: "array", items: { type: "array", items: { type } } } });
+    assert.deepEqual(callShape(grid("string")).p, { rows: ["array"], "rows[]": ["array"], "rows[][]": ["string"] });
+    assert.equal(callLost(callShape(grid("string")), callShape(grid("number"))), true, "the inner items retyped");
+  });
+
+  // (fails before: yes — the review of a18: a new optional object that requires its own property read as a call's new
+  // requirement, though no call made the first way sends that object)
+  test("a requirement under a new optional object moves no call; one under an object the session read does", () => {
+    assert.equal(lost(schema({ ...base.properties, filter: { type: "object", properties: { field: { type: "string" } }, required: ["field"] } }, ["query"])), false, "a new optional object");
+    assert.equal(lost(schema({ ...base.properties, opts: { type: "object", properties: { deep: { type: "boolean" } }, required: ["deep"] } }, ["query"])), true, "an object it read, its property required now");
+  });
+
+  // (fails before: yes — the review of a18: a type that grew to take more read as retyped)
+  test("a type that takes more holds a call; one that takes less does not", () => {
+    const one = (/** @type {any} */ v) => schema({ v });
+    const kept = (/** @type {any} */ was, /** @type {any} */ is) => !callLost(callShape(one(was)), callShape(one(is)));
+    assert.equal(kept({ type: "string" }, { type: ["string", "null"] }), true, "null taken as well");
+    assert.equal(kept({ type: ["null", "string"] }, { type: ["string", "null"] }), true, "the same types, named in another order");
+    assert.deepEqual(callShape(one({ type: ["null", "string"] })), callShape(one({ type: ["string", "null"] })), "read as one shape, so the tools' print does not move");
+    assert.equal(kept({ type: "integer" }, { type: "number" }), true, "an integer is a number");
+    assert.equal(kept({ type: "number" }, { type: "integer" }), false, "a number is not always an integer");
+    assert.equal(kept({ type: ["string", "null"] }, { type: "string" }), false, "null no longer taken");
+    assert.equal(kept({ type: "string" }, {}), true, "no type named now");
+  });
+
+  // (fails before: yes — the review of a18: alternatives were one type, so one added read as retyped)
+  test("an alternative added holds a call; one removed does not", () => {
+    const alts = (/** @type {any[]} */ anyOf) => schema({ v: { anyOf } });
+    const [s, n, b] = [{ type: "string" }, { type: "number" }, { type: "boolean" }];
+    assert.equal(callLost(callShape(alts([s, n])), callShape(alts([n, s, b]))), false, "one added");
+    assert.equal(callLost(callShape(alts([s, n])), callShape(alts([s]))), true, "one removed");
+    assert.equal(callLost(callShape(schema({ v: { oneOf: [s, n] } })), callShape(alts([n, s]))), false, "oneOf read as anyOf");
+  });
+
+  // (fails before: yes — the review of a18: what an `allOf` or a local `$ref` holds was read as no property at all)
+  test("what an allOf adds and a local $ref names is read as the properties they hold", () => {
+    const merged = (/** @type {Record<string, any>} */ more) => ({ type: "object", allOf: [schema({ query: { type: "string" } }, ["query"]), schema(more)] });
+    assert.deepEqual(callShape(merged({ limit: { type: "number" } })), { p: { query: ["string"], limit: ["number"] }, r: ["query"] });
+    assert.equal(callLost(callShape(merged({ limit: { type: "number" } })), callShape(merged({}))), true, "a property an allOf added, gone");
+    const reffed = (/** @type {Record<string, any>} */ props) => ({ ...schema({ where: { $ref: "#/$defs/Where" } }), $defs: { Where: schema(props) } });
+    assert.deepEqual(callShape(reffed({ path: { type: "string" } })).p, { where: ["object"], "where.path": ["string"] });
+    assert.equal(callLost(callShape(reffed({ path: { type: "string" } })), callShape(reffed({}))), true, "a property the reference named, gone");
+    assert.equal(callLost(callShape(reffed({ path: { type: "string", description: "one" } })), callShape(reffed({ path: { type: "string", description: "two" } }))), false, "its words moved");
+  });
+
+  // (fails before: yes — the review of a18: words were left out by key wherever they stood, a property's own name too)
+  test("a property named as words are is read as a property", () => {
+    const named = schema({ description: { type: "string" }, title: { type: "string" } }, ["title"]);
+    assert.deepEqual(callShape(named), { p: { description: ["string"], title: ["string"] }, r: ["title"] });
+    assert.equal(callLost(callShape(named), callShape(schema({ title: { type: "string" } }, ["title"]))), true, "the property named description, gone");
+    const alt = (/** @type {Record<string, any>} */ props) => schema({ v: { anyOf: [{ type: "object", properties: props }, { type: "null" }] } });
+    assert.equal(callLost(callShape(alt({ description: { type: "string" } })), callShape(alt({}))), true, "gone from an alternative");
+  });
+});
+
+describe("what moved since a session first read its tools", () => {
+  const tool = (/** @type {string} */ name, /** @type {any} */ inputSchema = base, description = `The ${name} tool.`) => ({ name, description, inputSchema });
+  const first = toolsRead([{ server: "filament", tools: [tool("tasks"), tool("browser")] }, { server: "github", tools: [tool("search")] }]);
+
+  test("a tool gone, or one whose input lost what its calls send, makes the session stale; one added does not", () => {
+    const gone = toolsMoved(first, toolsRead([{ server: "filament", tools: [tool("tasks")] }, { server: "github", tools: [tool("search")] }]));
+    assert.deepEqual(gone, { gone: ["filament/browser"], changed: [], added: [] });
+    assert.equal(staleMaking(gone), true);
+    const changed = toolsMoved(first, toolsRead([{ server: "filament", tools: [tool("tasks", schema({}, [])), tool("browser")] }, { server: "github", tools: [tool("search")] }]));
+    assert.deepEqual(changed.changed, ["filament/tasks"]);
+    assert.equal(staleMaking(changed), true);
+    const added = toolsMoved(first, toolsRead([{ server: "filament", tools: [tool("tasks"), tool("browser"), tool("space")] }, { server: "github", tools: [tool("search")] }]));
+    assert.deepEqual(added, { gone: [], changed: [], added: ["filament/space"] });
+    assert.equal(staleMaking(added), false);
+  });
+
+  // (fails before: yes — the lead's reply to lt_a9458d1c: a door server whose words move between listings made every
+  // turn go fresh)
+  test("a server whose tools' words move between listings moves nothing", () => {
+    const again = toolsRead([{ server: "filament", tools: [tool("tasks"), tool("browser")] }, { server: "github", tools: [tool("search", base, `Searched at ${Date.now()}.`)] }]);
+    assert.equal(staleMaking(toolsMoved(first, again)), false);
+  });
+
+  test("a change undone is none; a server that does not answer now moves nothing", () => {
+    assert.deepEqual(toolsMoved(first, first), { gone: [], changed: [], added: [] });
+    const down = toolsRead([{ server: "filament", tools: [tool("tasks"), tool("browser")] }]);
+    assert.equal(staleMaking(toolsMoved(first, down)), true, "a server gone is its tools gone");
+    assert.equal(staleMaking(toolsMoved(first, down, ["github"])), false, "one that does not answer is not known to have moved");
+  });
+
+  test("a session that goes on holds what it first read, with the tools new since as they are", () => {
+    const now = toolsRead([{ server: "filament", tools: [tool("tasks", schema({}, [])), tool("browser"), tool("space")] }, { server: "linear", tools: [tool("issues")] }]);
+    const held = withAdded(first, now);
+    assert.deepEqual(held.filament.tasks, first.filament.tasks, "the definition it first read");
+    assert.ok(held.filament.space && held.linear.issues, "the new ones");
+    assert.deepEqual(held.github, first.github);
+  });
+
+  test("in the person's words", () => {
+    assert.equal(movedWords({ gone: ["filament/browser", "github/search"], changed: ["filament/tasks"], added: ["filament/space"] }), "Filament's browser; github's search are gone, and Filament's tasks takes its input otherwise");
+    assert.equal(movedWords({ gone: ["filament/a", "filament/b", "filament/c", "filament/d"], changed: [], added: [] }), "Filament's a, b, c and 1 more are gone");
+  });
+
+  // (fails before: yes — the record was not kept: after a restart a session's first read was not known)
+  test("what each session first read survives a restart, kept once in the session map however many sessions read it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "filament-tools-read-"));
+    try {
+      const stateFile = join(dir, "acp-sessions.json");
+      const map = new SessionMap({ stateFile });
+      const other = toolsRead([{ server: "filament", tools: [tool("tasks")] }]);
+      map.set("a", { sessionId: "s-a", toolsRead: first });
+      map.set("b", { sessionId: "s-b", toolsRead: toolsRead([{ server: "filament", tools: [tool("tasks"), tool("browser")] }, { server: "github", tools: [tool("search")] }]) });
+      map.set("c", { sessionId: "s-c", toolsRead: other });
+      map.save();
+      await map.finishSaves();
+      assert.equal(Object.keys(JSON.parse(readFileSync(stateFile, "utf8")).shared).length, 2, "two reads, each once");
+      const back = new SessionMap({ stateFile });
+      back.load();
+      assert.deepEqual([back.get("a")?.toolsRead, back.get("b")?.toolsRead, back.get("c")?.toolsRead], [first, first, other]);
+      assert.equal(staleMaking(toolsMoved(back.get("a")?.toolsRead, toolsRead([{ server: "filament", tools: [tool("tasks")] }]))), true, "weighed after the restart as before it");
+    } finally {
+      await removeDirs(dir);
+    }
+  });
+});
+
+describe("a session whose agent keeps what it first read, at the bridge", () => {
+  let dir = "";
+  before(() => {
+    dir = mkdtempSync(join(tmpdir(), "filament-tools-read-bridge-"));
+  });
+  after(async () => {
+    await removeDirs(dir);
+  });
+  /** JSON lines of a file, oldest first. @param {string} file */
+  const lines = (file) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+  /** An agent the catalogue does not know, so it keeps the definitions it first read. @param {string} id @param {Record<string, string>} [env] */
+  const agent = (id, env = {}) => ({ id, name: id, acp: { command: NODE, args: [FAKE_ACP_AGENT], env: { FAKE_ACP_CALLS: join(dir, `${id}-calls.jsonl`), FAKE_ACP_LOG: join(dir, `${id}-prompts.jsonl`), FAKE_ACP_SESSION_CAPS: "resume,close", ...env }, cwdDefault: dir, permissions: "allow-all" } });
+  /** How its sessions opened, in order. @param {string} id */
+  const opens = (id) => lines(join(dir, `${id}-calls.jsonl`)).filter((c) => /^session\/(new|load|resume)$/.test(c.method)).map((c) => c.method);
+  /** Filament's tasks tool as a session reads it, its `kind` taking `kinds`. @param {string[]} kinds */
+  const tasks = (kinds) => toolsRead([{ server: "filament", tools: [{ name: "tasks", inputSchema: schema({ kind: { type: "string", enum: kinds } }) }] }]);
+  /** A bridge on `stateFile` whose address serves what `served.now` holds. @param {string} stateFile @param {{ now: any }} served */
+  const bridge = (stateFile, served) => {
+    const b = new AcpBridge(/** @type {any} */ ({ log: () => {}, stateFile }));
+    b.toolsReadFor = async () => ({ read: served.now, unknown: [] });
+    return b;
+  };
+  /**
+   * A turn of chat `chat` (the agent's name where none is named), Filament's server given where its graph is on, on
+   * compaction `base`; `resume` the session its `#id` names.
+   * @param {AcpBridge} b @param {any} up @param {string} text @param {{ graph?: boolean, base?: number, chat?: string, resume?: string }} [o]
+   */
+  const turn = async (b, up, text, { graph = true, base = 0, chat = up.id, resume } = {}) => {
+    /** @type {any[]} */
+    const events = [];
+    const out = await b.run({ upstream: up, modelId: "fake-a", format: "anthropic", body: { model: "m", max_tokens: 100, messages: [{ role: "user", content: text }] }, headers: { [COMPACTION_HEADER]: String(base) }, conversationId: chat, toolsAt: { chain: chat, turn: "t", graph }, mcpBase: "http://127.0.0.1:9", onEvent: (/** @type {any} */ e) => void events.push(e), ...(resume ? { resumeSessionId: resume } : {}) });
+    return { notes: /** @type {string[]} */ (out.notes), said: events.filter((e) => e.type === "text" && e.own).map((e) => e.text).join("") };
+  };
+  const LET_GO = /keeps the tool definitions session \S+ first read, and .* since: the session was let go/;
+
+  // (fails before: yes — the mutation pass of a18: a turn that gave no server of Filament's read nothing, so a session
+  // that had read Filament's tools went on calling them)
+  test("Filament's server no longer given: the tools it read are gone, and a fresh session starts", async () => {
+    const up = agent("ungiven");
+    const b = bridge(join(dir, "ungiven.json"), { now: tasks(["a"]) });
+    try {
+      await turn(b, up, "one");
+      const two = await turn(b, up, "two", { graph: false });
+      assert.ok(two.notes.some((n) => LET_GO.test(n) && n.includes("Filament's tasks is gone")), two.notes.join("\n"));
+      assert.deepEqual(opens("ungiven"), ["session/new", "session/new"]);
+    } finally {
+      await b.shutdown();
+    }
+  });
+
+  // (fails before: yes — the mutation pass of a18: a session kept before its first read was, opened with no server of
+  // Filament's, read as not known after a restart and let go, though it had read none of Filament's tools)
+  test("a session opened with no server of Filament's, kept before its first read was: after a restart it goes on, Filament's tools new to it", async () => {
+    const up = agent("unread");
+    const stateFile = join(dir, "unread.json");
+    const served = { now: tasks(["a"]) };
+    const one = bridge(stateFile, served);
+    /** @type {AcpBridge | null} */
+    let two = null;
+    try {
+      await turn(one, up, "one", { graph: false });
+      const conv = [...one.convs.values()].find((c) => c.upstreamId === "unread");
+      assert.ok(conv?.opened && conv.toolsRead, "opened, and what it read kept");
+      delete conv.toolsRead;
+      one.convs.save();
+      await one.convs.finishSaves();
+      await one.shutdown();
+      two = bridge(stateFile, served);
+      const after = await turn(two, up, "two");
+      assert.ok(!after.notes.some((n) => LET_GO.test(n)), after.notes.join("\n"));
+      assert.deepEqual(opens("unread"), ["session/new", "session/resume"]);
+    } finally {
+      await one.shutdown();
+      await two?.shutdown();
+    }
+  });
+
+  // (fails before: yes — the mutation pass of a18: a turn that leaves its session for a compaction since weighed that
+  // session's tools too, and said it went stale)
+  test("a turn a compaction moves to a fresh session weighs nothing of the one it leaves", async () => {
+    const up = agent("compacted");
+    const served = { now: tasks(["a"]) };
+    const b = bridge(join(dir, "compacted.json"), served);
+    try {
+      await turn(b, up, "one");
+      served.now = toolsRead([{ server: "filament", tools: [] }]);
+      const two = await turn(b, up, "two", { base: 4 });
+      assert.ok(!two.notes.some((n) => /keeps the tool definitions/.test(n)) && !/Fresh .* session: it keeps/.test(two.said), [...two.notes, two.said].join("\n"));
+      assert.deepEqual(opens("compacted"), ["session/new", "session/new"]);
+    } finally {
+      await b.shutdown();
+    }
+  });
+
+  // (fails before: yes — the mutation pass of a18: the chat's card weighed the session a rewind leaves, not the one its
+  // next turn goes back to)
+  test("the card's words weigh the session the chat's next turn goes on in, not one a rewind leaves", async () => {
+    const up = agent("rewound");
+    const served = { now: tasks(["a"]) };
+    const b = bridge(join(dir, "rewound.json"), served);
+    try {
+      await turn(b, up, "one");
+      const conv = [...b.convs.values()].find((c) => c.upstreamId === "rewound");
+      assert.ok(conv);
+      conv.basedOn = 4;
+      conv.before = { ...conv, sessionId: "older", basedOn: 0, before: null };
+      served.now = toolsRead([{ server: "filament", tools: [] }]);
+      const where = { upstream: up, conversationId: "rewound" };
+      assert.equal(await b.staleTools({ ...where, base: 4 }), "Filament's tasks is gone");
+      assert.equal(await b.staleTools({ ...where, base: 0 }), null, "a rewind goes back to the session before it");
+    } finally {
+      await b.shutdown();
+    }
+  });
+
+  // (fails before: yes — the mutation pass of a18: a session opened again took what it reads now as what it first read,
+  // so a change that undid what it held read as none)
+  test("a session opened again keeps what it first read, with the tools new since", async () => {
+    const up = agent("reopened");
+    const served = { now: tasks(["a"]) };
+    const b = bridge(join(dir, "reopened.json"), served);
+    try {
+      await turn(b, up, "one");
+      served.now = { filament: { ...tasks(["a", "b"]).filament, space: callShape(schema({})) } };
+      b.letGo("reopened");
+      await turn(b, up, "two");
+      assert.deepEqual(opens("reopened"), ["session/new", "session/resume"]);
+      const conv = [...b.convs.values()].find((c) => c.upstreamId === "reopened");
+      assert.deepEqual(conv?.toolsRead, { filament: { ...tasks(["a"]).filament, space: callShape(schema({})) } });
+    } finally {
+      await b.shutdown();
+    }
+  });
+
+  // (fails before: yes — the mutation pass of a18: a session a `#id` took in was read as having read none of Filament's
+  // tools, or as not known, though a chat here had kept what it first read before a compaction moved it on)
+  test("a session a #id takes in keeps what it first read in the chat that held it, one a compaction moved on from too; not known where that chat kept none", async () => {
+    const up = agent("takenin", { FAKE_ACP_ALLOW_LOAD: "1" });
+    /** @type {{ now: import("../src/core/tools-read.js").ToolsRead }} */
+    const served = { now: { filament: { ...tasks(["a"]).filament, retired: callShape(schema({})) } } };
+    const b = bridge(join(dir, "takenin.json"), served);
+    try {
+      await turn(b, up, "one", { chat: "holder", resume: "sess_old1" });
+      const held = [...b.convs.values()].find((c) => c.sessionId === "sess_old1");
+      assert.ok(held?.toolsRead?.filament?.retired, "what it first read, kept in the chat that took it in");
+      // The holder's chat compacted onto a fresh session since: the one it took in is its session from before.
+      held.before = { ...held, before: null };
+      held.sessionId = "sess_later";
+      served.now = tasks(["a"]);
+      await turn(b, up, "two", { chat: "taker", resume: "sess_old1" });
+      const next = await turn(b, up, "three", { chat: "taker" });
+      assert.ok(next.notes.some((n) => LET_GO.test(n) && n.includes("Filament's retired is gone")), next.notes.join("\n"));
+      // One the chat that holds it kept no read of, as before a18: not known where it is taken in either, so it goes
+      // fresh once.
+      await turn(b, up, "one", { chat: "unread", resume: "sess_old2" });
+      const unread = [...b.convs.values()].find((c) => c.sessionId === "sess_old2");
+      assert.ok(unread?.toolsRead);
+      delete unread.toolsRead;
+      await turn(b, up, "two", { chat: "unknowing", resume: "sess_old2" });
+      const after = await turn(b, up, "three", { chat: "unknowing" });
+      assert.ok(after.notes.some((n) => LET_GO.test(n) && n.includes("and Filament was updated since")), after.notes.join("\n"));
+    } finally {
+      await b.shutdown();
+    }
+  });
+});
+
+describe("whose agent reads its tools anew", () => {
+  // (fails before: yes — the parity probe's `toolsMove` on the pinned versions: Codex 0.177.1 and Antigravity 1.5.29
+  // read them anew, Claude Code 0.117.1 keeps the first)
+  test("as the catalogue says, from the probes; any other keeps what it first read", () => {
+    assert.equal(agentToolsAnew({ type: "codex" }), true);
+    assert.equal(agentToolsAnew({ type: "acp", acp: { command: "agy" } }), true);
+    assert.equal(agentToolsAnew({ type: "acp", acp: { command: "claude-agent-acp" } }), false);
+    assert.equal(agentToolsAnew({ type: "cursor-sdk" }), false);
+    assert.equal(agentToolsAnew({ type: "acp", acp: { command: "some-new-agent" } }), false);
+    assert.equal(agentToolsAnew(null), false);
+  });
+});

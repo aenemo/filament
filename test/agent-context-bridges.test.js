@@ -504,10 +504,13 @@ describe("an ACP agent (AC4-1, AC4-4, AC4-5)", () => {
 
   // (fails before: yes — sa_b28facdc's lead of 11-01: a session opened again with none of Filament's servers — memory's
   // tools its only ones, its chat come to be left out — kept its old token, so Filament's server still answered at the
-  // old address as the session's)
-  test("a session opened again with none of Filament's servers is found at its old address no more", async () => {
+  // old address as the session's. Since a18 an agent that keeps the tool definitions it first read, as this one does,
+  // holds memory's still, gone: a fresh session starts in its place, with no server of Filament's)
+  test("a session whose chat now gives it none of Filament's servers: a fresh one starts with none, and the old address stands for nothing", async () => {
     const b = new AcpBridge({ log: quiet });
     b.agentTools = withMemory;
+    // What the session read of Filament's tools as it opened: memory's alone.
+    b.toolsReadFor = async () => ({ read: { filament: { filament_memory_search: { p: { query: ["string"] }, r: ["query"] } } }, unknown: [] });
     const up = upstream("memonly", { FAKE_ACP_CLAUDE: "1", FAKE_ACP_SESSION_CAPS: "resume,close" });
     const calls = () => lines(join(dir, "memonly-calls.jsonl"));
     /** A turn of the chat, no tool of Filament's but memory's. @param {string} text @param {boolean} leftOut */
@@ -520,9 +523,10 @@ describe("an ACP agent (AC4-1, AC4-4, AC4-5)", () => {
       const [open] = calls().filter((c) => c.method === "session/new");
       const token = String(open.mcpUrl).split("/").pop();
       assert.equal(b.contextForMcpToken(token)?.chain, "ch_1", "memory's tools at its address");
-      await say("left out", true);
-      const reopened = calls().filter((c) => c.method === "session/resume").at(-1);
-      assert.deepEqual([reopened?.sessionId, reopened?.mcpUrl ?? null], [first.sessionId, null], "the same session, opened again with no server of Filament's");
+      const went = await say("left out", true);
+      assert.ok(went.notes.some((/** @type {string} */ n) => /keeps the tool definitions session \w{8} first read, and Filament's filament_memory_search is gone since: the session was let go/.test(n)), went.notes.join("\n"));
+      const fresh = calls().filter((c) => c.method === "session/new").at(-1);
+      assert.deepEqual([went.sessionId !== first.sessionId, fresh?.sessionId, fresh?.mcpUrl ?? null], [true, went.sessionId, null], "a fresh session, opened with no server of Filament's");
       assert.equal(b.contextForMcpToken(token), null, "its old address stands for nothing");
     } finally {
       b.shutdown();

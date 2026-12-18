@@ -168,6 +168,9 @@ import { MEMORY_CHANNELS } from "./memory-channels-probed.js";
  * @property {true} [ownEditTrims]  its own Edit and Write drop the blanks that end each line of what they write — the
  *   last too, where a replacement stops mid-line — in any file but .md and .mdx: where its session keeps them, outside
  *   native mode, its standing context says how to keep a replacement's (`agentOwnEditTrims`)
+ * @property {true} [toolsAnew]  a session of it opened again reads its tools as they stand then, as the parity probe saw
+ *   (scripts/parity-probe.mjs `toolsMove`, `tools.changeDeclared` not stale): none of the definitions it first read stays
+ *   after they change (`agentToolsAnew`). An agent with none here keeps them, as Claude Code does
  */
 /**
  * Where an agent's program keeps its sign-in — its token, its OAuth file, its key —, as its makers' code or
@@ -453,6 +456,9 @@ export const KNOWN_AGENTS = [
     // Probed on 1.5.15: no care with actions; of the environment its system, date and model, never git; the time now on
     // each of the person's messages, so a day that changed too.
     ownContext: { care: false, environment: false, dateChange: true },
+    // Probed on 1.5.29 (toolsMove, offline): opened again on other tools, same process or its own, it lists the new ones
+    // alone and keeps their schemas anew.
+    toolsAnew: true,
     account: "Your Google account (or a Gemini API key)",
     guide: {
       context: "Fixed per model, as Antigravity says it.",
@@ -564,6 +570,9 @@ export const KNOWN_AGENTS = [
     // Probed on 0.163.0: what is destructive said, never force-pushing; of the environment its date and system, not its
     // model or git; the day at each step (read from its source: its world state is built anew for each).
     ownContext: { care: false, environment: false, dateChange: true },
+    // Probed on 0.177.1 (toolsMove, offline): a thread opened again on other tools, same process or its own, declares the
+    // new ones alone in exec's newest description; the old ones stay only in its history.
+    toolsAnew: true,
     status: { cmd: "codex", args: ["login", "status"], parse: "codex" },
     account: "Your ChatGPT Plus/Pro/Team plan (codex login) or an OpenAI API key",
     guide: {
@@ -1176,6 +1185,14 @@ export function agentOwnContext(u) {
  */
 export function agentOwnEditTrims(u) {
   return currentAgent(u)?.ownEditTrims === true;
+}
+/**
+ * Whether an upstream's agent reads its tools as they stand when its session opens again (`toolsAnew`): false where the
+ * catalogue says nothing of it — it keeps those it first read — and for Cursor's SDK route, which no probe measured.
+ * @param {{ type?: string, acp?: { command?: string } } | null | undefined} u
+ */
+export function agentToolsAnew(u) {
+  return u?.type !== "cursor-sdk" && currentAgent(u)?.toolsAnew === true;
 }
 /**
  * The environment an upstream's agent starts with: its own variables, and its account's folder as the variable its CLI

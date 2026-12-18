@@ -555,8 +555,9 @@ describe("end to end: Filament's own agent and a coding agent's session (OC-38 t
   });
 
   // (fails before: yes — memory's tools switched off or on for a session older cannot open again was said nowhere, and
-  // with them on again the record claimed memory's tools the session was never given)
-  test("one that cannot open its session again says so once for a switch of Filament's own tools too, and its record claims no memory tool it was not given", async () => {
+  // with them on again the record claimed memory's tools the session was never given; then a18: older keeps the tool
+  // definitions it first read, so it went on offering memory's tools gone since)
+  test("one that cannot open its session again: Filament's tools switched off since send it fresh, switched on is said once, and its record claims no memory tool it was not given", async () => {
     const st = await (await shim.api("/api/state")).json();
     /** Memory's tools on or off for every chat (`memory.autopilot.tools`), as the person's settings switch them. @param {boolean} on */
     const tools = async (on) => assert.equal((await shim.api("/api/config", { method: "PUT", body: { ...st.config, memory: { ...st.config.memory, autopilot: { ...st.config.memory.autopilot, tools: on } } } })).status, 200);
@@ -569,26 +570,24 @@ describe("end to end: Filament's own agent and a coding agent's session (OC-38 t
       assert.ok(first.changes.some((c) => offered.test(c)), first.changes.join("\n"));
       await tools(false);
       const off = await turn(id, "memory off");
-      assert.ok(off.changes.includes(said), off.changes.join("\n"));
-      assert.equal(opens(olderCalls).length, opened, "the session it has goes on");
+      assert.ok(off.changes.some((c) => /^acp: older keeps the tool definitions session \S{8} first read, and Filament's .+ are gone since: the session was let go/.test(c)), off.changes.join("\n"));
+      assert.equal(opens(olderCalls).length, opened + 1, "a fresh session, opened with them off");
+      assert.equal(off.changes.some((c) => offered.test(c)), false, off.changes.join("\n"));
       const still = await turn(id, "still off");
-      assert.equal(still.changes.includes(said), false, "said once for the change");
-      await tools(true);
-      const back = await turn(id, "memory on");
-      assert.equal(back.changes.some((c) => /cannot open its session again/.test(c)), false, "it has them, as it opened with them");
-      assert.ok(back.changes.some((c) => offered.test(c)), back.changes.join("\n"));
-      await tools(false);
-      const again = await turn(id, "off again");
-      assert.ok(again.changes.includes(said), `a change made again is said again: ${again.changes.join("\n")}`);
+      assert.equal(still.changes.some((c) => /cannot open its session again|keeps the tool definitions/.test(c)), false, still.changes.join("\n"));
 
       // A session opened with them off is given none: switched on, it says it goes on without them, and claims none.
-      const bare = await session("older/fake-a", {});
-      const none = await turn(bare, "hello");
-      assert.equal(none.changes.some((c) => offered.test(c)), false, none.changes.join("\n"));
       await tools(true);
-      const on = await turn(bare, "memory on");
+      const on = await turn(id, "memory on");
       assert.ok(on.changes.includes(said), on.changes.join("\n"));
       assert.equal(on.changes.some((c) => offered.test(c)), false, `no memory tool it was never given: ${on.changes.join("\n")}`);
+      const next = await turn(id, "next");
+      assert.equal(next.changes.includes(said), false, "said once for the change");
+      await tools(false);
+      await turn(id, "as it opened");
+      await tools(true);
+      const again = await turn(id, "on again");
+      assert.ok(again.changes.includes(said), `a change made again is said again: ${again.changes.join("\n")}`);
     } finally {
       assert.equal((await shim.api("/api/config", { method: "PUT", body: st.config })).status, 200);
     }

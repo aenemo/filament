@@ -2900,8 +2900,11 @@ describe("a coding agent's session at the turn start (HarnessV3-ACP AC5-3)", () 
       }
     };
     const cold = () => idle(2 * 3_600_000);
-    /** What the chat sends ahead changed since the agent was last sent it. @param {string} id */
-    const changed = (id) => archive.mergeMeta(id, { agentPrintSent: { ...archive.getChain(id).meta.agentPrintSent, build: "0000000000000000" } });
+    /**
+     * What the chat sends ahead changed since the agent was last sent it: Filament updated, its tool definitions with it,
+     * which alone asks of an agent that keeps the tools it first read (a18). @param {string} id
+     */
+    const changed = (id) => archive.mergeMeta(id, { agentPrintSent: { ...archive.getChain(id).meta.agentPrintSent, build: "0000000000000000", tools: "0000000000000000" } });
 
     // (fails before: yes, with way:self's push removed — the lead's X17; and with a session writer given to an agent's
     // chat, the lead's X9, whose guard in the service went: compactor.js `chooseWriter` gives it none)

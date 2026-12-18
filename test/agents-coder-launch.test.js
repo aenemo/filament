@@ -791,7 +791,7 @@ describe("through the app", () => {
   });
 
   // (fails before: yes — the session's tools never changed with whom it names)
-  test("the offer changes between two messages: the agent's session opens again with the tool as it is now (AG-70)", async () => {
+  test("the offer changes between two messages: the agent's session takes the tool as it is now, a fresh one where its input lost whom it may ask (AG-70, a18)", async () => {
     const id = await newSession({ subagents: { ask: ["product"] } });
     const one = await whole(id, `first ~mcpcall agent ${JSON.stringify({ description: "x", prompt: "y", subagent_type: "reviewer" })}`);
     // (fails before: yes — the owner's of 11-06: with no model named on the launch, the chat's list or the card, the
@@ -823,18 +823,22 @@ describe("through the app", () => {
     const three = await whole(id, "third hello");
     const third = /** @type {any} */ (promptWith("third hello"));
     const said = (await notesOf(three.id)).notes.join("\n");
-    assert.equal(third.sessionId, first.sessionId, `the same session\n${said}`);
-    assert.notEqual(third.mcpUrl, second.mcpUrl, "opened again, at a new address for its tools");
-    assert.match(said, /resumed again: the task graph, memory's tools, what Filament's agent tool offers it, or the project's Space, changed the tools it takes$/m);
+    // (fails before: yes — a18: an agent that keeps the tool definitions its session first read went on offering whom
+    // it may ask no more, the tool's input one value fewer since; a fresh session reads the tool as it is now)
+    assert.notEqual(third.sessionId, first.sessionId, `a fresh session\n${said}`);
+    assert.notEqual(third.mcpUrl, second.mcpUrl, "at a new address for its tools");
+    assert.match(said, /acp: cli keeps the tool definitions session \w{8} first read, and Filament's agent takes its input otherwise since: the session was let go, and this turn starts a fresh one/);
     // (fails before: yes — E23-D8: the tool went with the model)
     assert.deepEqual((await toolsAt(third.mcpUrl)).find((/** @type {any} */ x) => x.name === "agent").inputSchema.properties.subagent_type.enum, ["builder", "reviewer"], "the tool stands, whom it may ask gone");
-    assert.ok(String(second.text).includes(askLine(["product"])) && !String(third.text).includes("[Filament: the developer named saved agents"), "the line went with whom it may ask");
+    // The fresh session's seed holds the turns before as they went, the line with them; the message itself goes without.
+    const latest = String(third.text).split("\n---\nLatest user message:\n\n").at(-1);
+    assert.ok(String(second.text).includes(askLine(["product"])) && latest === "third hello", `the line went with whom it may ask: ${latest}`);
     // (fails before: yes — Claude Code records a conversation's system prompt and tool list at its first request and
     // sends that record after a resume, whatever the resume passes: live, a chat whose offer changed went on reading
     // the first in its instructions and in the tool's text. Every open now asks for a prompt read as it stands, AG-77)
     const reopened = opens(third.sessionId).at(-1);
-    assert.equal(reopened.method, "session/resume");
-    assert.ok(String(reopened.system || "").includes(launchWords({ asks: [], held: true })) && !String(reopened.system || "").includes(PROMPT.agentAsk), "its system prompt, as the session opened again, says the offer as it is now");
+    assert.equal(reopened.method, "session/new");
+    assert.ok(String(reopened.system || "").includes(launchWords({ asks: [], held: true })) && !String(reopened.system || "").includes(PROMPT.agentAsk), "its system prompt, as the fresh session opened, says the offer as it is now");
     assert.deepEqual(opens(first.sessionId).map((o) => o.snapshot), opens(first.sessionId).map(() => false), "no open leaves a record of its prompt");
   });
 
