@@ -1301,7 +1301,8 @@ export function createAgentRun({ publish, sink, rawMessages = false, callsUnname
       ...(ev.state === "failed" ? { result: "failed", ...(ev.error ? { error: cut(String(ev.error), 300) } : {}) } : {}),
       // Where its summary stops in the turn's work, and how it came to be known: what a turn a restart cut off is given
       // from the log (sessions/cut-turns.js `keep`), as the run's own end gives it (`archive`).
-      ...(kept ? { cutAfter: kept.cutAfter, ...(kept.inferred ? { inferred: true } : {}), ...(kept.partial ? { partial: true } : {}) } : {}),
+      // Its own id where the agent named one, so a start that keeps it twice writes it once (`heardOf`).
+      ...(kept ? { cutAfter: kept.cutAfter, ...(kept.inferred ? { inferred: true } : {}), ...(kept.partial ? { partial: true } : {}), ...(kept.id && !kept.inferred ? { compactionId: kept.id } : {}) } : {}),
     };
     if (was === "ended" && compactionEnded) {
       Object.assign(compactionEnded.facts, facts);

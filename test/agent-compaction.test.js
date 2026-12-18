@@ -228,7 +228,7 @@ describe("the agent's own compaction, on the run (AC2-1)", () => {
     t.run.take({ type: "text", text: "Going on.", messageId: "m2" });
     t.run.take({ type: "compaction", id: "u1", state: "completed" });
     assert.deepEqual(t.of("compacting"), [{ type: "compacting", round: 1, own: true, by: "Claude Code" }]);
-    assert.deepEqual(t.of("compaction"), [{ type: "compaction", round: 1, own: true, by: "Claude Code", cutAfter: null, tokensBefore: 180000, tokensAfter: 31000, ms: 42000 }], "one mark");
+    assert.deepEqual(t.of("compaction"), [{ type: "compaction", round: 1, own: true, by: "Claude Code", cutAfter: null, compactionId: "u1", tokensBefore: 180000, tokensAfter: 31000, ms: 42000 }], "one mark");
     // The agent's count after it is the meter's figure at once (HarnessV3-ACP AC3-5).
     assert.deepEqual(t.of("held"), [{ type: "held", round: 1, tokens: 31000, window: 200000, exact: true }]);
     assert.deepEqual(t.seq(), ["round-start:1", "compacting:1", "held:1", "compaction:1", "round-text:1", "round-start:2"]);
@@ -251,7 +251,7 @@ describe("the agent's own compaction, on the run (AC2-1)", () => {
       { type: "compacting", round: 1, own: true, by: "Claude Code", chars: 770 },
     ]);
     t.run.take({ type: "text", text: "Going on.", messageId: "m2" });
-    assert.deepEqual(t.of("compaction"), [{ type: "compaction", round: 1, own: true, by: "Claude Code", cutAfter: null }], "its mark is as before: no figure of the growth on it");
+    assert.deepEqual(t.of("compaction"), [{ type: "compaction", round: 1, own: true, by: "Claude Code", cutAfter: null, compactionId: "u1" }], "its mark is as before: no figure of the growth on it");
     // The page: the newest word of it is the live row's.
     const a = alignEvents([{ type: "round-start", round: 1 }, ...t.of("compacting")]);
     assert.equal(a.byRound.get(1)?.compacting?.chars, 770);
@@ -262,7 +262,7 @@ describe("the agent's own compaction, on the run (AC2-1)", () => {
     t.run.take({ type: "compaction", id: "c1", state: "started" });
     t.run.take({ type: "compaction", id: "c1", state: "completed", summary: "Kept: the reading so far." });
     t.run.take({ type: "text", text: "Going on.", messageId: "m2" });
-    assert.deepEqual(t.of("compaction"), [{ type: "compaction", round: 0, own: true, by: "Claude Code", summary: "Kept: the reading so far.", cutAfter: null }]);
+    assert.deepEqual(t.of("compaction"), [{ type: "compaction", round: 0, own: true, by: "Claude Code", summary: "Kept: the reading so far.", cutAfter: null, compactionId: "c1" }]);
     const long = make("Claude Code");
     long.run.take({ type: "compaction", id: "c1", state: "completed", summary: "x".repeat(50_000) });
     long.run.take({ type: "text", text: "Going on.", messageId: "m2" });
@@ -273,14 +273,14 @@ describe("the agent's own compaction, on the run (AC2-1)", () => {
 
   // (fails before: yes — the mark kept neither where the turn's work stops for it nor how that was known, so a turn a
   // restart cut off could not follow it from the log: the lead's X12 A3)
-  test("its mark says where the turn's work stops for it, and how that is known: one only inferred, one of a session that held less than the chat", () => {
+  test("its mark says where the turn's work stops for it, and how that is known: one only inferred, one of a session that held less than the chat; the agent's own id for it, where it named one", () => {
     for (const said of [{}, { inferred: true }, { partial: true }]) {
       const t = make("Codex");
       t.run.take({ type: "tool", id: "c1", title: "ls", kind: "execute", status: "pending", rawInput: { command: "ls" } });
       t.run.take({ type: "tool", id: "c1", terminalOutput: { output: "a" }, status: "completed" });
       t.run.take({ type: "compaction", id: "k1", state: "completed", ...said });
       t.run.take({ type: "text", text: "Going on.", messageId: "m2" });
-      assert.deepEqual(t.of("compaction"), [{ type: "compaction", round: 1, own: true, by: "Codex", cutAfter: "c1", ...said }], JSON.stringify(said));
+      assert.deepEqual(t.of("compaction"), [{ type: "compaction", round: 1, own: true, by: "Codex", cutAfter: "c1", ...said, ...(said.inferred ? {} : { compactionId: "k1" }) }], JSON.stringify(said));
     }
   });
 
@@ -314,13 +314,13 @@ describe("the agent's own compaction, on the run (AC2-1)", () => {
     await t.run.close({ status: "done" });
     assert.deepEqual(t.of("compacting"), [{ type: "compacting", round: 0, own: true, by: "Codex" }]);
     assert.deepEqual(t.of("compaction"), [
-      { type: "compaction", round: 0, own: true, by: "Codex", cutAfter: null },
+      { type: "compaction", round: 0, own: true, by: "Codex", cutAfter: null, compactionId: "c0" },
       { type: "compaction", round: 1, own: true, by: "Codex", manual: true, result: "failed", error: "Not enough messages to compact." },
     ]);
     const unnamed = make();
     unnamed.run.take({ type: "compaction", id: "c0", state: "completed" });
     await unnamed.run.close({ status: "done" });
-    assert.deepEqual(unnamed.of("compaction"), [{ type: "compaction", round: 0, own: true, cutAfter: null }]);
+    assert.deepEqual(unnamed.of("compaction"), [{ type: "compaction", round: 0, own: true, cutAfter: null, compactionId: "c0" }]);
   });
 });
 

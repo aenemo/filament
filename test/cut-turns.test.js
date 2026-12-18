@@ -305,6 +305,33 @@ describe("at start: the turns the last process left running (app/sessions/cut-tu
       assert.deepEqual([none.rows, none.mark], [[], undefined], JSON.stringify(facts));
     }
   });
+
+  // (fails before: yes — the review of 12-18: the row was written before the run was closed, with no id to know it by,
+  // so a start that failed after it wrote the same compaction again at the next)
+  test("a start that fails after the row of its agent's own compaction is written keeps one row of it at the next: the agent's own id, from the log", async () => {
+    const { a, chain, runs } = await crashed((arch, c, log, bus) => {
+      running(arch, c, "r-own", "turn 2: go on");
+      log.startRun({ id: "r-own", kind: "coding-agent", meta: { engine: "codex", upstream: "cx", model: "gpt-6-astra", chain: c } });
+      publish(bus, "r-own", [
+        ev("run-start", { kind: "coding-agent" }, 100),
+        ev("round-start", { round: 1 }, 110),
+        ev("tool-start", { round: 1, id: "c1", name: "Bash", args: "ls" }, 120),
+        ev("tool-end", { round: 1, id: "c1", name: "Bash", ok: true, preview: "a b" }, 130),
+        ev("compaction", { round: 1, own: true, by: "Codex", cutAfter: "c1", compactionId: "cmp-7" }, 140),
+      ]);
+    });
+    const merge = a.mergeTurnMeta.bind(a);
+    let failing = true;
+    /** @type {any} */ (a).mergeTurnMeta = (/** @type {number} */ id, /** @type {any} */ meta) => {
+      if (failing && meta?.ownCompaction) throw new Error("disk full");
+      return merge(id, meta);
+    };
+    assert.deepEqual(await keepCutTurns({ runs, archive: a }), { kept: 0, closed: 0 }, "the run stays open for the next start");
+    failing = false;
+    assert.deepEqual(await keepCutTurns({ runs, archive: a }), { kept: 1, closed: 1 });
+    await runs.close();
+    assert.deepEqual(a.getCompactions(chain).map((/** @type {any} */ r) => [r.method, r.detail.cutAfter, r.detail.compactionId]), [["own", "c1", "cmp-7"]]);
+  });
 });
 
 describe("how a rebuilt turn rides (shapes.js, agent-line.js)", () => {
