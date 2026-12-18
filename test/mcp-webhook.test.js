@@ -1,11 +1,10 @@
 // @ts-check
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
 import { createServer, request } from "node:https";
 import { setImmediate as next } from "node:timers/promises";
-import { selfSigned } from "../src/core/x509.js";
 import { webhookPost } from "../src/adapters/tools/mcp-webhook.js";
+import { testAuthority } from "./helpers/test-ca.js";
 
 const url = "https://receiver.example.org/events";
 const ready = () => ({ headers: {
@@ -60,9 +59,8 @@ test("the deadline and cancellation cover DNS too, without a connection or signa
 /** @param {import("node:test").TestContext} t */
 async function receiver(t, servername = "receiver.example.org") {
   const host = "receiver.example.org";
-  const pair = generateKeyPairSync("ec", { namedCurve: "P-256" });
-  const cert = selfSigned({ ...pair, name: "Receiver", dns: [host], ips: [], now: Date.now() }).pem;
-  const key = pair.privateKey.export({ type: "pkcs8", format: "pem" });
+  const authority = testAuthority();
+  const { cert, key } = authority.issue({ name: "Receiver", dns: [host], now: Date.now() });
   /** @type {any[]} */
   const received = [];
   const server = createServer({ cert, key }, async (req, res) => {
@@ -88,7 +86,7 @@ async function receiver(t, servername = "receiver.example.org") {
       assert.ok(lookup);
       // Only this test's dialer can reach the fixture. Check the exact
       // address chosen by the adapter before substituting our loopback.
-      return request(to, { ...options, ca: cert, servername, port, family: 4, lookup: (name, opts, cb) => {
+      return request(to, { ...options, ca: authority.ca, servername, port, family: 4, lookup: (name, opts, cb) => {
         lookup(name, { family: 4 }, (err, answer) => {
           assert.ifError(err);
           assert.equal(answer, "1.1.1.1");

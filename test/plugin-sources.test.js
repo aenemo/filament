@@ -8,7 +8,6 @@
 import { test, describe, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
@@ -19,10 +18,10 @@ import { pathToFileURL } from "node:url";
 import {
   directoryOf, foundWords, manifestOf, marketplaceInput, marketplaceOf, pluginName, searchPlugins, sourceOf, sourceWords,
 } from "../src/core/plugins.js";
-import { selfSigned } from "../src/core/x509.js";
 import { createPluginSources, fetchList } from "../src/app/plugin-sources.js";
 import { startApp } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
+import { testAuthority } from "./helpers/test-ca.js";
 
 /** @type {string[]} */
 const made = [];
@@ -367,15 +366,15 @@ describe("the routes", () => {
 });
 
 /**
- * An https server on this computer, by a certificate this test's process trusts until it is closed: a marketplace's
- * address. @param {import("node:http").RequestListener} handler
+ * An https server on this computer, by a certificate an authority signs that this test's process trusts until it is
+ * closed: a marketplace's address. @param {import("node:http").RequestListener} handler
  */
 const trustedHttps = async (handler) => {
-  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
-  const { pem } = selfSigned({ privateKey, publicKey, name: "marketplace", ips: ["127.0.0.1"] });
+  const authority = testAuthority();
+  const { key, cert } = authority.issue({ name: "marketplace", ips: ["127.0.0.1"] });
   const trusted = tls.getCACertificates("default");
-  tls.setDefaultCACertificates([...trusted, pem]);
-  const server = https.createServer({ key: privateKey.export({ type: "pkcs8", format: "pem" }), cert: pem }, handler);
+  tls.setDefaultCACertificates([...trusted, authority.ca]);
+  const server = https.createServer({ key, cert }, handler);
   await new Promise((r) => server.listen(0, "127.0.0.1", () => r(null)));
   return {
     url: `https://127.0.0.1:${/** @type {import("node:net").AddressInfo} */ (server.address()).port}`,

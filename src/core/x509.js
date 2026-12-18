@@ -75,8 +75,19 @@ const ECDSA_SHA256 = "1.2.840.10045.4.3.2";
  *   `name`: its subject and issuer's common name; `dns`, `ips`: the names and addresses it is for (subjectAltName)
  * @returns {{ pem: string, der: Buffer }}
  */
-export function selfSigned({ privateKey, publicKey, name, dns = [], ips = [], days = MAX_DAYS, now = Date.now(), serial = randomBytes(16) }) {
-  const subject = seq(set(seq(oid("2.5.4.3"), tlv(0x0c, Buffer.from(String(name).slice(0, 64), "utf8")))));
+export const selfSigned = (o) => certificate(o);
+
+/**
+ * A certificate, as PEM and DER: `publicKey`'s, named `name`, signed by `issuer` — its key and name — or by its own
+ * key where none is named (`selfSigned`). A TLS server's (keyUsage digitalSignature, extKeyUsage serverAuth, no CA), or
+ * with `authority` one that signs others (CA, keyCertSign): for a client that trusts by an authority, as a TLS library
+ * may ask of any chain — Electron's BoringSSL takes no server's own certificate as the anchor. Filament's own trust is
+ * pinning, never an authority.
+ * @param {{ privateKey: import("node:crypto").KeyObject, publicKey: import("node:crypto").KeyObject, name: string, dns?: string[], ips?: string[], days?: number, now?: number, serial?: Buffer, issuer?: { privateKey: import("node:crypto").KeyObject, name: string }, authority?: boolean }} o
+ * @returns {{ pem: string, der: Buffer }}
+ */
+export function certificate({ privateKey, publicKey, name, dns = [], ips = [], days = MAX_DAYS, now = Date.now(), serial = randomBytes(16), issuer = { privateKey, name }, authority = false }) {
+  const nameOf = (/** @type {string} */ n) => seq(set(seq(oid("2.5.4.3"), tlv(0x0c, Buffer.from(String(n).slice(0, 64), "utf8")))));
   const alt = seq(
     ...[...new Set(dns.map(String).filter(Boolean))].map((d) => tlv(0x82, Buffer.from(d, "ascii"))),
     ...[...new Set(ips.map(String))].flatMap((ip) => {
@@ -88,20 +99,27 @@ export function selfSigned({ privateKey, publicKey, name, dns = [], ips = [], da
     tlv(0xa0, int(Buffer.from([2]))), // v3
     int(Buffer.concat([Buffer.from([serial[0] & 0x7f]), serial.subarray(1)])),
     seq(oid(ECDSA_SHA256)),
-    subject,
+    nameOf(issuer.name),
     // An hour back, so a clock a little behind this machine's takes it at once.
     // The hour back counts inside the days: Apple's check is of the whole span (the review of p2-lan).
     seq(time(now - 3_600_000), time(now - 3_600_000 + Math.min(MAX_DAYS, days) * 86_400_000)),
-    subject,
+    nameOf(name),
     publicKey.export({ type: "spki", format: "der" }),
     tlv(0xa3, seq(
-      extension("2.5.29.19", true, seq()), // basicConstraints: no CA
-      extension("2.5.29.15", true, tlv(0x03, Buffer.from([0x07, 0x80]))), // keyUsage: digitalSignature
-      extension("2.5.29.37", false, seq(oid("1.3.6.1.5.5.7.3.1"))), // extKeyUsage: serverAuth
-      extension("2.5.29.17", false, alt),
+      ...(authority
+        ? [
+            extension("2.5.29.19", true, seq(tlv(0x01, Buffer.from([0xff])))), // basicConstraints: a CA
+            extension("2.5.29.15", true, tlv(0x03, Buffer.from([0x01, 0x06]))), // keyUsage: keyCertSign, cRLSign
+          ]
+        : [
+            extension("2.5.29.19", true, seq()), // basicConstraints: no CA
+            extension("2.5.29.15", true, tlv(0x03, Buffer.from([0x07, 0x80]))), // keyUsage: digitalSignature
+            extension("2.5.29.37", false, seq(oid("1.3.6.1.5.5.7.3.1"))), // extKeyUsage: serverAuth
+            extension("2.5.29.17", false, alt),
+          ]),
     )),
   );
-  const der = seq(tbs, seq(oid(ECDSA_SHA256)), tlv(0x03, Buffer.from([0]), sign("sha256", tbs, privateKey)));
+  const der = seq(tbs, seq(oid(ECDSA_SHA256)), tlv(0x03, Buffer.from([0]), sign("sha256", tbs, issuer.privateKey)));
   const b64 = der.toString("base64").replace(/.{64}/g, "$&\n").replace(/\n$/, "");
   return { pem: `-----BEGIN CERTIFICATE-----\n${b64}\n-----END CERTIFICATE-----\n`, der };
 }
