@@ -838,7 +838,6 @@ describe("the archive keeps each round's record", () => {
     a.deleteChain(other.id);
     assert.deepEqual(a.roundChanges(first.id).map((r) => r.met), [undefined, [theirs]], "kept past its chat");
     a.deleteChain(first.id);
-    assert.equal(a.db.prepare("SELECT count(*) AS n FROM writes_gone").get().n, 0, "kept while a live round it met is");
   });
 
   // (fails before: yes — two chats' records in one moment met: a write recorded as this chat's snapshot was asked had
@@ -930,6 +929,138 @@ describe("the archive keeps each round's record", () => {
     const again = new (/** @type {any} */ (Archive))({ file, now: () => t });
     after(() => again.close());
     assert.equal(again.roundsNow(), recorded + 1);
+  });
+});
+
+// (fails before: yes — g1's C2: a deleted chat's write stayed while any turn anywhere had no answer, a failed one its chat
+// went past among them, a write a window still open in this process may meet went at once, and a paused turn's parked
+// places held nothing; each delete compared every kept write's place with every round's, and with every turn, by no index)
+describe("a deleted chat's writes are kept while a round still to be recorded may meet them, and no longer", () => {
+  const dir = plain("filament-gone-writes-");
+  let t = 1_758_200_000_000;
+  /** This test's archive, opened again: a later process's. @param {string} name @returns {any} */
+  const open = (name) => new (/** @type {any} */ (Archive))({ file: join(dir, `${name}.db`), now: () => (t += 1000) });
+  /** @param {any} a */
+  const kept = (a) => Number(a.db.prepare("SELECT count(*) AS n FROM writes_gone").get().n);
+  const sha = (/** @type {string} */ c) => c.repeat(40);
+  const msg = (/** @type {string} */ text) => ({ role: "user", content: [{ type: "text", text }] });
+  const done = { finalMessage: { role: "assistant", content: [{ type: "text", text: "done" }] } };
+  let seq = 0;
+  /** A chat's turn, answered unless `open`. @param {any} a @param {string} key @param {{ open?: boolean }} [o] */
+  const turn = (a, key, { open = false } = {}) => {
+    const chain = a.chainForKey(key, { cwd: "C:/gone", client: "c", model: "m" }).id;
+    const { turnId } = a.beginTurn(chain, { requestId: `g${++seq}`, model: "m", upstream: "u", userMessage: msg("go"), running: true });
+    if (!open) a.finishTurn(turnId, done);
+    return { chain, turnId };
+  };
+  /** @param {string} place @returns {any} */
+  const row = (place) => ({ place, round: 1, agent: "", before: sha("a"), after: sha("b"), base: "round", own: ["x.txt"], command: false });
+  /** A chat that wrote in C:/p, deleted: its write is kept. @param {any} a */
+  const writer = (a) => {
+    const w = turn(a, `writer-${seq}`);
+    a.addRoundChange(w.turnId, row("C:/p"));
+    a.deleteChain(w.chain);
+  };
+  /** Any delete weighs what is kept again. @param {any} a */
+  const anotherDelete = (a) => a.deleteChain(turn(a, `other-${seq}`).chain);
+
+  test("one this process recorded is kept while a window it began may meet it; a later one lets it go", () => {
+    let a = open("this-process");
+    const w = turn(a, "w");
+    a.addRoundChange(w.turnId, row("C:/p"));
+    a.deleteChain(w.chain);
+    assert.equal(kept(a), 1, "a window begun in this process, an apply's or a move's, may still meet it");
+    a.close();
+    a = open("this-process");
+    anotherDelete(a);
+    assert.equal(kept(a), 0, "every window a later process begins starts after it");
+    a.close();
+  });
+
+  test("a live round that met it keeps it, its chat's delete lets it go", () => {
+    let a = open("met");
+    const mine = turn(a, "mine");
+    const since = a.roundsNow();
+    const theirs = turn(a, "theirs");
+    a.addRoundChange(theirs.turnId, row("C:/p"));
+    a.addRoundChange(mine.turnId, { ...row(process.platform === "win32" ? "c:\\P" : "C:/p"), since });
+    a.deleteChain(theirs.chain);
+    a.close();
+    a = open("met");
+    anotherDelete(a);
+    assert.equal(kept(a), 1, "kept while a live round it met is");
+    assert.equal(a.roundChanges(mine.chain)[0].met?.length, 1);
+    a.deleteChain(mine.chain);
+    assert.equal(kept(a), 0);
+    a.close();
+  });
+
+  test("its chat's newest turn with no answer keeps what was written after its start, until it is answered; a failed turn its chat went past keeps nothing", () => {
+    let a = open("open-turns");
+    const failed = turn(a, "failed", { open: true });
+    a.finishTurn(a.beginTurn(failed.chain, { requestId: "past", model: "m", upstream: "u", userMessage: msg("next"), running: true }).turnId, done);
+    const stuck = turn(a, "stuck", { open: true });
+    writer(a);
+    a.close();
+    a = open("open-turns");
+    anotherDelete(a);
+    assert.equal(kept(a), 1, "a retry or a resume goes on with it: its round's window may go back to its start");
+    a.finishTurn(stuck.turnId, done);
+    anotherDelete(a);
+    assert.equal(kept(a), 0, "answered, it holds nothing, and neither does a turn its chat went on past");
+    a.close();
+  });
+
+  test("a turn this process went on with keeps what was written after its first start, while this process runs", () => {
+    let a = open("gone-on");
+    const chain = turn(a, "gone-on", { open: true }).chain;
+    writer(a);
+    a.close();
+    a = open("gone-on");
+    a.beginTurn(chain, { requestId: "again", model: "m", upstream: "u", userMessage: msg("go"), running: true });
+    a.finishTurn(a.beginTurn(chain, { requestId: "beside", model: "m", upstream: "u", userMessage: msg("beside it"), running: true }).turnId, done);
+    anotherDelete(a);
+    assert.equal(kept(a), 1, "no longer its chat's newest, it runs still: its round's window may go back to its first start");
+    a.close();
+    a = open("gone-on");
+    anotherDelete(a);
+    assert.equal(kept(a), 0, "a later process runs it no more, and its chat went past it");
+    a.close();
+  });
+
+  test("a paused turn's parked places keep what was written after they were taken, until the pause runs out", () => {
+    let a = open("parked");
+    const paused = turn(a, "paused").chain;
+    const taken = a.roundsNow();
+    writer(a);
+    a.mergeMeta(paused, { paused: { kind: "question", treeFrom: { "C:/p": { at: sha("c"), taken } }, expires: t + 3_600_000 } });
+    a.close();
+    a = open("parked");
+    anotherDelete(a);
+    assert.equal(kept(a), 1, "the turn that answers goes on from the place as it was taken");
+    a.mergeMeta(paused, { paused: { ...a.metaOf(paused, ["paused"]).paused, expires: 0 } });
+    anotherDelete(a);
+    assert.equal(kept(a), 0, "a pause run out is answered by no turn");
+    a.close();
+  });
+
+  test("a delete reads the kept writes' places and the open turns by their indexes", () => {
+    const a = open("plans");
+    /** @type {string[]} */
+    const asked = [];
+    const prepare = a.db.prepare.bind(a.db);
+    a.db.prepare = (/** @type {string} */ sql) => (asked.push(sql), prepare(sql));
+    try {
+      a.deleteChain(turn(a, "planned").chain);
+    } finally {
+      a.db.prepare = prepare;
+    }
+    const plans = asked
+      .filter((sql) => /DELETE FROM writes_gone|FROM chains ch/.test(sql))
+      .map((sql) => prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...Array(sql.split("?").length - 1).fill(0)).map((/** @type {any} */ r) => String(r.detail)).join("\n"));
+    for (const plan of plans) assert.doesNotMatch(plan, /\bSCAN (?:c|t|turns|round_changes)\b/, plan);
+    assert.equal(plans.length, 3, "the drop and its two bounds");
+    a.close();
   });
 });
 

@@ -140,6 +140,7 @@ CREATE TABLE IF NOT EXISTS round_changes (chain_id TEXT NOT NULL, turn_id INTEGE
 CREATE INDEX IF NOT EXISTS round_changes_chain ON round_changes (chain_id, turn_id);
 CREATE INDEX IF NOT EXISTS round_changes_place ON round_changes (place, at);
 ${process.platform === "win32" ? "CREATE INDEX IF NOT EXISTS round_changes_windows ON round_changes (place COLLATE NOCASE, at);" : ""}
+${process.platform === "win32" ? "CREATE INDEX IF NOT EXISTS round_changes_spelled ON round_changes (replace(lower(place), char(92), '/'), at);" : ""}
 CREATE TABLE IF NOT EXISTS round_windows (turn_id INTEGER NOT NULL, seq INTEGER NOT NULL, since INT NOT NULL, solo INTEGER NOT NULL, PRIMARY KEY (turn_id, seq), FOREIGN KEY (turn_id, seq) REFERENCES round_changes(turn_id, seq) ON DELETE CASCADE) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS writes_gone (place TEXT NOT NULL, since INT NOT NULL, at INT NOT NULL, own_json TEXT NOT NULL, command INT NOT NULL, before_commit TEXT, after_commit TEXT, chain_id TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS writes_gone_place ON writes_gone (place, at);
@@ -284,7 +285,7 @@ function chainFilter({ project, kinds, client, archived = "exclude" }) {
 }
 /** @typedef {import("../../core/types.js").RoundChange} RoundChange */
 const PLACE_COLLATION = process.platform === "win32" ? " COLLATE NOCASE" : "";
-/** A live round's place and a gone write's, the same however Windows spells it (`placeSpellings`). */
+/** A live round's place and a gone write's, the same however Windows spells it (`placeSpellings`): read by `round_changes_spelled`. */
 const SAME_PLACE = process.platform === "win32" ? "replace(lower(c.place), char(92), '/') = replace(lower(writes_gone.place), char(92), '/')" : "c.place = writes_gone.place";
 /** @param {string} place */
 const placeSpellings = (place) => process.platform === "win32" ? [place.replace(/\\/g, "/"), place.replace(/\//g, "\\")] : [place, place];
@@ -577,6 +578,11 @@ export class Archive {
   #blockKeys = new Map();
   /** This opening's mark on the versions of its turns (`turnsVersion`): another opening's — before a restart — are never taken for its own. */
   #turnsMark = randomBytes(4).toString("hex");
+  /**
+   * Where this opening found the rounds' clock, and when it opened: every window it opens begins after each write held
+   * then, and a turn it runs again from an earlier start reaches back to that start (`#dropGoneWrites`).
+   */
+  #opened = { rounds: 0, at: 0, reachBack: Infinity };
   /** Told after each row the claims feed gets (HarnessV3-Memory M7-D32), inside the writer's transaction: the service relays it, deferred. @type {(() => void) | null} */
   onClaimChange = null;
   /**
@@ -664,6 +670,7 @@ export class Archive {
     // Rounds' windows are compared by time, strictly: their clock goes on from the newest write held, a deleted chat's
     // kept one among them, each time it hands out after the last, whatever the system's clock does.
     let newest = Number(this.#q("SELECT MAX(m) AS m FROM (SELECT MAX(at) AS m FROM round_changes UNION ALL SELECT MAX(at) FROM writes_gone)").get()?.m) || 0;
+    this.#opened = { rounds: newest, at: this.now(), reachBack: Infinity };
     /** The rounds' clock: where a round's window begins, and when its record is kept. */
     this.roundsNow = () => (newest = Math.max(newest + 1, this.now()));
     // The claims feed's name (HarnessV3-Memory M7-D32), made with the store: an id from another store is never read as
@@ -3960,7 +3967,7 @@ export class Archive {
       const pin = pinHashOf(userMessage);
       // The turn this message goes on with: the chain's newest, still open — or, for a second send of a running
       // request's message, the window's newest that request runs.
-      const cols = "SELECT id, n, user_hash, ended_at, request_ids_json, meta_json, CASE WHEN json_valid(work_json) THEN json_array_length(work_json) ELSE 0 END AS works FROM turns WHERE chain_id = ?";
+      const cols = "SELECT id, n, started_at, user_hash, ended_at, request_ids_json, meta_json, CASE WHEN json_valid(work_json) THEN json_array_length(work_json) ELSE 0 END AS works FROM turns WHERE chain_id = ?";
       const newest = this.#q(`${cols} ORDER BY n DESC LIMIT 1`).get(chainId);
       let sameMeta = newest ? parseJson(newest.meta_json, null) || {} : {};
       // A turn the provider refused after it did work stands as Filament's line on that work: a message after it, its own
@@ -3985,6 +3992,8 @@ export class Archive {
         // A request that runs the turn from now on starts it again — a failed try's retry: its start is the turn's newest
         // (`meta.lastStart`), and what was made between the tries is behind it (`lastStartedAt`).
         if (running) sameMeta.lastStart = startedAt ?? t;
+        // Begun before this opening: a round of it may still go back to that start (`#dropGoneWrites`).
+        if (running && Number(same.started_at) < this.#opened.at) this.#opened.reachBack = Math.min(this.#opened.reachBack, Number(same.started_at));
         const sends = Array.isArray(sameMeta.sends) ? sameMeta.sends : [];
         if (send && !sends.includes(String(send))) sameMeta.sends = [...sends, String(send)].slice(-SENDS_KEPT);
         if (apart && !sameMeta.apart) sameMeta.apart = String(apart);
@@ -4433,12 +4442,24 @@ export class Archive {
       FROM round_changes c LEFT JOIN turns t ON t.id = c.turn_id LEFT JOIN round_windows w ON w.turn_id = c.turn_id AND w.seq = c.seq
       WHERE ${where} AND c.place <> ''`).run(...args);
   }
-  /** Once the deleted chats' rows are gone: a gone write no live round meets, and no open turn could still meet. */
+  /**
+   * Once the deleted chats' rows are gone: a gone write no live round meets, and no round still to be recorded could. A
+   * round's window begins before its record, at a snapshot or at its turn's start (`addRoundChange`). One this opening
+   * begins starts after every write it found held; one begun before it is a paused turn's parked place (`treeFrom`, until
+   * the pause runs out), or goes back to the start of a turn that may still be gone on with: its chat's newest, with no
+   * answer, or one a request of this opening ran again. Each bound is read once, and the places by their index.
+   */
   #dropGoneWrites() {
-    this.#q(`DELETE FROM writes_gone WHERE NOT EXISTS (SELECT 1 FROM round_changes c LEFT JOIN turns t ON t.id = c.turn_id
+    const { rounds, at, reachBack } = this.#opened;
+    const newest = this.#q(`SELECT MIN((SELECT CASE WHEN t.ended_at IS NULL THEN t.started_at END FROM turns t WHERE t.chain_id = ch.id ORDER BY t.n DESC LIMIT 1)) AS m FROM chains ch`).get()?.m;
+    const parked = this.#q(`SELECT MIN(json_extract(e.value, '$.taken')) AS m FROM chains ch, json_each(CASE WHEN json_valid(ch.meta_json) THEN ch.meta_json END, '$.paused.treeFrom') e
+      WHERE CASE WHEN json_valid(ch.meta_json) THEN json_extract(ch.meta_json, '$.paused.expires') END > ?`).get(this.now())?.m;
+    this.#q(`DELETE FROM writes_gone WHERE at <= ? AND at < ? AND NOT EXISTS (SELECT 1 FROM round_changes c LEFT JOIN turns t ON t.id = c.turn_id
         LEFT JOIN round_windows w ON w.turn_id = c.turn_id AND w.seq = c.seq
-        WHERE ${SAME_PLACE} AND c.chain_id <> writes_gone.chain_id AND c.at > writes_gone.since AND coalesce(w.since, t.started_at, c.at) < writes_gone.at)
-      AND NOT EXISTS (SELECT 1 FROM turns WHERE ended_at IS NULL AND started_at <= writes_gone.at)`).run();
+        WHERE ${SAME_PLACE} AND c.chain_id <> writes_gone.chain_id AND c.at > writes_gone.since AND coalesce(w.since, t.started_at, c.at) < writes_gone.at)`).run(
+      Math.min(rounds, at, parked ?? Infinity),
+      Math.min(reachBack, newest ?? Infinity),
+    );
   }
   /**
    * The writing rounds in one place since a moment, every chain's, the newest first (the Changes tab, 10-29): who wrote
