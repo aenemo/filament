@@ -266,6 +266,19 @@ test("a transfer fork that really started cannot be retried or charged again ove
   assert.equal(r.calls.length, 0);
 });
 
+// (fails before: yes — the range read for 0.9.94: a transfer's fork of the running turn that went out and failed was
+// summarized again over the transcript, a second paid pass in one transfer)
+test("a transfer's fork of the running turn that went out is not charged again over the transcript", async () => {
+  const writer = { model: "m", fork: true, why: "", cost: null };
+  const r = rig();
+  const cache = /** @type {any} */ ({ state: "warm", leftMs: 100_000, tokens: 3000, model: "m" });
+  /** @param {any} answer */
+  const write = (answer) => r.compactor.writeSummary({ chain: CHAIN, list: turnsOf(2), lead: null, whole: true, writer, transfer: true, live: { cache, write: async () => answer } });
+  await assert.rejects(write({ error: "writer failed" }), /writer failed/);
+  await assert.rejects(write({ text: "" }), /the fork returned no summary/);
+  assert.equal(r.calls.length, 0);
+});
+
 // (fails before: yes — a compaction said nothing of where it was, and its calls named no job, so its progress could not
 // be told from the session's other calls; HarnessV3-FailurePoints §5.1 item 3)
 test("each writer says its step, and its calls carry the compaction's job", async () => {

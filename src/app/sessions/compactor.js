@@ -855,6 +855,8 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
       });
       if (signal?.aborted) throw new Error("the summary's call was stopped");
       if (result && "text" in result && result.text) return { text: result.text, how: "fork", model: writer.model };
+      // Null means no fork was possible. Any result means the call already went out: a transfer makes no second pass.
+      if (transfer && result) throw new Error("error" in result ? result.error : "the fork returned no summary");
       if (result && "error" in result) log("warn", `sessions: ${chain.id} live fork failed (${result.error}), summarizing the transcript instead`);
     } else if (writer.fork && whole && subagents?.forkCall) {
       const last = list[list.length - 1];
