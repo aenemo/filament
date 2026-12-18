@@ -10,7 +10,7 @@ description: Load it when the person asks to connect a tool to Filament, route a
 1. One address for every tool: `http://127.0.0.1:20300`, speaking Anthropic Messages, OpenAI Chat Completions and
    OpenAI Responses; Filament translates where the upstream speaks the other.
 2. A tool sends Filament's **inbound key** (`Authorization: Bearer <key>` or `x-api-key`), never a provider's key.
-   The key is the person's to copy (Settings › Connect other apps, or the console's Home): never print it whole.
+   The key is the person's to copy (Settings › Connect other apps, or the console's Home): print it whole only when they ask.
 3. Routes decide which upstream answers a model name: the first match, top to bottom.
 4. Backups are used only with failover on (`rules.resilience.failover`, off at first).
 5. In the console, edit routes and upstreams in **Destinations** and rules in **Settings**, then press

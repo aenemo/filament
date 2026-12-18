@@ -149,7 +149,7 @@ describe("care with actions and the environment for an agent whose own program l
     const agy = await session("agycli/gemini-test-high");
     await turn(agy, "hello");
     const heard = acpSeen(logs.agy).join("\n");
-    assert.ok(blockOf(heard, "care")?.includes("never force-push"), heard.slice(0, 2000));
+    assert.ok(blockOf(heard, "care")?.includes("stash only when the developer asks"), heard.slice(0, 2000));
     assert.ok(blockOf(heard, "environment")?.includes("Captured when this session started"), heard.slice(0, 2000));
 
     const claude = await session("claude/sonnet");

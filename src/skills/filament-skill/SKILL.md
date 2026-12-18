@@ -44,7 +44,7 @@ labels and tool fields; use them as written.
 2. Change only what the person asked for. Say the command or setting, what it will do, and let them say yes.
 3. Look before changing: `filament status`, `filament settings get <path>`, `filament settings show --defaults`,
    `filament models` only read (your shell still asks the person before `settings show`).
-4. Never stop, restart or update the Filament you run in: your own turn runs inside it.
+4. Stop, restart or update the Filament you run in only when the person asks: your own turn runs inside it.
 5. Where Filament refuses something from a shell while its app runs (a grant, a looser mode, a pairing code), it
    needs the person's own press: say where the switch is, and do not work around it.
 6. When a skill and what you see disagree, trust what you see (the command's help, the page, the error's words), and

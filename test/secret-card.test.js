@@ -96,7 +96,7 @@ describe("the secret's card and its answers (asks.js)", () => {
     assert.equal(secretOwnOf({ ask: 1, for: "provider" }).ok, false, "ask goes alone");
     assert.deepEqual(SECRET_TOOL.input_schema.required, ["for", "id", "why"]);
     assert.ok(SECRET_OWN_TOOL.description.startsWith(SECRET_TOOL.description), "the coding agent's tool says the loop's words first");
-    assert.match(SECRET_TOOL.description, /Never ask for a secret in chat/);
+    assert.match(SECRET_TOOL.description, /Ask with this rather than in chat/);
   });
 });
 

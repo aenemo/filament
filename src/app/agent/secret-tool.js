@@ -25,7 +25,7 @@ const FIELDS = Object.freeze({
 export const SECRET_TOOL = Object.freeze({
   name: SECRET,
   description:
-    "Ask the person for a secret (an API key, a token, an app's secret) on a card that keeps it where it belongs, so that you and every model never see it. Filament says on the card where it goes, and you hear only whether it was kept and works. Never ask for a secret in chat, nor have one put in a file or a command: ask with this. One card at a time. After the person's Not now, don't ask for that one again this turn.",
+    "Ask the person for a secret (an API key, a token, an app's secret) on a card that keeps it where it belongs, so that you and every model never see it. Filament says on the card where it goes, and you hear only whether it was kept and works. Ask with this rather than in chat. One card at a time. After the person's Not now, don't ask for that one again this turn.",
   input_schema: Object.freeze({ type: "object", required: ["for", "id", "why"], properties: FIELDS }),
 });
 

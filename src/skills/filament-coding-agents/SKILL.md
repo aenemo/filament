@@ -10,7 +10,8 @@ Use the `filament` command from your Environment or connection instructions.
 ## Always
 
 1. Only on request, `filament agents sign-in <id>` opens a browser or gives a command.
-2. Use hidden terminal input, `--key-stdin` or a saved provider (`--from <provider id>`). Never put keys in arguments or chat.
+2. Use hidden terminal input, `--key-stdin` or a saved provider (`--from <provider id>`): a key in arguments or chat stays in
+   shell history and the transcript.
 3. Leave **Turned off** accounts off. They keep their sign-in.
 4. Run `filament agents` first for status, accounts, running and tested versions, and updates.
 

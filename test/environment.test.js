@@ -106,7 +106,7 @@ describe("what the section says", () => {
     assert.match(t, /Captured when this session started: Friday 2026-10-02, 09:05 \(Asia\/Karachi, UTC\+05:00\)\. None of it updates/);
     assert.match(t, /- Model: brain-1, through Filament; context window 1,000,000 tokens/);
     assert.match(t, /- System: Windows 11 Pro \(10\.0\.26200, x64\); locale en-US/);
-    assert.match(t, /- Filament, the harness you run in: node bin\/filament\.js on 127\.0\.0\.1:20300\. Never stop or restart it — your own turn ends with it\.\n/, "a capture stored before its command line says none");
+    assert.match(t, /- Filament, the harness you run in: node bin\/filament\.js on 127\.0\.0\.1:20300\. Stop or restart it only when the developer asks: your own turn ends with it\.\n/, "a capture stored before its command line says none");
     const cli = environmentText(facts({ harness: { command: "node bin/filament.js", listen: "127.0.0.1:20300", cli: "node H:/f/bin/filament.js" } }));
     assert.match(cli, /your own turn ends with it\. Its command line: `node H:\/f\/bin\/filament\.js --help` — status, models, keys, coding agents, memory, settings\.\n/);
     assert.doesNotMatch(environmentText(facts()), /- Model:/, "no model, no line (the Prompts page's preview)");

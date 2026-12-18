@@ -9,7 +9,7 @@ import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startApp, fakeUpstream, anthropicReply, TEST_ENVIRONMENT } from "./helpers/app.js";
-import { systemPromptFor, PROMPT, PROMPT_VERSION } from "../src/app/agent/prompt.js";
+import { systemPromptFor, PROMPT, PROMPT_VERSION, STOP_ENDS_TURN } from "../src/app/agent/prompt.js";
 import { loopSystem } from "../src/app/agent/system.js";
 import { CONFIG_SCHEMA, FILAMENT_TRAILER } from "../src/core/schema.js";
 import { SUBAGENT_OFF } from "../src/app/agent/tools.js";
@@ -31,7 +31,7 @@ import { removeDirs } from "./helpers/wait.js";
 describe("the prompt's sections", () => {
   const ENV = "# Environment\nCaptured when this session started: …";
   test("the version: 10 gave the prompt its sections and the Environment, 11 the tools at Claude Code's level, 12 a team's lead and its workers, 13 the lead's watch, messages and corrections and the developer's answer to a worker, 14 how a lead's orders reach the work, 15 the task graph's section, 16 its sub-agents' tasks and their report, 17 a lead's graph, its workers' and its reviewers' report lines, 18 a failed graph task sent back to its last worker, 19 a saved agent's card, 23 a sub-agent the developer launched waits for their answer, 24 a lead that reads along with its workers, 25 its answer to a worker that waits for the developer's, 26 a team that briefs, checks and answers as a real team does, 27 a lead that looks when something is new, workers that ask it and plans it reviews, 28 a coding agent's third read of a worker it leads, its brief and reports whole, 29 a team that works as engineers with a senior lead: a lead that plans the whole work first, and every worker that may ask it, 30 a lead that reads what its workers say and do, never what they think, 31 a lead that may launch a brief as two or three attempts at once, 32 a model that takes no tools told why it has none (HarnessV4_Tasks E4), 33 a task's check Filament runs itself (HarnessV3-TaskGraph-v2 V2-1), 39 a saved agent that starts apart and the context window, 40 a crew's models as an order (U13-D12)", () => {
-    assert.equal(PROMPT_VERSION, 144);
+    assert.equal(PROMPT_VERSION, 145);
   });
 
   // (fails before: yes — no word on when a thread and when a sub-agent; the owner's design of 11-30, card 8)
@@ -99,9 +99,19 @@ describe("the prompt's sections", () => {
     assert.ok(!systemPromptFor({ root: "R", delegateRead: false, attended: true }).includes(PROMPT.attendedPermission));
   });
 
+  // (fails before: yes — the loop's prompt had no word that the developer's messages come first; the owner's of 12-19)
+  test("the main agent reads that the developer's messages come first, and no rule that refuses them; a sub-agent reads its task's", () => {
+    const main = systemPromptFor({ root: "R", delegateRead: false });
+    assert.ok(main.startsWith(`${PROMPT.role}\n${PROMPT.precedence}\n`));
+    assert.ok(!systemPromptFor({ root: "R", delegateRead: false, subagent: true }).includes(PROMPT.precedence));
+    for (const gone of ["Never throw away work", "never force-push", "never print, copy, log or commit keys", "Never stop or restart"])
+      assert.ok(!main.includes(gone), gone);
+    assert.match(STOP_ENDS_TURN, /only when the developer asks/);
+  });
+
   test("the overlay replaces the role and the report only", () => {
     const o = systemPromptFor({ root: "R", delegateRead: false, overlay: "You are Ada.", environment: ENV });
-    assert.ok(o.startsWith("You are Ada.\nWorking folder: R"));
+    assert.ok(o.startsWith(`You are Ada.\n${PROMPT.precedence}\nWorking folder: R`));
     assert.ok(!o.includes(PROMPT.role) && !o.includes(PROMPT.report));
     for (const part of [PROMPT.work, PROMPT.craft, PROMPT.care, PROMPT.talk, ENV]) assert.ok(o.includes(part), "the sections stay under an overlay");
   });
@@ -292,7 +302,7 @@ describe("the Environment through real loop turns", () => {
       assert.equal(created.status, 200, await created.clone().text());
       const section = envOf(await turn(shim, (await created.json()).id, "where am I?"));
       assert.ok(section.includes(`- Shell: the bash tool runs ${{ "git-bash": "Git Bash", cmd: "cmd.exe", bash: "/bin/bash", sh: "/bin/sh" }[SHELL.kind]}`), section);
-      assert.ok(section.includes(` on 127.0.0.1:${shim.port}. Never stop or restart it`), "the listener the server really bound");
+      assert.ok(section.includes(` on 127.0.0.1:${shim.port}. Stop or restart it only when`), "the listener the server really bound");
       assert.ok(section.includes(`- Working folder: ${root}`));
     } finally {
       await shim.stop();

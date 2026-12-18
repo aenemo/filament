@@ -339,10 +339,10 @@ const NAMES_LIST = Object.entries(VISUAL_NAMES)
  */
 export const lookRules = ({ where, thing, ground }) => `## The look
 Filament looks like a quiet macOS app: the system font, hairline lines, rounded corners, room to breathe, few colors, and each color meaning one thing.
-- Take every color from these names, never a fixed text or background color: the developer may be in light or dark, and the names follow (the ${where}'s \`<html>\` carries \`data-theme="light"\` or \`"dark"\`).
+- Take every color from these names rather than a fixed text or background color, unless the developer asks for one: they may be in light or dark, and the names follow (the ${where}'s \`<html>\` carries \`data-theme="light"\` or \`"dark"\`).
 ${NAMES_LIST}
 - ${ground} A box or a card is \`--surface\` with a \`--line\` border.
-- Type: \`font-family: var(--font)\`; 14 px for text, 12 px for captions and labels, never under 11 px; sentence case; figures with \`font-variant-numeric: tabular-nums\`.
+- Type: \`font-family: var(--font)\`; 14 px for text, 12 px for captions and labels, 11 px at the smallest; sentence case; figures with \`font-variant-numeric: tabular-nums\`.
 - Corners: \`--radius\` for cards, \`--radius-sm\` for controls and small boxes.
 - Color carries meaning: two or three hues in one ${thing}, a legend where they stand for something, and words beside any color that warns (\`--orange\`) or stops (\`--red\`).
 - Motion: the ${where}'s \`<html>\` carries \`data-motion\`: \`"full"\`, \`"reduced"\` or \`"off"\`, the developer's setting. Animate only under full, briefly (under half a second), and never in a loop unless they asked for one.`;

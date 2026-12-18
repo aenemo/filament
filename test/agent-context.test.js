@@ -182,7 +182,7 @@ describe("memory's blocks, lifted out of an agent's request (AC4-2)", () => {
     const text = main.standing[0].text;
     for (const line of [PROMPT.headWork, PROMPT.work, PROMPT.ambiguity, PROMPT.permission, PROMPT.steering, PROMPT.headContext, PROMPT.report]) assert.ok(text.includes(line), line.slice(0, 40));
     assert.match(text, /^<filament-context kind="work">\n# How you work\n/);
-    assert.match(text, /\nFilament, the harness you run in, keeps this session\. Never stop or restart it — your own turn ends with it\.\n# Your context window\nYour conversation is compacted as it nears its window, by your own program or by Filament as this chat is set — so work at your normal pace rather than cutting corners to save room\. After a compaction, details from earlier may survive only in summary: re-read a file rather than trust what you remember of it\.\n/);
+    assert.match(text, /\nFilament, the harness you run in, keeps this session\. Stop or restart it only when the developer asks: your own turn ends with it\.\n# Your context window\nYour conversation is compacted as it nears its window, by your own program or by Filament as this chat is set — so work at your normal pace rather than cutting corners to save room\. After a compaction, details from earlier may survive only in summary: re-read a file rather than trust what you remember of it\.\n/);
     // The loop's own lines are the same words: one source.
     assert.ok(PROMPT.context.endsWith("— so work at your normal pace rather than cutting corners to save room. After a compaction, details from earlier may survive only in summary: re-read a file rather than trust what you remember of it."));
     const part = agentContext({ format: "anthropic", body: structuredClone(body), graph: false, role: "<filament-context kind=\"role\">\nA part.\n</filament-context>", work: "part" });
@@ -256,7 +256,7 @@ describe("memory's blocks, lifted out of an agent's request (AC4-2)", () => {
     assert.deepEqual(main.standing.map((b) => b.id), ["work", "care", "threads", "commits", "environment", "instructions:project:AGENTS.md"], "care after the rules; the environment ahead of the instructions, as the loop's prompt has them");
     const care = main.standing[1].text;
     assert.equal(care, `<filament-context kind="care">\n${PROMPT.headCare}\n${PROMPT.careLook}\n${PROMPT.careAsk}\n${PROMPT.care}\n</filament-context>`, "the loop's own lines: one source");
-    assert.match(care, /never force-push/);
+    assert.match(care, /stash only when the developer asks/);
     assert.ok(!care.includes("Co-authored-by"), "Filament's co-author line is its own block");
     assert.equal(main.standing[4].text, `<filament-context kind="environment">\n${env}\n</filament-context>`);
     assert.match(String(main.standing[1].gone), /care with actions no longer stands/);

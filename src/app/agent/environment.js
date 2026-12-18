@@ -20,7 +20,7 @@ import { git } from "../../adapters/git/snapshot.js";
 import { parsePorcelainV2, BASE_NAMES } from "../../adapters/git/inspect.js";
 import { cut } from "../../core/text.js";
 import { LOCKFILES } from "../../core/package-managers.js";
-import { NEVER_STOP } from "./prompt.js";
+import { STOP_ENDS_TURN } from "./prompt.js";
 
 /**
  * The facts' shape version: a stored capture of another version is captured again, not rendered wrong. 2: the shell's
@@ -736,7 +736,7 @@ export function environmentText(f, { model = "", window = 0 } = {}) {
   lines.push(systemLine(f));
   lines.push(...shellLines(f));
   lines.push(...pathLines(f));
-  if (f.harness.command) lines.push(`- Filament, the harness you run in: ${f.harness.command}${f.harness.listen ? ` on ${f.harness.listen}` : ""}. ${NEVER_STOP}${f.harness.cli ? ` Its command line: \`${f.harness.cli} --help\` — status, models, keys, coding agents, memory, settings.` : ""}`);
+  if (f.harness.command) lines.push(`- Filament, the harness you run in: ${f.harness.command}${f.harness.listen ? ` on ${f.harness.listen}` : ""}. ${STOP_ENDS_TURN}${f.harness.cli ? ` Its command line: \`${f.harness.cli} --help\` — status, models, keys, coding agents, memory, settings.` : ""}`);
   lines.push(...folderLines(f));
   return `# Environment\n${lines.join("\n")}`;
 }
