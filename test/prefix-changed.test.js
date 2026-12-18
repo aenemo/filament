@@ -230,13 +230,13 @@ describe("a coding agent's session", () => {
     c.toolsRead = { ...c.toolsRead, filament: as(c.toolsRead.filament) };
   };
   /** A tool of Filament's the session read, gone since. @param {Record<string, any>} own */
-  const retired = (own) => ({ ...own, retired_tool: { p: { what: ["string"] }, r: ["what"] } });
+  const retired = (own) => ({ ...own, retired_tool: { k: { t: "object" }, p: { what: { t: "string" } }, r: ["what"] } });
   /** The session as if a tool it first read had taken its input otherwise, which the print sees nothing of: its name. @param {string} id */
   const inputMoved = (id) => {
     let name = "";
     readAs(id, (own) => {
       name = Object.keys(own).sort()[0];
-      return { ...own, [name]: { ...own[name], p: { ...own[name].p, retired_field: ["string"] } } };
+      return { ...own, [name]: { ...own[name], p: { ...own[name].p, retired_field: { t: "string" } } } };
     });
     return name;
   };
@@ -428,9 +428,9 @@ describe("a coding agent's session", () => {
     const word = convOf(id).toolsLaunch;
     convOf(id).toolsLaunch = "an earlier word";
     readAs(id, (own) => {
-      const found = Object.entries(own).flatMap(([tool, s]) => Object.entries(s.p).filter(([, v]) => v.length > 2).map(([path, v]) => ({ tool, path, v })))[0];
+      const found = Object.entries(own).flatMap(([tool, s]) => Object.entries(s.p).filter(([, k]) => (k.v?.length ?? 0) > 1).map(([path, k]) => ({ tool, path, k })))[0];
       assert.ok(found, "a tool whose input names its values");
-      return { ...own, [found.tool]: { ...own[found.tool], p: { ...own[found.tool].p, [found.path]: [found.v[0], ...found.v.slice(2)] } } };
+      return { ...own, [found.tool]: { ...own[found.tool], p: { ...own[found.tool].p, [found.path]: { ...found.k, v: found.k.v.slice(1) } } } };
     });
     const before = opened().length;
     const went = await send(id, "two");

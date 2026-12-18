@@ -30,7 +30,7 @@ describe("what a call made the first way relies on", () => {
     assert.equal(lost(schema({ query: base.properties.query, kind: base.properties.kind }, ["query"])), true, "a nested object removed");
     assert.equal(lost(schema({ ...base.properties, opts: { type: "object", properties: {} } }, ["query"])), true, "a nested property removed");
     assert.equal(lost(schema({ ...base.properties, query: { type: "number" } }, ["query"])), true, "retyped");
-    assert.equal(lost(schema({ ...base.properties, query: { anyOf: [{ type: "string" }, { type: "number" }] } }, ["query"])), true, "retyped as alternatives");
+    assert.equal(lost(schema({ ...base.properties, query: { anyOf: [{ type: "number" }, { type: "boolean" }] } }, ["query"])), true, "retyped as alternatives");
     assert.equal(lost(schema(base.properties, ["query", "kind"])), true, "newly required");
     assert.equal(lost(schema({ ...base.properties, limit: { type: "number" } }, ["query", "limit"])), true, "a new property, required");
     assert.equal(lost(schema({ ...base.properties, kind: { type: "string", enum: ["a"] } }, ["query"])), true, "an enum value removed");
@@ -45,17 +45,18 @@ describe("what a call made the first way relies on", () => {
     assert.equal(lost(schema({ ...base.properties, kind: { type: "string", enum: ["b", "a", "c"] } }, ["query"])), false, "an enum value added");
     assert.equal(lost(schema({ ...base.properties, kind: { type: "string" } }, ["query"])), false, "values no longer named");
     assert.equal(lost(schema(base.properties)), false, "nothing required now");
+    assert.equal(lost(schema({ ...base.properties, query: { anyOf: [{ type: "string" }, { type: "number" }] } }, ["query"])), false, "a string still taken, among alternatives");
     const alt = schema({ v: { anyOf: [{ type: "string", description: "one" }, { type: "number" }] } });
     assert.equal(callLost(callShape(alt), callShape(schema({ v: { anyOf: [{ type: "string", description: "two" }, { type: "number" }] } }))), false, "alternatives whose words moved");
   });
 
   test("an array's items are read as a property of their own", () => {
     const list = schema({ ids: { type: "array", items: { type: "string" } } });
-    assert.deepEqual(callShape(list).p, { ids: ["array"], "ids[]": ["string"] });
+    assert.deepEqual(callShape(list).p, { ids: { t: "array" }, "ids[]": { t: "string" } });
     assert.equal(callLost(callShape(list), callShape(schema({ ids: { type: "array", items: { type: "number" } } }))), true);
     // (fails before: yes — the review of a18: an array's array was read no deeper than its own type)
     const grid = (/** @type {string} */ type) => schema({ rows: { type: "array", items: { type: "array", items: { type } } } });
-    assert.deepEqual(callShape(grid("string")).p, { rows: ["array"], "rows[]": ["array"], "rows[][]": ["string"] });
+    assert.deepEqual(callShape(grid("string")).p, { rows: { t: "array" }, "rows[]": { t: "array" }, "rows[][]": { t: "string" } });
     assert.equal(callLost(callShape(grid("string")), callShape(grid("number"))), true, "the inner items retyped");
   });
 
@@ -91,10 +92,10 @@ describe("what a call made the first way relies on", () => {
   // (fails before: yes — the review of a18: what an `allOf` or a local `$ref` holds was read as no property at all)
   test("what an allOf adds and a local $ref names is read as the properties they hold", () => {
     const merged = (/** @type {Record<string, any>} */ more) => ({ type: "object", allOf: [schema({ query: { type: "string" } }, ["query"]), schema(more)] });
-    assert.deepEqual(callShape(merged({ limit: { type: "number" } })), { p: { query: ["string"], limit: ["number"] }, r: ["query"] });
+    assert.deepEqual(callShape(merged({ limit: { type: "number" } })), { k: { t: "object", c: { allOf: [{ type: "object" }, { type: "object" }] } }, p: { limit: { t: "number" }, query: { t: "string" } }, r: ["query"] });
     assert.equal(callLost(callShape(merged({ limit: { type: "number" } })), callShape(merged({}))), true, "a property an allOf added, gone");
     const reffed = (/** @type {Record<string, any>} */ props) => ({ ...schema({ where: { $ref: "#/$defs/Where" } }), $defs: { Where: schema(props) } });
-    assert.deepEqual(callShape(reffed({ path: { type: "string" } })).p, { where: ["object"], "where.path": ["string"] });
+    assert.deepEqual(callShape(reffed({ path: { type: "string" } })).p, { where: { t: "object" }, "where.path": { t: "string" } });
     assert.equal(callLost(callShape(reffed({ path: { type: "string" } })), callShape(reffed({}))), true, "a property the reference named, gone");
     assert.equal(callLost(callShape(reffed({ path: { type: "string", description: "one" } })), callShape(reffed({ path: { type: "string", description: "two" } }))), false, "its words moved");
   });
@@ -102,10 +103,73 @@ describe("what a call made the first way relies on", () => {
   // (fails before: yes — the review of a18: words were left out by key wherever they stood, a property's own name too)
   test("a property named as words are is read as a property", () => {
     const named = schema({ description: { type: "string" }, title: { type: "string" } }, ["title"]);
-    assert.deepEqual(callShape(named), { p: { description: ["string"], title: ["string"] }, r: ["title"] });
+    assert.deepEqual(callShape(named), { k: { t: "object" }, p: { description: { t: "string" }, title: { t: "string" } }, r: ["title"] });
     assert.equal(callLost(callShape(named), callShape(schema({ title: { type: "string" } }, ["title"]))), true, "the property named description, gone");
     const alt = (/** @type {Record<string, any>} */ props) => schema({ v: { anyOf: [{ type: "object", properties: props }, { type: "null" }] } });
     assert.equal(callLost(callShape(alt({ description: { type: "string" } })), callShape(alt({}))), true, "gone from an alternative");
+  });
+
+  // (fails before: yes — the P0 review of 12-18, finding 7: a bound held tighter was read as nothing, so a call made the
+  // first way failed against it)
+  test("a bound held tighter: the call may fail; one let go, loosened or the same holds", () => {
+    const one = (/** @type {any} */ v) => schema({ v });
+    const lostAs = (/** @type {any} */ was, /** @type {any} */ is) => callLost(callShape(one(was)), callShape(one(is)));
+    const str = { type: "string" };
+    assert.equal(lostAs(str, { ...str, maxLength: 10 }), true, "a bound new");
+    assert.equal(lostAs({ ...str, maxLength: 10 }, { ...str, maxLength: 5 }), true, "a lower ceiling");
+    assert.equal(lostAs({ type: "number", minimum: 0 }, { type: "number", minimum: 1 }), true, "a higher floor");
+    assert.equal(lostAs(str, { ...str, pattern: "^a" }), true, "a pattern new");
+    assert.equal(lostAs({ type: "number", multipleOf: 2 }, { type: "number", multipleOf: 4 }), true, "a multiple of more");
+    assert.equal(lostAs({ type: "array", items: str }, { type: "array", items: str, uniqueItems: true }), true, "items held unique");
+    assert.equal(callLost(callShape(base), callShape({ ...base, additionalProperties: false })), true, "no property but those named");
+    assert.equal(lostAs({ ...str, maxLength: 5 }, { ...str, maxLength: 10 }), false, "a higher ceiling");
+    assert.equal(lostAs({ ...str, maxLength: 5 }, str), false, "a bound let go");
+    assert.equal(lostAs({ type: "number", minimum: 1 }, { type: "number", minimum: 0 }), false, "a lower floor");
+    assert.equal(lostAs({ ...str, pattern: "^a" }, { ...str, pattern: "^a" }), false, "the same");
+    assert.equal(lostAs({ type: "number", multipleOf: 4 }, { type: "number", multipleOf: 2 }), false, "a multiple of less");
+    assert.equal(lostAs({ type: "array", items: str }, { type: "array", items: str, uniqueItems: false }), false, "a bound that holds to nothing");
+    assert.equal(lostAs({ ...str, maxLength: 5 }, { ...str, maxLength: 5, description: "five at most" }), false, "its words moved");
+  });
+
+  // (fails before: yes — the P0 review of 12-18, finding 7: the input's own alternatives, and an object's, were not read)
+  test("the input's own alternatives, and an object's: one removed narrows; one added, or all let go, does not", () => {
+    const [a, b] = [schema({ a: { type: "string" } }, ["a"]), schema({ b: { type: "string" } }, ["b"])];
+    const lostAs = (/** @type {any} */ was, /** @type {any} */ is) => callLost(callShape(was), callShape(is));
+    assert.equal(lostAs({ anyOf: [a, b] }, { anyOf: [a] }), true, "a form of the input gone");
+    assert.equal(lostAs({ anyOf: [a] }, { anyOf: [b, a] }), false, "one added");
+    const either = (/** @type {any[] | null} */ anyOf) => ({ ...schema({ a: { type: "string" }, b: { type: "string" } }), ...(anyOf ? { anyOf } : {}) });
+    assert.equal(lostAs(either([{ required: ["a"] }, { required: ["b"] }]), either([{ required: ["a"] }])), true, "b alone no longer enough");
+    assert.equal(lostAs(either([{ required: ["a"] }, { required: ["b"] }]), either(null)), false, "neither needed now");
+    assert.equal(lostAs(either(null), either([{ required: ["a"] }, { required: ["b"] }])), true, "one of them needed now");
+  });
+
+  // (fails before: yes — the P0 review of 12-18, finding 7: an alternative was read by the hash of its JSON as written, so
+  // the same one with its keys in another order read as one gone)
+  test("the same schema written otherwise is the same shape: its keys, alternatives and values in another order", () => {
+    const one = (/** @type {any} */ v) => schema({ v });
+    const was = one({ anyOf: [{ type: "string", maxLength: 3 }, { type: "object", properties: { x: { type: "string" } }, required: ["x"] }] });
+    const is = one({ anyOf: [{ required: ["x"], properties: { x: { type: "string" } }, type: "object" }, { maxLength: 3, type: "string" }] });
+    assert.equal(callLost(callShape(was), callShape(is)), false);
+    assert.equal(JSON.stringify(callShape(is)), JSON.stringify(callShape(was)), "byte for byte, so the tools' print does not move");
+    const values = (/** @type {any[]} */ e) => one({ enum: e });
+    assert.equal(JSON.stringify(callShape(values([{ a: 1, b: 2 }, "x"]))), JSON.stringify(callShape(values(["x", { b: 2, a: 1 }]))), "values whose keys moved");
+  });
+
+  // (fails before: yes — alternatives were one type, read against no other: a type taken among them read as retyped)
+  test("a type taken among alternatives, or alternatives as types: what was taken still is", () => {
+    const one = (/** @type {any} */ v) => schema({ v });
+    const lostAs = (/** @type {any} */ was, /** @type {any} */ is) => callLost(callShape(one(was)), callShape(one(is)));
+    const [s, n] = [{ type: "string" }, { type: "number" }];
+    assert.equal(lostAs(s, { anyOf: [s, { type: "null" }] }), false, "null taken as well");
+    assert.equal(lostAs({ anyOf: [s, n] }, { type: ["number", "string"] }), false, "the same types, named as one");
+    assert.equal(lostAs({ anyOf: [s, n] }, s), true, "a number no longer taken");
+    assert.equal(lostAs(s, { anyOf: [{ ...s, maxLength: 5 }, { type: "null" }] }), true, "a string held to five now");
+    assert.equal(lostAs({ ...s, maxLength: 5 }, { anyOf: [{ ...s, maxLength: 5 }, { type: "null" }] }), false, "held to five as it was");
+  });
+
+  // (a guard: a read kept before the input's own kind was read is no read of it)
+  test("a read kept in another form is none: the call may fail", () => {
+    assert.equal(callLost(/** @type {any} */ ({ p: { query: ["string"] }, r: ["query"] }), callShape(base)), true);
   });
 });
 

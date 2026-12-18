@@ -510,7 +510,7 @@ describe("an ACP agent (AC4-1, AC4-4, AC4-5)", () => {
     const b = new AcpBridge({ log: quiet });
     b.agentTools = withMemory;
     // What the session read of Filament's tools as it opened: memory's alone.
-    b.toolsReadFor = async () => ({ read: { filament: { filament_memory_search: { p: { query: ["string"] }, r: ["query"] } } }, unknown: [] });
+    b.toolsReadFor = async () => ({ read: { filament: { filament_memory_search: { k: { t: "object" }, p: { query: { t: "string" } }, r: ["query"] } } }, unknown: [] });
     const up = upstream("memonly", { FAKE_ACP_CLAUDE: "1", FAKE_ACP_SESSION_CAPS: "resume,close" });
     const calls = () => lines(join(dir, "memonly-calls.jsonl"));
     /** A turn of the chat, no tool of Filament's but memory's. @param {string} text @param {boolean} leftOut */

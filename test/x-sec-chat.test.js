@@ -700,7 +700,7 @@ describe("a coding agent in another machine's agents' chat", () => {
     const ag = { id: "keys", name: "keys", acp: { command, args: [FAKE_ACP_AGENT], mcpServers: [KEYS], env: { FAKE_ACP_CALLS: acpCalls, FAKE_ACP_LOG: join(dir, "acp-keeps-prompts.jsonl"), FAKE_ACP_SESSION_CAPS: "resume,close" }, cwdDefault: dir, permissions: "allow-all" } };
     const acp = new AcpBridge(/** @type {any} */ ({ log: () => {}, stateFile: join(dir, "acp-keeps.json") }));
     // What the session reads of Filament's tools is the same whatever the fence: nothing of them moves.
-    acp.toolsReadFor = async () => ({ read: { filament: { tasks: { p: {}, r: [] } } }, unknown: [] });
+    acp.toolsReadFor = async () => ({ read: { filament: { tasks: { k: { t: "object" }, p: {}, r: [] } } }, unknown: [] });
     try {
       // Filament's server given at an address, its graph's tool on either way, so the session's first read is kept.
       for (const [toolsAt, text] of /** @type {const} */ ([[THEIRS, "one"], [FULL, "two"], [THEIRS, "three"]])) await acp.run({ upstream: ag, modelId: "fake-a", conversationId: "keeps", toolsAt: { ...toolsAt, graph: true }, mcpBase: "http://127.0.0.1:9", ...asked(text) });
