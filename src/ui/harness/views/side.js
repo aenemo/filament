@@ -56,7 +56,7 @@ import { AGENTS_LABEL, AGENTS_PAGE } from "../../lib/agents-page.js";
 import { WORK_ITEM } from "../lib/agent-work.js";
 import { markFailureSeen } from "../lib/failures-seen.js";
 import {
-  ASK_START, DONE_SHOWN, NO_SESSION_YET, answerKey, cardGroups, chosen, draftOn, effortChoices, enhanceWords, exchangeKey, guestRow, isGuest, isTeamItem, launchBody, lineParts, lineStop, listSum, mayChoices,
+  ASK_START, BTW_STOPPED, DONE_SHOWN, NO_SESSION_YET, answerKey, cardGroups, chosen, draftOn, effortChoices, enhanceWords, exchangeKey, guestRow, isGuest, isTeamItem, launchBody, lineParts, lineStop, listSum, mayChoices,
   noPatchWhy, quickStarts, rowBadge, rowIcon, rowLook, seatsFoot, seatsFrom, seatsLine, seesChoices, shortcutsOf, sideBadge, sideGroups, sideRow, stateBadge, unopened, watchRows, whoTag, withTeams,
   dropOf,
 } from "../lib/side.js";
@@ -1469,7 +1469,8 @@ export function createSideView(io, o = {}) {
    * @param {string} question
    * @param {any[]} [files]  what was attached: pictures go as pictures, any other file as its text
    * @param {() => void} [show]  open the tab once, while the request is pending
-   * @returns {Promise<string | null>}  why it cannot start, or null on success
+   * @returns {Promise<string | null>}  why it cannot start or got no answer (`BTW_STOPPED` where the person stopped it),
+   *   or null on success
    */
   async function ask(c, question, files = [], show) {
     if (!c?.chainId) return NO_SESSION_YET;
@@ -1490,13 +1491,13 @@ export function createSideView(io, o = {}) {
     if (ui && chat === c) paint(c);
     try {
       const answer = await io.btw(chain, { prompt: `${question}${texts}`, ...(images.length ? { images } : {}) }, stop.signal);
-      if (stop.signal.aborted) return "Side question stopped.";
+      if (stop.signal.aborted) return BTW_STOPPED;
       if (!answer?.text?.trim()) return "No answer arrived for the side question.";
       q.answer = answer;
       q.unread = true;
       return null;
     } catch (e) {
-      if (stop.signal.aborted) return "Side question stopped.";
+      if (stop.signal.aborted) return BTW_STOPPED;
       throw e;
     } finally {
       q.stop = null;

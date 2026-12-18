@@ -61,7 +61,7 @@ import { askOpenAgain, keepSealed, planOf } from "./views/plan.js";
 import { createDecisions, dockKeys } from "./conversation/decisions.js";
 import { asksYou, carryOnWords, ownLast, sentBackWords, yourAsk } from "./lib/agent-words.js";
 import { familyName, locate, prettyModel, priceLine } from "./lib/families.js";
-import { NO_SESSION_YET, SIDE_EFFORTS, isGuest, ownGearPaths, rowIcon } from "./lib/side.js";
+import { BTW_STOPPED, NO_SESSION_YET, SIDE_EFFORTS, isGuest, ownGearPaths, rowIcon } from "./lib/side.js";
 import { craftOpenedWords, craftLineOf } from "./lib/craft.js";
 import { chatReleased, chatsToLet, keptOf, noteUnseenTurn, readSince, readsOnShow, releasesWithChat } from "./lib/release.js";
 import { pageShown, whenPageShown, stillWhileHidden } from "./lib/page-shown.js";
@@ -3424,6 +3424,7 @@ const composer = createComposer(shell.dock, {
   onSide: async ({ question, files }) => {
     try {
       const why = await views.side.ask(question, files);
+      if (why === BTW_STOPPED) return true;
       if (why) toast(why, "err");
       return !why;
     } catch (e) {

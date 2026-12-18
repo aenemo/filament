@@ -108,6 +108,8 @@ export function btwOf(text) {
 }
 /** `/btw` with nothing after it: what to type. */
 export const BTW_USAGE = "/btw needs your question after it: /btw <question>. It is asked on the side, and the main agent hears nothing of it.";
+/** A side question the person stopped: theirs to end, so nothing is said in red or given back to the box. */
+export const BTW_STOPPED = "Side question stopped.";
 /** A chat with no session yet: why nothing is asked on the side — `/btw` there, and Alt+A (AG-144). */
 export const NO_SESSION_YET = "A side question reads the session: send a first message, then ask on the side";
 /** The explicit Ask shortcut starts a Reviewer thread. */

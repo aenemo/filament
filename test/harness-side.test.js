@@ -19,7 +19,7 @@ import { commandRows, typedOf } from "../src/ui/harness/composer/slash.js";
 import { createHeldAsks } from "../src/ui/harness/lib/held-asks.js";
 import { ACT_ON_REPORT, deliveryFact, freshWords, noBoxWhy, sendChoices, sentWords } from "../src/ui/harness/lib/subagents.js";
 import { toldWords } from "../src/ui/harness/lib/agent-words.js";
-import { BTW_USAGE, answerKey, btwOf, callWords, cardGroups, chosen, DONE_SHOWN, draftOn, effortChoices, enhanceWords, GEAR_PATHS, headFigures, launchBody, limitStop, lineParts, lineStop, mayChoices, listSum, needsYou, NO_COPY_YET, noPatchWhy, ownGearPaths, rowBadge, rowIcon, rowLook, seatsFoot, seatsFrom, seatsLine, seesChoices, shortcutsOf, SIDE_EFFORTS, sideBadge, sideGroups, sideRow, watchRows, whoTag, withTeams } from "../src/ui/harness/lib/side.js";
+import { BTW_STOPPED, BTW_USAGE, answerKey, btwOf, callWords, cardGroups, chosen, DONE_SHOWN, draftOn, effortChoices, enhanceWords, GEAR_PATHS, headFigures, launchBody, limitStop, lineParts, lineStop, mayChoices, listSum, needsYou, NO_COPY_YET, noPatchWhy, ownGearPaths, rowBadge, rowIcon, rowLook, seatsFoot, seatsFrom, seatsLine, seesChoices, shortcutsOf, SIDE_EFFORTS, sideBadge, sideGroups, sideRow, watchRows, whoTag, withTeams } from "../src/ui/harness/lib/side.js";
 import { cardIcon } from "../src/ui/harness/lib/agent-cards.js";
 import { prettyModel } from "../src/ui/harness/lib/families.js";
 import { ICONS } from "../src/ui/harness/lib/icons.js";
@@ -1182,7 +1182,7 @@ describe("Side: the view", () => {
     const second = view.ask(chat, "two");
     assert.match(textOf(one(el, "sd-btw-head")), /Asking/);
     buttonSaying(el, "Stop").dispatch("click");
-    assert.equal(await second, "Side question stopped.");
+    assert.equal(await second, BTW_STOPPED);
     assert.deepEqual(pending.map((p) => [p.chain, p.body.prompt, p.signal.aborted]), [["c1", "one", false], ["c1", "two", true]]);
     assert.equal(view.pane(chat), id);
     const third = view.ask(chat, "three");
@@ -1230,8 +1230,10 @@ describe("Side: the view", () => {
     assert.ok(at > 0 && at < send.indexOf("cb.onAsk(") && at < send.indexOf("cb.onSend("), "first of the send's ways");
     assert.match(send, /if \(onSide && side != null\) \{\n      if \(!side\) return void cb\.onToast\?\.\(BTW_USAGE\);/, "with no words the draft stays, and the page says what to type");
     assert.match(send, /const c = cb\.getChat\(\);\n      if \(c\) saveDraft\(c, ""\);\n      Promise\.resolve\(onSide\(\{ question: side, files \}\)\)\.then\(\(ok\) => \{\n        if \(ok !== false\) return;\n        backInBox\(text, files, \[\], c\);/, "a launch that did not start gives the draft back to its own chat");
+    // (fails before: yes — the range read for 0.9.94: a side question the person stopped was said in red and put back in
+    // the box before the words typed since, so their next Send went on the side too)
     const app = readFileSync(new URL("../src/ui/harness/app.js", import.meta.url), "utf8");
-    assert.match(app, /onSide: async \(\{ question, files \}\) => \{\n    try \{\n      const why = await views\.side\.ask\(question, files\);\n      if \(why\) toast\(why, "err"\);\n      return !why;/);
+    assert.match(app, /onSide: async \(\{ question, files \}\) => \{\n    try \{\n      const why = await views\.side\.ask\(question, files\);\n      if \(why === BTW_STOPPED\) return true;\n      if \(why\) toast\(why, "err"\);\n      return !why;/, "a question the person stopped ends there: nothing said in red, nothing given back");
     const host = readFileSync(new URL("../src/ui/harness/views/host.js", import.meta.url), "utf8");
     assert.ok(host.includes('return side.ask(chat, question, files, () => show("side"));'), "show Stop as soon as the request begins");
   });
@@ -1720,7 +1722,7 @@ describe("Side: a tab among the session's views", () => {
     assert.match(app, /"view-side": \(\) => views\.show\("side"\),/);
     // (fails before: yes — with no session yet, Alt+A opened the Agents popover; AG-144: it says `/btw`'s sentence)
     assert.match(app, /subagent: \(\) => \(chatOf\(state\.currentId\)\?\.chainId \? views\.side\.fresh\(\) : toast\(NO_SESSION_YET\)\),/);
-    assert.match(app, /import \{ NO_SESSION_YET, SIDE_EFFORTS, isGuest, ownGearPaths, rowIcon \} from "\.\/lib\/side\.js";/);
+    assert.match(app, /import \{ BTW_STOPPED, NO_SESSION_YET, SIDE_EFFORTS, isGuest, ownGearPaths, rowIcon \} from "\.\/lib\/side\.js";/);
     assert.match(app, /\{ id: "view-side", label: "Show Agents", icon: "users",[^\n]*run: \(\) => views\.show\("side"\) \},/);
     assert.match(app, /\{ id: "side-new", label: "Ask on the side",[^\n]*shortcut: "subagent",[^\n]*run: \(\) => views\.side\.fresh\(\) \},/);
   });
