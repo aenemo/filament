@@ -2241,7 +2241,8 @@ export class MemoryService {
       // to it are out of the window's history. Only those in force (core/compaction-rows.js `activeCompactions`): a preview
       // no window adopted (door `now`) left nothing out of its window, nor did a summary a rewind took since.
       let horizon = 0;
-      for (const c of activeCompactions(this.archive.getCompactions(chainId), this.archive.rewoundOf(chainId))) {
+      const rewound = this.archive.rewoundOf(chainId);
+      for (const c of activeCompactions(this.archive.getCompactions(chainId), rewound)) {
         const stamped = c.window ? c.window === window : ["plain", "manual", "brief"].includes(c.kind) ? window === "harness" : window === chain.key;
         if (stamped && Number(c.to_turn) > horizon) horizon = Number(c.to_turn);
       }
@@ -2251,7 +2252,7 @@ export class MemoryService {
         if (sit.scan && (horizon || hidden.size)) sit.scan.copies = archive.blockCopies(chainId, window, horizon, hidden);
       };
       if (intent !== "turn") {
-        copies(new Set(this.archive.rewoundOf(chainId).map(t => t.n)));
+        copies(new Set(rewound.map(t => t.n)));
         return { ...none, intent };
       }
       // Each turn's marks alone (`turnMarks`): its window — its own stamp, else the rule — whether it is finished, a
