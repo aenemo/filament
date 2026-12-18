@@ -6033,9 +6033,11 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
 
   /**
    * A move owed, kept on the chat (`meta.moveOwed`) until its turn takes the chat or will not (`forgetMove`), so a
-   * restart goes on with it (`goOnMoves`). The notes it carries go with their words; a note with a picture is not kept,
-   * nor its pictures' bytes, and a move kept for its notes alone is not kept then: its source turn's receipt reads
-   * "uncertain" after a restart, as any note whose turn never came. Said in the log where it cannot be kept.
+   * restart goes on with it (`goOnMoves`). The message it left unanswered is kept by its turn's number alone: the
+   * archive keeps that turn whole, its pictures too, and it is read again from there. The notes it carries go with their
+   * words; a note with a picture is not kept, nor its pictures' bytes, and a move kept for its notes alone is not kept
+   * then: its source turn's receipt reads "uncertain" after a restart, as any note whose turn never came. Said in the log
+   * where it cannot be kept.
    * @param {string} chainId @param {MoveOwed} owed
    */
   function keepMove(chainId, owed) {
@@ -6044,7 +6046,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     try {
       archive().mergeMeta(chainId, { moveOwed: {
         id: owed.id, name: owed.name, side: owed.side, from: owed.from, to: owed.to, carry: owed.carry, sideModel: owed.sideModel ?? null, at: owed.at, turn: owed.turn,
-        ...(owed.attempted ? { attempted: true } : {}),
+        ...(owed.attempted ? { attempted: true } : {}), ...(owed.question ? { question: { turn: owed.question.turn } } : {}),
         ...(owed.carrying?.length && !pictures ? { carrying: owed.carrying, sourceTurn: owed.sourceTurn, sameEngine: owed.sameEngine } : {}),
       } });
     } catch (/** @type {any} */ e) {
@@ -6064,8 +6066,10 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
 
   /**
    * As Filament starts, each move a chat keeps (`keepMove`) goes on (`moveOn`), the step it would take next taken: a
-   * summary that began before the restart counts as the transfer's one. One whose chat had another turn since, or that
-   * cannot be read, is owed no more. → how many go on.
+   * summary that began before the restart counts as the transfer's one, and the message it left unanswered is read
+   * again from its turn (`openQuestion`). One whose chat had another turn since, or that cannot be read, is owed no
+   * more. What an agent's session that ran it held of that message went with the process: the turn that goes on carries
+   * it whole. → how many go on.
    */
   function goOnMoves() {
     let going = 0;
@@ -6076,11 +6080,18 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
           if (!movesOwed.has(chainId)) archive().mergeMeta(chainId, { moveOwed: undefined });
           continue;
         }
+        const n = Number(kept.question?.turn);
+        const question = kept.question ? openQuestion(archive().turnBodies(chainId, { from: n, to: n })[0]) : null;
+        if (kept.question && !question) {
+          log("warn", `sessions: session ${chainId}: the message its move left unanswered could not be read from turn ${n}: the move is owed no more`);
+          archive().mergeMeta(chainId, { moveOwed: undefined });
+          continue;
+        }
         /** @type {() => void} */
         let settle = () => {};
         const claimed = new Promise((r) => (settle = () => r(undefined)));
         /** @type {MoveOwed} */
-        const owed = { ...kept, claimed: /** @type {Promise<void>} */ (claimed), settle, fellThrough: null };
+        const owed = { ...kept, question, claimed: /** @type {Promise<void>} */ (claimed), settle, fellThrough: null };
         movesOwed.set(chainId, owed);
         going++;
         void moveOn(chainId, owed);

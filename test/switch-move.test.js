@@ -337,7 +337,8 @@ describe("a move to another engine, provider or account while the turn runs", ()
       assert.ok(Number(owed.owed.at) > 0 && Number(owed.owed.at) <= Date.now(), "since when, on the clock a holder's since is on");
       // (fails before: yes — the lead's X12 B3: kept in the process alone, a restart now lost it)
       const kept = /** @type {any} */ (shim.app.memory.archive).metaOf(id, ["moveOwed"])?.moveOwed;
-      assert.deepEqual([kept?.carry, kept?.attempted], ["side", true], "kept on the chat, its summary begun");
+      // (fails before: yes — the P0 review of 12-18, R-4: it named no question, which a restart then lost)
+      assert.deepEqual([kept?.carry, kept?.attempted, kept?.question], ["side", true, { turn: 2 }], "kept on the chat, its summary begun, the message it left unanswered named by its turn");
       // A message the person sends now waits for the turn that goes on, and meets it.
       const meanwhile = shim.api(`${at}/turns`, { method: "POST", body: { content: "and then this", stream: false } });
       await new Promise((res) => setTimeout(res, 300));

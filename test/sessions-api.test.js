@@ -4425,6 +4425,28 @@ describe("a switch Filament answers where Ask before a handoff is off (the owner
     }
   });
 
+  // (fails before: yes — the P0 review of 12-18, R-4: the move kept on the chat named no question, so after a restart the
+  // turn that went on carried neither the unanswered message nor its picture, and named no turn it came from)
+  test("a move kept with the message it left unanswered goes on as Filament starts carrying that message and its picture, read again from its turn", async () => {
+    const pipe = fakePipeline({ resultText: () => "done" });
+    const cfg = { ...config.get(), experimental: { askHandoff: false, askCompaction: true }, upstreams: [{ id: "u", type: "anthropic" }], routes: [{ match: "*", upstream: "u", upstreamModel: "{model}", enabled: true }] };
+    /** @type {any} */
+    let s = null;
+    s = createSessions({ ...deps(pipe), config: { get: () => cfg }, switchTurn: async (/** @type {string} */ chainId) => (await s.turn(chainId, { by: "switch", stream: false }, fakeReq(), new FakeRes()), { status: 200, body: {} }) });
+    const { id } = s.create({ cwd: folder, model: "agent/m" });
+    await s.turn(id, { content: "one" }, fakeReq(), new FakeRes());
+    const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    await s.turn(id, { content: [{ type: "text", text: "What does the arrow point at?" }, { type: "image", source: { type: "base64", media_type: "image/png", data } }] }, fakeReq(), new FakeRes());
+    s.patchSettings(id, { patch: { model: { name: "agent/m2" } } });
+    const side = { upstream: "u", agent: false, base: "m2", effort: null, fast: false, flex: false };
+    archive.mergeMeta(id, { moveOwed: { id: 9, name: "agent/m2", side, from: "m", to: "m2", carry: null, sideModel: null, at: Date.now(), turn: 2, question: { turn: 2 } } });
+    assert.equal(s.goOnMoves(), 1);
+    const on = await until(() => (archive.turnBodies(id).length === 3 && archive.turnBodies(id).at(-1).finished ? archive.turnBodies(id).at(-1) : null), "the move's turn ran");
+    const sent = JSON.stringify(on.user.content);
+    const { pre } = pipe.calls.at(-1);
+    assert.deepEqual([pre.by, pre.switchFrom, sent.includes("What does the arrow point at?"), sent.includes(data)], ["switch", 2, true, true], sent.slice(0, 400));
+  });
+
   // (fails before: yes — the lead's X12 B6: once the side model's summary chosen on the move's card failed, the record of
   // the turn that went on said nothing of the handoff it then left unmade)
   test("a summary chosen for a move that fails: its turn's record strikes the other summary too, with why, and no second is paid", async () => {
