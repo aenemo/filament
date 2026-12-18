@@ -6,7 +6,7 @@ import { join } from "node:path";
 import * as labels from "../src/ui/harness/lib/labels.js";
 import { bindingRefusal } from "../src/app/agent/bindings.js";
 import { requestHistory } from "../src/app/agent/request-history.js";
-import { invalidAt, plain, signed, text, ticks, use, wireChat } from "./helpers/loop-wire.js";
+import { callsOn, invalidAt, plain, signed, text, ticks, use, wireChat } from "./helpers/loop-wire.js";
 
 const refusal = (at, why = "") => ({ status: 400, json: { type: "error", error: { type: "invalid_request_error",
   message: `messages.${at}.content.0: Invalid \`signature\` in \`thinking\` block. The block is bound to a different conversation. ${why}` } } });
@@ -553,6 +553,75 @@ test("changing the folded view explains the changed stub even without a signatur
     await chat.send("four", { settingsPatch: { context: { view: { foldImages: false } } }, sendAsIs: true });
     assert.equal(parent(chat).promptRewrites, undefined);
   });
+});
+
+const onWire = wire => cfg => Object.assign(cfg.upstreams[0], { type: "openai", wireApi: wire === "responses" ? wire : "chat-completions" });
+// Each turn's first round reads, its second answers.
+const readThenAnswer = (/** @type {Record<string, unknown> | undefined} */ input = undefined) => (body, n) => n % 2 ? callsOn(body, [use("read" + n, "read", input)]) : undefined;
+const unexplainedAt = chat => ticks(chat).flatMap(r => r.promptChecks.flatMap(c => c.changes.filter(x => !x.event).map(x => x.at)));
+
+for (const wire of ["openai", "responses"]) {
+  for (const results of ["status", "pointer", "line", "dedupe-to-tail"]) test(wire + " explains the unchanged " + results + " result policy on a completed turn", () => wireChat({
+    settings: { context: { results } }, configure: onWire(wire), translated: readThenAnswer(),
+  }, async chat => {
+    if (results === "line") writeFileSync(join(chat.root, "a.txt"), "a b c d e f g h i j k l m n o p q r s t u v w x y z\n".repeat(1200));
+    await chat.send("one");
+    await chat.send("two");
+    await chat.send("three");
+    if (results === "dedupe-to-tail") {
+      const back = await chat.app.api(chat.api + "/rewind", { method: "POST", body: { turn: 2, what: "conversation" } });
+      assert.equal(back.status, 200);
+      await chat.send("after rewind");
+    }
+    const checks = ticks(chat).flatMap(r => r.promptChecks);
+    assert.ok(checks.some(c => c.changes.some(x => x.event === "results")), results);
+    assert.deepEqual(unexplainedAt(chat), []);
+  }));
+
+  test(wire + " explains a changed result policy", () => wireChat({ configure: onWire(wire), translated: readThenAnswer() }, async chat => {
+    await chat.send("one");
+    await chat.send("two");
+    for (const results of ["status", "keep", "pointer"]) {
+      const start = ticks(chat).length;
+      await chat.send(results, { settingsPatch: { context: { results } }, sendAsIs: true });
+      assert.ok(ticks(chat)[start].promptChecks[0].changes.some(c => c.event === "results"), results);
+    }
+    assert.deepEqual(unexplainedAt(chat), []);
+  }));
+
+  test(wire + " explains a changed folded view", () => {
+    const path = "a".repeat(68) + ".txt";
+    return wireChat({ configure: onWire(wire), translated: readThenAnswer({ path }) }, async chat => {
+      writeFileSync(join(chat.root, path), "alpha");
+      await chat.send("one");
+      chat.archive.mergeTurnMeta(chat.archive.getTurns(chat.id)[0].id, { compacted: { shape: "fold" } });
+      await chat.send("two");
+      const start = ticks(chat).length;
+      await chat.send("three", { settingsPatch: { context: { view: { stubChars: 60 } } }, sendAsIs: true });
+      const check = ticks(chat)[start].promptChecks[0];
+      assert.equal(check.unexplained, 0);
+      assert.deepEqual(check.changes.map(c => c.event), ["view"]);
+    });
+  });
+}
+
+test("a change to a later message of a translated expansion belongs to its draft message", () => {
+  const watch = requestHistory({ parent: {} });
+  const calls = [1, 2, 3, 4, 5].map(n => use("read" + n));
+  const draft = { messages: [{ role: "user", content: "read five" }, { role: "assistant", content: calls },
+    { role: "user", content: calls.map(c => ({ type: "tool_result", tool_use_id: c.id, content: "alpha" })) }] };
+  const send = (id, fifth) => {
+    const body = { messages: [{ role: "system", content: "s" }, { role: "user", content: "read five" },
+      { role: "assistant", content: null, tool_calls: calls.map(c => ({ id: c.id, type: "function", function: { name: c.name, arguments: "{}" } })) },
+      ...calls.map((c, i) => ({ role: "tool", tool_call_id: c.id, content: i === 4 ? fifth : "alpha" }))] };
+    const row = /** @type {any} */ ({ id, upstream: "local", upstreamModel: "test" });
+    watch.sending(draft)(row, body, "openai", JSON.stringify(body), [1, 2, 3, 8]);
+    watch.accepted(id);
+    return row.promptChecks.at(-1);
+  };
+  send("initial", "alpha");
+  watch.edited(2, "media");
+  assert.deepEqual(send("withdrawn", "[image left out]").changes.map(c => [c.at, c.event]), [["messages.7.content.0", "media"]]);
 });
 
 test("retyping a message whose second round was declined keeps the decline and its retry apart", () => wireChat({

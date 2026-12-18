@@ -639,14 +639,18 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       const superseded = prior && scope && (prior.rewind !== scope.rewind || prior.rewound !== scope.rewound)
         ? new Set(previous.superseded) : null;
       const viewChanged = scope && prior?.stubChars != null && (scope.stubChars !== prior.stubChars || scope.foldImages !== prior.foldImages);
-      const presentation = (i, a, b, j) => {
-        if (kindOf(a[j]) === "tool_result" && kindOf(b[j]) === "tool_result") {
-          if (resultsChanged || results?.has(b[j])) return "results";
+      /** How the chat shows a tool result or a fold. `result`: the stamp of the draft's tool result the changed part carries; `source`: its draft message. */
+      const presentation = (a, j, result, source) => {
+        if (result) {
+          if (resultsChanged || results?.has(result)) return "results";
           if (superseded?.has(a[j])) return "rewind";
         }
-        if (viewChanged && j > 0 && folded?.(draftIndex(i))) return "view";
+        if (viewChanged && j > 0 && folded?.(source)) return "view";
         return undefined;
       };
+      // Anthropic's own blocks say which part is a tool result.
+      const shownBlocks = (i, a, b, j, source = draftIndex(i)) =>
+        presentation(a, j, kindOf(a[j]) === "tool_result" && kindOf(b[j]) === "tool_result" ? b[j] : undefined, source);
       let prepareMs = 0;
       /** @type {(() => void) | undefined} */
       let commit;
@@ -658,8 +662,19 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
       const unkept = [];
       /** @type {InspectPrompt} */
       const inspect = (rec, body, wire, json, translated) => {
-        const sentIndex = translated ? i => translated[expanded(i)] ?? expanded(i) : anthropicIndex;
+        // Past the translation's last entry no draft message is sent: the binary search needs every index in order.
+        const sentIndex = translated ? i => translated[expanded(i)] ?? Infinity : anthropicIndex;
         const original = translated ? i => originalIndex(i, sentIndex) : draftIndex;
+        // Another format sends each of a draft message's tool results as a message of its own, ahead of the rest
+        // (translate.js): OpenAI's tool message, its words a part after the frame; Responses' function_call_output, one part.
+        const resultAt = i => {
+          const source = original(i);
+          const block = draft.messages[source]?.content?.filter?.(b => b?.type === "tool_result")[i - sentIndex(source)];
+          return block && stamp("tool_result", JSON.stringify(unmarked(block)));
+        };
+        const presented = translated
+          ? (i, a, b, j) => presentation(a, j, j > 0 || kindOf(a[0]) === "function_call_output" ? resultAt(i) : undefined, original(i))
+          : shownBlocks;
         if (mine !== generation) return;
         const start = performance.now();
         pending = null;
@@ -673,12 +688,13 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
             if (starts.at(-1)?.[0] !== scope.turn) starts.push([scope.turn, start, 0, Number(!!scope.joined)]);
             now.cuts = starts.map(([turn, at, , joined]) => [turn, at, sentIndex(at), Number(!!joined)]);
           }
-          // Rewinding the newest copy of a repeated call restores its earlier full result.
-          if (scope?.results === "dedupe-to-tail" && results?.size) now.superseded = [...results];
+          // Rewinding the newest copy of a repeated call restores its earlier full result: kept as the parts sent.
+          if (scope?.results === "dedupe-to-tail" && results?.size)
+            now.superseded = translated ? now.messages.flatMap((m, i) => results.has(resultAt(i)) ? [m.at(-1)] : []) : [...results];
           if (parent.historyGaps?.length) now.gaps = parent.historyGaps.slice();
           if (media.size) now.media = [...media];
           const split = splitAnswer(previous, now);
-          const changes = compare(previous, now, sentIndex(foldedFrom), prefixEvent || (continued ? "worker" : ""), sentIndex(turnUser), changed, dropped, original, presentation, split);
+          const changes = compare(previous, now, sentIndex(foldedFrom), prefixEvent || (continued ? "worker" : ""), sentIndex(turnUser), changed, dropped, original, presented, split);
           if (insertion) changes.push(insertion);
           // A decline after a successful tool round replaces that turn's work with a notice on the next send.
           if (prior?.turn && prior.turn !== scope?.turn && changes.some(c => !c.event) &&
@@ -738,7 +754,7 @@ export function requestHistory({ archive, chain, window = "harness", parent, wor
           const a = previous.messages[from], b = value.messages[from];
           const j = a && b && first(a, b);
           const cause = prefix && continued ? "worker" : prefix && rulesChanged(previous, { rules }) ? "rules" :
-            (a && b && presentation(from, a, b, j)) || ruleEntries(previous, { rules, effortAfter })?.(from, a, b, j);
+            (a && b && shownBlocks(from, a, b, j)) || ruleEntries(previous, { rules, effortAfter })?.(from, a, b, j);
           if (cause) dropped = new Map(dropped);
           const left = unbindThinking(messages, from, cause ? i => dropped.set(draftIndex(i), cause) : undefined);
           if (left && from >= previous.messages.length)
