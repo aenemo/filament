@@ -168,7 +168,8 @@ async function answerMemVerb(memory, { sit, prefix, verb, arg, more = "" }) {
       const [ref, view] = arg.split(/\s+/);
       if (!ref) return { text: `Usage: ${prefix} load <number or id> [chat|summary|full|compact|lineage]` };
       const ids = memory.sessionLists.get(sit.key) || [];
-      const id = /^\d+$/.test(ref) ? ids[Number(ref) - 1] : ref;
+      // A number the list showed is its row; any other ref is an id, one made of digits alone too.
+      const id = (/^\d+$/.test(ref) ? ids[Number(ref) - 1] : undefined) ?? ref;
       if (!id || !memory.archive.getChain(id) || !me.reaches(id)) return noSession(ref);
       const v = ["chat", "summary", "full", "compact", "lineage"].includes(view) ? view : "chat";
       const r = me.load(id, { view: v, budgetTokens: 6000 });

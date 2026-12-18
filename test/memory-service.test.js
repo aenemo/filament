@@ -252,6 +252,19 @@ test("a second load onto one message keeps the first: the next request sends the
   assert.equal(next.body.messages[2].content, sent, "the message's bytes are the retry's: both loads, in the order they went");
 });
 
+// (fails before: yes — the range read for 0.9.94: a ref of digits alone was read as a row of the last list, so a session
+// whose id the clock and the dice made of digits alone could not be loaded by it; the test above met one by chance)
+test("@mem load takes an id made of digits alone as that session's; a number the list showed takes its row", async () => {
+  const cwd = "C:\\filament-digit-id";
+  const s = svc.situate(req(["which session holds the release notes?"], { cwd }));
+  await svc.prepare(s, { requestId: "ld5-1" });
+  const made = svc.archive.chainForKey("digits-alone", { cwd });
+  svc.archive.db.prepare("UPDATE chains SET id = ? WHERE id = ?").run("12345678", made.id);
+  assert.match((await memoryCommand(svc, "@mem load 12345678", s)).text, /^Loaded session/);
+  assert.match((await memoryCommand(svc, "@mem sessions", s)).text, /1\. `/);
+  assert.match((await memoryCommand(svc, "@mem load 1", s)).text, /^Loaded session/);
+});
+
 // (fails before: yes — the load took the place of the block its message's words already had: on the next request the
 // earlier copy of those words went out bare, its bytes changed, the copy the load rode lost its block, and every later
 // copy of the words carried the load again)
