@@ -15,9 +15,8 @@ do: the skill **filament-machines**.
 2. By hand: the installer's one line, then `filament service install`, then a way in, then `filament pair`.
 3. A `sudo` line, an administrator's PowerShell, a password and a host key are the person's to run and answer. Say
    the line; never run one with a password in it.
-4. `filament stop`, `restart` or `update` from inside a chat of the Filament you run in ends your own turn, which runs
-   in it: each is refused (exit 5), or cuts your turn with `--force`. Run one only when the person asks. On another
-   machine, `--wait` is fine.
+4. Never run `filament stop`, `restart` or `update` from inside a chat of the Filament you run in: your own turn runs
+   in it, so each is refused (exit 5), or cuts your turn with `--force`. On another machine, `--wait` is fine.
 5. `filament service …`, `filament update …` and `filament pair` run on the machine itself (over SSH), never with
    `--machine`.
 6. `filament status`, `filament service status` and `filament update --check` only read: look before changing.

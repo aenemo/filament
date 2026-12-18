@@ -16,8 +16,8 @@ it, set up, kept running and updated: the skill **filament-servers**.
 2. Pairing makes a **device**: a code good for 5 minutes and one claim, made on the machine being reached.
 3. While the desktop app runs, Filament refuses pairing codes and loosened settings from a shell (they need the app's
    own press). Say where the switch is; never try to work around the refusal.
-4. The owner key (`owner.key`), a device token and a pairing code each let whoever holds one in: print, copy or pass
-   one on, or put it on a command line or in an environment variable, only when the person asks for that.
+4. Never print, copy or pass on the owner key (`owner.key`), a device token or a pairing code, and never put one on a
+   command line or in an environment variable.
 5. Pair, revoke, forget and sign out only when the person asked for that very thing.
 
 ## Pairing

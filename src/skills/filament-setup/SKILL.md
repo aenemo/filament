@@ -22,9 +22,8 @@ providers. Check `filament agents` and `filament models` first. A subscription a
 4. Change nothing the person did not ask for. Say the command, what it will do, and let them say yes.
 5. Read the exit code: 0 done, 1 failed, 2 typed wrong, 3 no Filament answers, 4 needs the person (a terminal, a
    browser), 5 busy (a turn runs), 6 another Filament of this data folder starts or runs, 130 stopped.
-6. `filament stop`, `restart` and `update` end your own turn, which runs inside this Filament (each is refused with
-   exit 5, or cuts your turn with `--force`), and a second Filament of this data folder is refused (exit 6). Give the
-   person the command, unless they ask you to run it.
+6. Never run `filament stop`, `restart` or `update`, and never start a second Filament: your own turn runs inside this
+   one (each is refused with exit 5, or cuts your turn with `--force`). Tell the person the command instead.
 7. While the desktop app runs, a change that lets agents do more unasked (Full access, a rule, a root folder, keys)
    is refused from a shell (403): it needs the person's press in the app. Say where the switch is.
 

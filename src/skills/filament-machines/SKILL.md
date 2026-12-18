@@ -19,8 +19,8 @@ running and updated in the skill **filament-servers**. One check run on every ma
 3. Grants are the person's: what another machine's agents may do here is switched on by their press. While the desktop
    app runs, Filament refuses pairing codes, grants and loosened settings from a shell (they need the app's own press).
    Say where the switch is; never try to work around the refusal.
-4. The owner key (`owner.key`), a device token and a pairing code each let whoever holds one in: print, copy or pass
-   one on, or put it on a command line or in an environment variable, only when the person asks for that.
+4. Never print, copy or pass on the owner key (`owner.key`), a device token or a pairing code, and never put one on a
+   command line or in an environment variable.
 5. From the command line, `filament connect` pairs it with another machine's Filament once; then any command goes
    there with `--machine <name>`: `filament status --machine Studio`.
 6. Pair, revoke, forget, grant and copy keys only when the person asked for that very thing.

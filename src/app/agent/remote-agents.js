@@ -1206,7 +1206,7 @@ export function createRemoteAgents({ machines, wait = pause, sourceSet }) {
         const paths = k.set.members.map((m) => JSON.stringify(m.prefix)).join(", ");
         const returns = back ? "Changes inside those folders come back for review together. Files outside them stay here." : "Your work stays in this copy.";
         return [runs, "This workspace holds separate Git repositories in " + paths + ". Each starts at the snapshot sent by the lead. Run Git inside each repository. " + returns,
-          "Ignored files, secret files, submodules and files over 100 MB stay on their original machine. Push from these copies only where your task says to."].join("\n");
+          "Ignored files, secret files, submodules and files over 100 MB stay on their original machine. Never push from these copies."].join("\n");
       }
       if (k) {
         const h = p.here;
