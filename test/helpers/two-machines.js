@@ -206,9 +206,9 @@ export async function startTwoMachines({ here: hereOptions = {}, there: thereOpt
 /**
  * A machine `from` keeps for its agents, as the person's desktop app keeps one: another Filament (`there`: startApp's
  * options and its machine name), `from` paired with it, an agents' device minted by that pairing's device, kept in
- * `from`'s remotes.json, sealed, and switched on by the machine's own computer. Its agent tool, background command and
- * thread tool then take machine (agent/tools.js `keepsAgentsMachine`). `from` may be any Filament: only its data folder
- * is read. `stop()` stops the machine and removes its data folder.
+ * `from`'s remotes.json, sealed, and switched on by the machine's own computer. The list beside its agent tool then
+ * names it (agent/tools.js `agentsMachines`). `from` may be any Filament: only its data folder is read. `stop()` stops
+ * the machine and removes its data folder.
  * @param {{ dataDir: string, machine?: { name: string } }} from @param {{ there?: MachineOptions, name?: string }} [o]
  *   `name`: the device `from` pairs as
  * @returns {Promise<Machine & { agents: string }>}  the machine, and its agents' device's id

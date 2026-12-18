@@ -15,7 +15,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createSubagentRegistry, SUBAGENT_NOTES } from "../src/app/agent/subagents.js";
 import { TOOL_TEXT } from "../src/app/agent/prompt.js";
-import { AGENT_TOOL, agentToolFor, coderAgentToolFor, launchKinds, workerFor } from "../src/app/agent/tools.js";
+import { AGENT_TOOL, agentToolFor, coderAgentToolFor, launchKinds, launchesNow, workerFor } from "../src/app/agent/tools.js";
+import { launchesWords } from "../src/app/agent-launch.js";
 import * as agentCards from "../src/services/agent-cards.js";
 import { CARD_MAY, OWN_WORKERS, SHIPPED_CARDS, askablesOf, createAgentCardStore, mayLower } from "../src/services/agent-cards.js";
 import { linkDependencies, TASK_REF_PREFIX } from "../src/adapters/git/worktree.js";
@@ -134,38 +135,39 @@ describe("what a session's agent launches by a word of its tool", () => {
     assert.deepEqual([registry.inPlaceOf("c1", "builder"), registry.inPlaceOf("c1", "reviewer")], ["builder-3", "reviewer"]);
   });
 
-  test("the tool lists them: its kind field takes the tags, its text lists every agent named, each with its level", () => {
-    const tool = agentToolFor(asks);
-    assert.deepEqual(tool.input_schema.properties.subagent_type.enum, ["builder", "reviewer-fast", "translator", "product"]);
+  // (a18b: the list stands beside the tool, which holds one definition whoever the session names)
+  test("the list beside the tool names them: Builder's and Reviewer's places with what each does, every agent named with its line and level", () => {
     assert.equal(
-      tool.description,
-      `${TOOL_TEXT.agent}\n\n${TOOL_TEXT.agentAsk} \`translator\` (Translator): Puts strings into German (edits in its own copy). \`product\` (Product): ${SHIPPED_CARDS.product.goodFor.replace(/[.\s]+$/, "")} (edits in its own copy).`,
+      launchesNow({ asks }, "your tools"),
+      `Who Filament's agent tool launches now (subagent_type): builder (the default): your tools under this session's permission mode. reviewer-fast: read-only; it searches and reads, never changes anything.\nSaved agents you may ask, by tag: \`translator\` (Translator): Puts strings into German (edits in its own copy). \`product\` (Product): ${SHIPPED_CARDS.product.goodFor.replace(/[.\s]+$/, "")} (edits in its own copy).`,
     );
-    assert.match(tool.input_schema.properties.subagent_type.description, /^builder \(the default\): your tools under this session's permission mode\. reviewer-fast: read-only; it searches and reads, never changes anything\. Or a saved agent's tag, to ask it as its card says\.$/);
-    assert.deepEqual(AGENT_TOOL.input_schema.properties.subagent_type.enum, ["builder", "reviewer"]);
+    assert.equal(agentToolFor(), AGENT_TOOL, "the tool itself, whoever is named");
+    assert.equal(AGENT_TOOL.input_schema.properties.subagent_type.description, TOOL_TEXT.agentKind);
+    assert.ok(!("enum" in AGENT_TOOL.input_schema.properties.subagent_type), "any tag is taken, and checked at the call");
     // (fails before: yes — the field said a copy "may run anything": the session's permission mode holds there too, as
     // for every sub-agent, since a copy keeps the project's files apart, not the machine)
-    const inCopy = agentToolFor([{ tag: "builder-dry", name: "Builder, dry", goodFor: "Tries a thing and keeps nothing", may: "copy", from: "builder" }]);
-    assert.match(inCopy.input_schema.properties.subagent_type.description, /^builder-dry \(the default\): your tools in its own copy of the project, under this session's permission mode; nothing it changes there is kept\. reviewer: read-only/);
+    const inCopy = launchesNow({ asks: [{ tag: "builder-dry", name: "Builder, dry", goodFor: "Tries a thing and keeps nothing", may: "copy", from: "builder" }] }, "your tools");
+    assert.match(inCopy, /^Who Filament's agent tool launches now \(subagent_type\): builder-dry \(the default\): your tools in its own copy of the project, under this session's permission mode; nothing it changes there is kept\. reviewer: read-only/);
   });
 
   // (fails before: yes — HarnessV4_ShippedAgents_Plan SA1: with a shipped agent's level set in place, the tool said
   // Helper edits while its launch only read)
-  test("Builder made read-only in place: the agent tool says so — the loop's and a coding agent's — and asks nobody more; as it ships, the tool is the same bytes", () => {
+  test("Builder made read-only in place: the list says so — the loop's and a coding agent's — and names nobody more; the tool holds its bytes", () => {
     const store = createAgentCardStore({ dataDir: null });
     store.update("builder", { may: "read" });
     const registry = createSubagentRegistry({ config: () => ({ agentLoop: {} }), log: () => {}, events: { publish: () => {} }, runs: null, context: /** @type {any} */ ({ card: (/** @type {string} */ tag) => store.find(tag), cards: () => store.list(), settings: () => ({ subagents: { ask: [] } }) }) });
     const places = registry.places("c1");
     assert.deepEqual([registry.asks("c1"), places.map((p) => [p.tag, p.may])], [[], [["builder", "read"]]], "a place, not an agent the session names");
-    const tool = agentToolFor([], places);
-    assert.match(tool.input_schema.properties.subagent_type.description, /^builder \(the default\): read-only; it searches and reads, never changes anything\. reviewer: read-only/);
-    assert.deepEqual([tool.input_schema.properties.subagent_type.enum, tool.description], [["builder", "reviewer"], TOOL_TEXT.agent], "nobody else listed");
-    assert.equal(agentToolFor([], places), tool, "the same place, the same tool");
+    const list = launchesNow({ places }, "your tools");
+    assert.match(list, /^Who Filament's agent tool launches now \(subagent_type\): builder \(the default\): read-only; it searches and reads, never changes anything\. reviewer: read-only/);
+    assert.doesNotMatch(list, /Saved agents/, "nobody else listed");
     const offer = registry.offer("c1");
     assert.deepEqual(offer.places?.map((p) => p.tag), ["builder"]);
-    assert.match(/** @type {any} */ (coderAgentToolFor(offer)).input_schema.properties.subagent_type.description, /^builder \(the default\): read-only/);
+    assert.match(launchesWords(offer), /\(subagent_type\): builder \(the default\): read-only/);
+    assert.equal(coderAgentToolFor(offer), coderAgentToolFor({ asks: [] }), "a coding agent's tool holds too");
     store.update("builder", { may: null });
-    assert.deepEqual([registry.places("c1"), "places" in registry.offer("c1"), agentToolFor([], registry.places("c1"))], [[], false, AGENT_TOOL], "put back: the tool itself");
+    assert.deepEqual([registry.places("c1"), "places" in registry.offer("c1")], [[], false], "put back");
+    assert.match(launchesNow({ places: registry.places("c1") }, "your tools"), /builder \(the default\): your tools under this session's permission mode/);
   });
 });
 

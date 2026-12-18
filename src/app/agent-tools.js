@@ -20,7 +20,7 @@
 // the turn, its tasks are the session's graph, and a launch goes through the door
 // its turn holds in the registry.
 import { WEIGH_REFUSAL } from "../adapters/agents/turn-bridge.js";
-import { ASK_OWN_TOOL, CODER_CHECKLIST_TOOL, CODER_TASKS_TOOL, CODER_WAIT_TOOL, ENVELOPE_MAIN_TOOL, ENVELOPE_SUB_TOOL, ENVELOPE_TOOL, FORK_REFUSALS, REPORT_TOOL, WEIGH_REFUSALS, AGENT_TOOL, checklistOf, coderAgentToolFor, keepsAgentsMachine } from "./agent/tools.js";
+import { ASK_OWN_TOOL, CODER_CHECKLIST_TOOL, CODER_TASKS_TOOL, CODER_WAIT_TOOL, ENVELOPE_MAIN_TOOL, ENVELOPE_SUB_TOOL, ENVELOPE_TOOL, FORK_REFUSALS, REPORT_TOOL, WEIGH_REFUSALS, AGENT_TOOL, checklistOf, coderAgentToolFor } from "./agent/tools.js";
 import { agentMemoryMcpTools, callAgentMemoryTool, isMemoryTool, isRecallTool, memoryToolDefs, recallToolDef } from "./memory-tools.js";
 import { recallAsync } from "./sessions/recall.js";
 import { REPORT_IN, readReport, stepsRefused } from "../core/task-graph.js";
@@ -170,8 +170,8 @@ const memoryOrdered = (defs) => [...defs].sort((a, b) => MEMORY_ORDER.indexOf(a.
  * gives them (`list`): the graph's and the checklist, the chat's recall, the language server's, the wait and the envelopes, a command
  * in the background, a reviewer's run of its task's check, the skill, memory's, a report, then the visuals, the
  * artifact, the Space, the thread and flow tools, the browser and the crafter's tool. What a coding agent's print reads (agent/prefix.js
- * `agentPrint`), so a release that changed none of them moves nothing. A launch's agent tool is the offer's, not the
- * build's.
+ * `agentPrint`), so a release that changed none of them moves nothing. A launch's agent tool is the chat's (whether it
+ * takes `machine`), not the build's.
  */
 export const buildAgentTools = () => [
   TASKS_DEF,
@@ -206,7 +206,7 @@ export const buildAgentTools = () => [
  * crafter's own tool — and the door to every other (core/mcp-door.js). Declared whole as a session opens for every
  * agent (core/tool-shape.js), each marked to load up front (`loadsWhole`); the rest of Filament's — a come-back and
  * memory's keeping among them, which a turn reaches for at its end — may go behind the door where an agent's budget
- * holds no more. Within `CORE_SHARE` of every probed budget, with a dozen saved agents, which a test holds.
+ * holds no more. Within `CORE_SHARE` of every probed budget, which a test holds.
  */
 export const CORE_TOOLS = Object.freeze([TASKS_DEF.name, CHECKLIST_DEF.name, RECALL_DEF.name, AGENT_TOOL.name, CODER_WAIT_DEF.name, ENVELOPE_DEF.name, BACKGROUND_DEF.name, RUN_CHECK_DEF.name, SKILL_DEF.name, "filament_memory_search", REPORT_DEF.name, ASK_OWN_DEF.name, CRAFT_DEF.name, MCP_DOOR]);
 /** A call to the skill tool where the chat offers none now. */
@@ -225,8 +225,7 @@ const TURN_NAMES = new Set(/** @type {string[]} */ ([AGENT_TOOL.name, CODER_WAIT
 /**
  * @param {{ memory: any, memoryToolsOn: () => boolean, graphs: () => any,
  *   turns: { get: (chainId: string | null) => import("./agent-inbox.js").AgentTurn | null },
- *   subagents: () => { offer: (chainId: string, o?: { meta?: boolean }) => import("./agent/tools.js").LaunchOffer, asks: (chainId: string, o?: { meta?: boolean }) => import("./agent/tools.js").Askable[], checkedProblem?: (chainId: string, commands: readonly string[]) => string | null, subLetter?: (id: string, input: any) => { ok: boolean, text: string, sent?: import("./agent/subagents.js").LetterSent }, checksOf?: (id: string) => string[], runCheck?: (id: string, o?: { signal?: AbortSignal | null }) => Promise<{ ok: true, text: string } | { ok: false, error: string }> } | null,
- *   machines?: import("../services/machines/index.js").Machines | null,
+ *   subagents: () => { checkedProblem?: (chainId: string, commands: readonly string[]) => string | null, subLetter?: (id: string, input: any) => { ok: boolean, text: string, sent?: import("./agent/subagents.js").LetterSent }, checksOf?: (id: string) => string[], runCheck?: (id: string, o?: { signal?: AbortSignal | null }) => Promise<{ ok: true, text: string } | { ok: false, error: string }> } | null,
  *   artifacts?: import("../services/artifacts.js").ArtifactStore | null, port?: () => number, maxBytes?: () => number,
  *   space?: SpaceDeps | null, thread?: ThreadDeps | null, flow?: FlowDeps | null,
  *   browsers?: () => ReturnType<typeof import("./browser/registry.js").createBrowsers> | null, browserOn?: (chainId: string) => boolean,
@@ -244,9 +243,7 @@ const TURN_NAMES = new Set(/** @type {string[]} */ ([AGENT_TOOL.name, CODER_WAIT
  *   (it is built after the bridges). `turns`: the sessions whose coding agent's turn holds a door into the registry now
  *   (agent-inbox.js). `subagents`: the registry, read at each call as the runner is — what a session offers its agent of Filament's sub-agents, whom it may ask, a
  *   worker's question to its lead, its word on a graph task's report's checked (TG2-D63), and a sub-agent's letter.
- *   `machines`: the machines
- *   this Filament is paired with, read at each list — where it keeps one for its agents, the agent tool takes
- *   `machine` (the remote-agents plan's s-tools), and so does background_command (c-tools). `artifacts`: the
+ *   `artifacts`: the
  *   artifacts' store (HarnessV4_Artifacts_Plan E18), with the port Filament listens on now, which an address names, and
  *   the most a folder published by its path may hold. `space`: the projects' Spaces, each chat's found by its chain.
  *   `flow`: the flows
@@ -272,7 +269,7 @@ const TURN_NAMES = new Set(/** @type {string[]} */ ([AGENT_TOOL.name, CODER_WAIT
  *   cannot be read.
  * @returns {import("../core/ports.js").AgentTools}
  */
-export function createAgentTools({ memory, memoryToolsOn, graphs, turns, subagents, machines = null, artifacts = null, port = () => 0, maxBytes = () => 0, space = null, thread = null, flow = null, browsers = () => null, browserOn = () => true, comeBackOn = null, secrets = null, commands = null, skills = null, craft = null, dismiss = null, tails = null, lsp = null, redactOf = null, metaToolsOff = null }) {
+export function createAgentTools({ memory, memoryToolsOn, graphs, turns, subagents, artifacts = null, port = () => 0, maxBytes = () => 0, space = null, thread = null, flow = null, browsers = () => null, browserOn = () => true, comeBackOn = null, secrets = null, commands = null, skills = null, craft = null, dismiss = null, tails = null, lsp = null, redactOf = null, metaToolsOff = null }) {
   const memoryOn = () => !!memory && memoryToolsOn();
   /**
    * Where a call to the Space stands, or null where the chat has none: a chat of no project (`spaceProjectOf`), or an
@@ -310,22 +307,19 @@ export function createAgentTools({ memory, memoryToolsOn, graphs, turns, subagen
     }
   };
   /**
-   * Whether this Filament keeps a machine for a call's agent: a plain chat's, never another machine's
-   * agents' chat. Its thread takes `machine` there wherever it has the thread tool (rt2a), as the loop's does; its agent
-   * tool and its background_command where it is given the agent tool (`machinesFor`). The store is read at each ask:
-   * once for a list. @param {AgentToolCtx} ctx
+   * Whether a call's agent may send work to a machine of this Filament's: a plain chat's, never another machine's
+   * agents' chat — a fact of the chat, never of what is paired now, so a pairing moves no tool (a18b); a call with none
+   * paired is refused in words. Its thread takes `machine` there wherever it has the thread tool (rt2a), as the loop's
+   * does; its agent tool and its background_command where it is given the agent tool. @param {AgentToolCtx} ctx
    */
-  const machineKept = (ctx) => !!ctx.chain && !agentsChat(ctx.chain) && keepsAgentsMachine(machines);
-  /** Whether a call's agent tool and background_command take `machine` (s-tools, c-tools). @param {AgentToolCtx} ctx */
+  const machineKept = (ctx) => !!ctx.chain && !agentsChat(ctx.chain);
+  /** Whether a call's background_command takes `machine`: where its agent is given the agent tool. @param {AgentToolCtx} ctx */
   const machinesFor = (ctx) => !!ctx.launch && machineKept(ctx);
   /**
-   * A plain chat's agent tool as its session offers it now, or null for a call given none — with `machine` where `kept`
-   * (`machinesFor`). @param {AgentToolCtx} ctx @param {boolean} kept
+   * A plain chat's agent tool, or null for a call given none — with `machine` where `kept`: one definition whoever the
+   * session names, who it launches said beside it (tools.js `launchesNow`, a18b). @param {AgentToolCtx} ctx @param {boolean} kept
    */
-  const launchTool = (ctx, kept) => {
-    const offer = ctx.launch && ctx.chain ? subagents()?.offer(ctx.chain, { meta: false }) : null;
-    return offer ? coderAgentToolFor({ ...offer, held: ctx.held === true, ...(kept ? { machines: true } : {}) }) : null;
-  };
+  const launchTool = (ctx, kept) => (ctx.launch && ctx.chain && subagents() ? coderAgentToolFor({ asks: [], machines: kept }) : null);
   /**
    * Whether a call stands where a command's end has a turn to reach: a session given the envelope tool (BG-D1), or a
    * sub-agent's, whose run hears the ends of its own and stays open until they came (h1, the owner's of 11-08).
@@ -394,9 +388,8 @@ export function createAgentTools({ memory, memoryToolsOn, graphs, turns, subagen
     memoryOn,
     list: (ctx) => {
       const threadOn = !!threadAt(ctx)?.on?.();
-      // The store read once for the list: for the agent tool's and background_command's machine, and the thread's.
-      const here = (!!ctx.launch || threadOn) && machineKept(ctx);
-      const kept = !!ctx.launch && here;
+      // `machine` on the agent tool and background_command, and the thread's.
+      const kept = machinesFor(ctx);
       const launch = launchTool(ctx, kept);
       // The order of the owner's tool plan of 11-08: the most used first, each family together, reads before writes; then
       // the rest. A client's list is fixed for its session, so the order moves no cache.
@@ -420,7 +413,7 @@ export function createAgentTools({ memory, memoryToolsOn, graphs, turns, subagen
         ...(ctx.visuals ? [VISUAL_GUIDE_DEF, SHOW_VISUAL_DEF] : []),
         ...(ctx.artifacts && artifacts ? [ARTIFACT_DEF] : []),
         ...(spaceAt(ctx)?.on?.() ? [SPACE_DEF] : []),
-        ...(threadOn ? [here ? THREAD_MACHINE_DEF : THREAD_DEF] : []),
+        ...(threadOn ? [machineKept(ctx) ? THREAD_MACHINE_DEF : THREAD_DEF] : []),
         ...(flowAt(ctx)?.on?.() ? [FLOW_DEF] : []),
         ...(ctx.browser && ctx.chain && browsers() ? [BROWSER_DEF] : []),
         ...(craftAtOf(craft, ctx.chain) ? [CRAFT_DEF] : []),

@@ -40,9 +40,9 @@ export const THREAD_TOOL = Object.freeze({
   },
 });
 /**
- * The tool where this Filament keeps a machine for its agents (agent/tools.js `keepsAgentsMachine`), as the agent tool
- * takes `machine` there: a thread started on another machine (app/remote-threads.js), refused in words where that
- * machine takes none.
+ * The tool where the chat may send work to a machine of this Filament's, as the agent tool takes `machine` there — a
+ * fact of the chat, never of what is paired now (a18b): a thread started on another machine (app/remote-threads.js),
+ * refused in words where none is paired or that machine takes none.
  */
 export const THREAD_TOOL_THERE = Object.freeze({
   ...THREAD_TOOL,

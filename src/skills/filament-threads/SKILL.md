@@ -37,7 +37,7 @@ Build, Qoder, Antigravity…) start one the same way, through Filament's tool.
 | `effort` | `model` (its model's own), `low`, `medium`, `high`, `xhigh` or `max`: the highest its model takes at or below it. Left out: this chat's effort, as a sub-agent inherits it |
 | `folder` | the whole path of the folder it works in (below) |
 | `notify` | `true`: its first finished reply comes back to you as a letter |
-| `machine` | another machine paired for Filament's agents, by its name or id: the thread runs there (below). Offered only where one is |
+| `machine` | another machine paired for Filament's agents, by its name or id: the thread runs there (below). Offered in your own chat whether or not one is paired; with none, a call that names one is refused in words that say how to pair one |
 
 Limits: 5 starts per message of the person's, 2 levels deep, a brief of 20,000 characters, a title of 120.
 

@@ -726,6 +726,6 @@ test("every tasks tool has check, its words say it, and the prompt is version 33
     assert.match(toolGuide("tasks", { coder, machines: false }) || "", /Filament runs 1-5 check commands in a copy at completion. Only passing checks finish the task/);
   }
   assert.match(/** @type {any} */ (CODER_TASKS_TOOL.input_schema.properties.tasks).items.properties.check.description, /1-5 commands Filament verifies/);
-  assert.equal(PROMPT_VERSION, 143);
+  assert.equal(PROMPT_VERSION, 144);
   assert.ok(readFileSync(new URL("../src/core/task-graph.js", import.meta.url), "utf8").includes('"checking"'));
 });

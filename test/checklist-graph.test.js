@@ -738,7 +738,7 @@ test("show, and the graph a summary brings back, say which tasks are from the ch
 // does that mean those are being done in parallel?" A spinner is a status the agent sets, and its words let it leave
 // one item doing as it took up the next, and start its own independent tasks together to work them one by one.)
 test("a spinner says work goes on: the checklist's doing is the item the agent is on, a task starts as work on it begins — another, or several, only while something works them at once; the prompt's version moved with these words", () => {
-  assert.equal(PROMPT_VERSION, 143);
+  assert.equal(PROMPT_VERSION, 144);
   const ONE = "One item doing at a time: the one you are on; another only while a sub-agent or a background command works it.";
   assert.ok(TOOL_TEXT.plan.endsWith(` ${ONE}`), TOOL_TEXT.plan);
   // A coding agent's says next that its items are tasks on its graph (version 119, c-mirror).
@@ -795,7 +795,7 @@ test("two of the agent's own tasks at work at once are said — by a start and b
 
 // (fails before: yes)
 test("the prompt: the agent's graph section says its checklist is on the graph and its plan line gives the checklist first; a prompt with no graph keeps its own; version 36 (37 since a lead's own hands, HarnessV4_Tasks decision 9; 38 since E23's model fields)", () => {
-  assert.equal(PROMPT_VERSION, 143);
+  assert.equal(PROMPT_VERSION, 144);
   const on = systemPromptFor({ root: "/p", delegateRead: false, graph: true });
   assert.ok(on.includes(PROMPT.planOnGraph));
   assert.equal(PROMPT.planOnGraph, "Before you start work that breaks into more than one step, publish a checklist with the plan tool, and update it as items finish: its items are tasks on your task graph (below), and work that branches (a step with steps of its own) goes on the graph with the tasks tool, its steps as sub-tasks under it. Only a question you answer straight, or a single step, needs neither; never do work of more than one step with neither: the developer follows the work by them, live. Do not narrate a todo list in prose.");

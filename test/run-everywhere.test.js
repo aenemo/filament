@@ -37,19 +37,19 @@ test("run-everywhere is shipped: listed among Filament's own skills, its head re
 });
 
 // (fails before: yes — no skill named these fields)
-test("every tool field the skill tells the agent to use is a field of the tool it names, as offered where a machine is kept", () => {
+test("every tool field the skill tells the agent to use is a field of the tool it names, as offered to a chat that may send work to a machine", () => {
   const body = parseSkillFile(readFileSync(FILE, "utf8")).body;
   const tools = loopToolArgs({ machines: true });
   const agent = /** @type {any} */ (tools.find((t) => t.name === "agent"));
   const bg = /** @type {any} */ (tools.find((t) => t.name === "bash_background"));
-  assert.ok(agent && bg, "the agent tool and bash_background, offered where a machine is kept");
+  assert.ok(agent && bg, "the agent tool and bash_background, offered with machine");
   for (const field of ["list_machines", "machine", "run_in_background", "subagent_type", "changes"]) {
     assert.match(body, new RegExp(`\`${field}`), `the skill names ${field}`);
     assert.ok(field in agent.input_schema.properties, `the agent tool takes ${field}`);
   }
   for (const kind of ["reviewer", "builder"]) {
     assert.match(body, new RegExp(`"${kind}"`));
-    assert.ok(AGENT_TOOL.input_schema.properties.subagent_type.enum.includes(kind), `subagent_type ${kind}`);
+    assert.match(AGENT_TOOL.input_schema.properties.subagent_type.description, new RegExp(`(^|\\W)${kind}\\W`), `subagent_type ${kind}`);
   }
   for (const field of Object.keys(COMMAND_MACHINE_FIELDS)) assert.ok(field in bg.input_schema.properties, `bash_background takes ${field}`);
   assert.match(body, /`bash_background`/);

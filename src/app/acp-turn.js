@@ -89,7 +89,7 @@ import { createLaunchTurn } from "./agent-launch.js";
 import { BACKGROUND_COMMAND, COMMANDS_HELD_MS, attendCommands, commandsStillRun } from "./agent/commands.js";
 import { createLoopHooks, describeHook, hookContext, hookEvent, hookLabel, hookRefusal, hooksFor, postToolNote, preToolRefusal, preToolRepatch, preToolRewrite, preToolUncarried, preToolUnpatched, recordHookRuns, startSaidOf, startedMeta, turnEndSaid, withheldWords } from "./agent/hooks.js";
 import { CODEX_PATCH, callRewritten, claudeCall, filamentCalls, filamentResult, hooksSeeCall, patchRewritten } from "../core/plugin-hooks.js";
-import { CODER_CHECKLIST_TOOL, CODER_TASKS_TOOL, CODER_UNPLANNED_LINE, changesWhatFailed, keepsAgentsMachine, launchKey, plainSleepSeconds, SLEEP_REFUSAL, SLEEP_REFUSAL_REASON, SLEEP_REFUSE_SECONDS, cardOffTools } from "./agent/tools.js";
+import { CODER_CHECKLIST_TOOL, CODER_TASKS_TOOL, CODER_UNPLANNED_LINE, changesWhatFailed, agentsMachines, launchKey, plainSleepSeconds, SLEEP_REFUSAL, SLEEP_REFUSAL_REASON, SLEEP_REFUSE_SECONDS, cardOffTools } from "./agent/tools.js";
 import { callsCardOff, cardOffWords } from "../core/tools-off.js";
 import { LATE_OBJECTION, objectedWords, objectionPictures } from "../core/refusal-words.js";
 import { FILAMENT, FILAMENT_HEAD, aloneSaid, carryOnPrompt, mixedPrompt, relayedWords, saidJoin, whoseStop } from "../core/relay-words.js";
@@ -730,10 +730,11 @@ export function createAcpTurn(deps) {
     const offer = mem?.sit?.composed && !host && !ownCall && memChain && registry ? registry.offer(memChain, { meta: false }) : null;
     // Whether its own sub-agent tool is held back beside Filament's (toolset.js `CLAUDE_OWN_AGENTS`) is the bridge's to
     // say as it opens the session: the agent declares the adapter that holds it as it starts, which may be after now.
-    // Where this Filament keeps a machine for its agents, its agent tool takes machine (the remote-agents plan's
-    // s-tools): read once for the turn, it is part of the offer's word, so the session takes the tool as it opens. Another
-    // machine's agents' chat takes none: what this Filament keeps there is for the person's agents.
-    const launchOffer = offer ? (!theirs && keepsAgentsMachine(deps.machines) ? { ...offer, machines: true } : offer) : null;
+    // Its agent tool takes machine wherever the chat may send work to a machine of this Filament's (the remote-agents
+    // plan's s-tools): a fact of the chat, never of what is paired now, so a pairing moves no tool (a18b) — the machines
+    // paired, read once for the turn, are named beside it (`paired`). Another machine's agents' chat takes none: what
+    // this Filament keeps there is for the person's agents.
+    const launchOffer = offer ? (!theirs ? { ...offer, machines: true, paired: agentsMachines(deps.machines) } : offer) : null;
     // A turn the session holds to reading: a /plan's and an answer it waits on, a watcher's wake that reads, a turn of
     // Filament's own while a plan waits, an orchestrator's that changes no file.
     const heldToReading = sessionMode({ config, archive: null, chain: null, sit: null, header: modeAsked }).fixed === "read-only";

@@ -40,9 +40,24 @@ const V143_CODER = new Map([
   ["With agent_id and no prompt, merge its worktree into yours.", "With agent_id and no prompt: apply the changes that sub-agent made in its own git worktree to your folder. A file changed here meanwhile is merged with its change; where changes overlap, overlap says what happens, and left out nothing is applied and the result names the files. A task graph's sub-agent's change waits for this apply, as do the tasks that need it. The call answers once the change is in, and Filament's check of your folder with it reaches you as a message."],
   ["With agent_id, record a manual merge without writing.", "With agent_id: that sub-agent's changes are already in your folder (you brought them in yourself, as after a refused apply), so they stop waiting to be applied. Nothing is written; the person sees the mark and can undo it."],
 ]);
+// Version 144 (a18b): the agent tool's kind field is a plain string and its machine sentence names no machine; who it
+// launches is said beside it. Read back as version 143 had them where the session named no saved agent.
+const V144_KIND = "builder (the default) or reviewer, or the tag of a saved agent you may ask: Filament's list of who this tool launches says what each does.";
+const V144_MACHINE = ["Where a machine is paired for Filament's agents (its list of who this tool launches names them), one can work on a copy of this project there.", "A paired machine can work on a copy of this project."];
+/** The kind field's words as version 143 had them, by whose tools a worker's are. @param {string} tools */
+const v143Kind = (tools) => `builder (the default): ${tools} under this session's permission mode. reviewer: read-only; it searches and reads, never changes anything.`;
+/** @param {any} t @returns {any} */
+function asV143Tools(t) {
+  if (t?.name !== "agent") return t;
+  const fields = t.input_schema.properties;
+  const kind = { type: "string", enum: ["builder", "reviewer"], description: v143Kind(fields.task ? "Filament's file and shell tools" : "your tools") };
+  const properties = Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, key === "subagent_type" && field.description === V144_KIND ? kind : field]));
+  return { ...t, description: t.description.split(V144_MACHINE[0]).join(V144_MACHINE[1]), input_schema: { ...t.input_schema, properties } };
+}
 /** @param {any} t @returns {any} */
 function asV142Tools(t) {
   if (Array.isArray(t)) return t.map(asV142Tools);
+  t = asV143Tools(t);
   if (t?.name !== "agent") return t;
   const { action, ...fields } = t.input_schema.properties;
   assert.deepEqual(action, {"type":"string","enum":["run","guide"],"description":"Omit to run. guide returns instructions only."});

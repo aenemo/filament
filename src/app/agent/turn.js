@@ -13,7 +13,7 @@ import { STOP_CUT_WHY, StopCut, cutByStop, runAgentTurn, unboundWords } from "./
 import { summaryIdleMs } from "../../core/summary-clock.js";
 import { withRetries } from "../../core/retry.js";
 import { QUIET_STEPS } from "../../core/quiet.js";
-import { ENVELOPE, FORK_REFUSALS, REPORT_NOT_YOURS, WEIGH_REFUSALS, cardOffTools, cardRefusals, isAllowCommand, keepsAgentsMachine, loopToolArgs, permissionMode, SUBAGENT_OFF, unansweredAs } from "./tools.js";
+import { ENVELOPE, FORK_REFUSALS, REPORT_NOT_YOURS, WEIGH_REFUSALS, cardOffTools, cardRefusals, agentsMachines, isAllowCommand, launchesNow, loopToolArgs, permissionMode, SUBAGENT_OFF, unansweredAs } from "./tools.js";
 import { SHOW_VISUAL, visualHome } from "./visuals.js";
 import { ARTIFACT, artifactsMakeHere } from "./artifacts.js";
 import { SPACE, spaceProjectOf } from "./space.js";
@@ -1177,30 +1177,31 @@ export function createAgentLoopTurn(deps) {
     // The servers that say they have resources (agent/mcp-resources.js): one tool lists and reads them, after the door.
     const resourceServers = mcpServers.flatMap((s) => (s.conn?.resources && s.conn.request ? [{ name: s.name, conn: s.conn }] : []));
     const resourcesOn = resourceServers.length > 0 && !off.includes(MCP_RESOURCES) && !off.includes("mcp");
-    // The saved agents this session's agent — or its team's lead — may ask (HarnessV4_Tasks E15 step 3): its agent
-    // tool lists the session's `subagents.ask` (`meta: false`) so switching orchestrators with custom `workers.ask`
-    // never mutates the tool schema or busts prompt cache; orchestrator-specific askable cards ride `metaContextText`
-    // and the message's `askLine` and are accepted at runtime via `saved_agent`. A sub-agent's own run asks nobody.
+    // The saved agents this session's agent — or its team's lead — may ask (HarnessV4_Tasks E15 step 3): the list of who
+    // its agent tool launches names the session's `subagents.ask` (`meta: false`); orchestrator-specific askable cards
+    // ride `metaContextText` and the message's `askLine` and are accepted at runtime via `saved_agent`. A sub-agent's
+    // own run asks nobody.
     const askChain = chainRef || sessionChain;
     const asks = registry && !host && askChain && !off.includes("agent") ? registry.asks(String(askChain), { meta: false }) : [];
     if (asks.length) (rec.changes ||= []).push(`agent: the session names ${asks.length} saved agent${asks.length === 1 ? "" : "s"} its agent may ask (subagents.ask): ${asks.map((a) => a.tag).join(", ")}`);
     // A sub-agent doing a task of the session's graph ends it with its report (G2-4), a reviewer its review (G3-3).
-    // Builder and Reviewer where what they may do is set on them (HarnessV4_ShippedAgents_Plan SA1): the agent tool says it.
+    // Builder and Reviewer where what they may do is set on them (HarnessV4_ShippedAgents_Plan SA1): the list says it.
     const places = registry && !host && askChain && !off.includes("agent") ? registry.places?.(String(askChain)) || [] : [];
     // The session's own agent carries report too while its graph is on (loopToolArgs), refused in words
     // (REPORT_NOT_YOURS): a task of its graph may start as its fork, whose tools are its own byte for byte (the owner's
     // words of 10-26).
     const carriesReport = graphOn && !host;
-    // Where this Filament keeps a machine for its agents (the remote-agents plan's s-tools), the session's own agent tool
-    // takes machine: the store is read once for the turn, as its tools are built — a Filament with none sends the tool
-    // it always sent. bash_background takes machine there too (c-tools), on its own switch, and so does thread (rt2a).
-    // Another machine's agents' chat takes none: what this Filament keeps there is for the person's agents.
-    const keepsMachine = !wordsOnly && !host && !agentsChat && (!off.includes("agent") || !off.includes("bash_background") || !off.includes(THREAD)) && keepsAgentsMachine(deps.machines);
-    if (keepsMachine && !off.includes("agent")) (rec.changes ||= []).push("agent: this Filament keeps a machine for its agents: the agent tool takes machine, list_machines and cwd");
+    // The session's own agent tool takes machine wherever it may send work to a machine of this Filament's at all (the
+    // remote-agents plan's s-tools): a fact of the session, never of what is paired now, so a pairing moves no tool
+    // (a18b) — a call with none paired is refused in words. bash_background takes machine there too (c-tools), on its
+    // own switch, and so does thread (rt2a). Another machine's agents' chat takes none: what this Filament keeps there is
+    // for the person's agents.
+    const keepsMachine = !wordsOnly && !host && !agentsChat && (!off.includes("agent") || !off.includes("bash_background") || !off.includes(THREAD));
     const commandsThere = keepsMachine && !off.includes("bash_background") ? createRemoteCommands({ machines: deps.machines ?? null }) : null;
-    if (commandsThere) (rec.changes ||= []).push("agent: this Filament keeps a machine for its agents: bash_background takes machine and cwd, and runs its command there");
-    if (keepsMachine && !off.includes(THREAD)) (rec.changes ||= []).push("agent: this Filament keeps a machine for its agents: thread takes machine, and starts its thread there");
-    const own = offered.tools({ report: !!host?.task, asks, places, browser: browserOn, craft: !!craftHere, runCheck: runCheckOffered, machines: keepsMachine });
+    const own = offered.tools({ report: !!host?.task, browser: browserOn, craft: !!craftHere, runCheck: runCheckOffered, machines: keepsMachine });
+    // Who the agent tool launches now, a section of the main agent's prompt (a18b): the saved agents, Builder's and
+    // Reviewer's levels, and the machines paired for its agents where it may send work to one — read once for the turn.
+    const launches = launchesNow({ asks, places, machines: keepsMachine && !off.includes("agent") ? agentsMachines(deps.machines) : null }, "your tools");
     // A fork (subagents.js, view `fork`) runs on the main agent's request furniture as it was sent — its system
     // prompt, tools, thinking and output ceiling — and on the messages the registry composed: every round then sends
     // the prefix the provider already caches. SUBAGENT_OFF's tools stay in its set (the bytes must not move) and are
@@ -1582,7 +1583,7 @@ export function createAgentLoopTurn(deps) {
     const metaParallel = host || forked ? false : keptMetaParallel !== null ? keptMetaParallel : parallelWriters(activeMeta);
     if (instrChain && keptMetaParallel === null) archiveOf.mergeMeta(instrChain, { metaParallel: { head: compactionHead, on: metaParallel } });
     // What the prompt is written from, kept: a switch to another model the turn takes writes it again for that model.
-    const sysInput = { cfg, doc: forked ? null : instrDoc, root, readerModel, off, web, mcp: mcpLine, host, requestSystem: sysText, environment: envSaid, model: promptModel, window: loopWindow, graph: graphOn, asks: asks.length > 0, noTools: wordsOnly, added: wordsOnly ? [] : added.folders, browser: browserOn, skillSet: forked ? null : skillsBase, hooksSaid: startSaid, instructionsKept, metaParallel };
+    const sysInput = { cfg, doc: forked ? null : instrDoc, root, readerModel, off, web, mcp: mcpLine, host, requestSystem: sysText, environment: envSaid, model: promptModel, window: loopWindow, graph: graphOn, asks: asks.length > 0, launches, noTools: wordsOnly, added: wordsOnly ? [] : added.folders, browser: browserOn, skillSet: forked ? null : skillsBase, hooksSaid: startSaid, instructionsKept, metaParallel };
     const sys = loopSystem(sysInput);
     const { skillSet, instr } = sys;
     // A $<name> in the message names a skill its agent loads with the skill tool, as it needs it (the owner's of 11-07).

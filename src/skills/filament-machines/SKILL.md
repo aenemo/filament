@@ -110,6 +110,10 @@ running and updated in the skill **filament-servers**. One check run on every ma
 
 ## Agents, commands and models on another machine
 
+A chat of yours is offered `machine` on these tools whether or not one is paired, so a pairing changes no tool mid-chat:
+Filament's list of who the agent tool launches names the machines paired now, and with none paired a call that names
+one is refused in words that say how to pair one.
+
 A Codex worker uses the receiving machine's account and history settings. Check `list_machines` before starting.
 If it warns that workers run as chats, they can appear in Codex Recents. For separate history, update Filament
 on both machines and select a model from a separate Codex profile on the receiving machine.

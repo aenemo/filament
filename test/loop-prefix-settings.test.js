@@ -7,12 +7,13 @@ import { promptChoice, warmPrefix } from "../src/app/agent/warm-prefix.js";
 import { promptEdit, writePromptSettings } from "../src/services/memory/prompt-settings.js";
 import { Archive } from "../src/services/memory/archive.js";
 import { invalidAt, ticks, wireChat } from "./helpers/loop-wire.js";
+import { sha256 } from "../src/core/hash.js";
 
 function choice(path, knob, root) {
   const sample = {
     "model.name": "brain-model", "model.thinking.keepInHistory": false, "model.meta": "reviewer", "model.window": 150000, "model.maxTokens": 8000, "model.thinking.budget": 4000,
     "loop.tools": { bash: false }, "loop.rules": [{ tool: "write", pattern: "*", verdict: "deny" }], "loop.addedFolders": [root], "loop.readerModel": "brain-reader",
-    "subagents.pool": [{ model: "brain-reader" }], "subagents.byCard": { reviewer: [{ model: "brain-reader" }] }, "subagents.ask": ["reviewer"],
+    "subagents.pool": [{ model: "brain-reader" }], "subagents.byCard": { reviewer: [{ model: "brain-reader" }] }, "subagents.ask": ["product"],
     "context.compaction.thresholdPercent": 80, "context.compaction.model": "brain-model", "memory.loads": ["README.md"], "instructions.files": ["GUIDE.md"],
     "instructions.userFiles": [join(root, "AGENTS.md")], "skills.on": [{ name: "filament-skill", enabled: false }],
     "hooks": [{ on: "pre-tool", command: "unavailable", enabled: false }], "plugins.mcp": [{ name: "sample", enabled: false }],
@@ -50,7 +51,65 @@ test("the schema names every setting that can change the tools or standing instr
     "plugins.mcp": "The sample connector is off. Both live connector loads run in loop-warm-prefix.",
     "plugins.on": "The sample plugin is off. A plugin can supply tools, instructions and skills.",
   };
-  assert.deepEqual(Object.keys(KNOBS).filter(path => KNOBS[path].prompt).sort(), [...changed, ...Object.keys(conditional)].sort());
+  // A setting a rewrite sends, whose change in a chat is held and said in a note until the next rewrite: no prompt
+  // setting (session-settings.js `prompt`). Each proves itself below — no setting stands here without both.
+  const held = {
+    "subagents.ask": "held: the launches note says it until the next rewrite",
+  };
+  assert.deepEqual(Object.keys(KNOBS).filter(path => KNOBS[path].prompt).sort(), [...changed.filter(path => !(path in held)), ...Object.keys(conditional)].sort());
+  archive.setChainSettings(id, unflatten(base));
+  archive.mergeMeta(id, { loopPrefix: { ...pin(), build: "before this build" } });
+  const settled = await chat.send("settle", { sendAsIs: true });
+  for (const path of Object.keys(held)) {
+    assert.ok(changed.includes(path) && !KNOBS[path].prompt, path + ": a rewrite sends it");
+    const r = await chat.app.api(chat.api + "/settings", { method: "PATCH", body: { patch: unflatten({ [path]: choice(path, KNOBS[path], root) }) } });
+    assert.equal(r.status, 200, path);
+    const after = await chat.send("continue", { sendAsIs: true });
+    const check = ticks(chat).at(-1).promptChecks[0];
+    assert.deepEqual([check.changes.filter(c => c.event).map(c => c.event), check.unexplained], [[], 0], path + ": no event");
+    assert.equal(JSON.stringify([after.system, after.tools]), JSON.stringify([settled.system, settled.tools]), path + ": held as sent");
+    assert.match(JSON.stringify(after.messages.at(-1)), /Who Filament's agent tool launches now \(subagent_type\)[^"]*Saved agents you may ask, by tag: `product` \(Product\)/, path + ": the note says the list");
+    archive.setChainSettings(id, unflatten(base));
+  }
+}));
+
+// (a18b, the lead's condition 4) A chat edit of the saved agents beside a real prompt setting rewrites by that setting,
+// and the rewrite carries the list as it is: no note on it follows.
+test("an edit of whom the agent may ask beside a prompt setting rewrites once, with no launches note after", () => wireChat({ strict: true }, async chat => {
+  await chat.send("start");
+  const patch = async (/** @type {any} */ p) => assert.equal((await chat.app.api(chat.api + "/settings", { method: "PATCH", body: { patch: p } })).status, 200);
+  await patch({ subagents: { ask: ["product"] }, instructions: { session: "Use the parser in the example project." } });
+  const rewritten = await chat.send("continue", { sendAsIs: true });
+  const rows = chat.app.app.usage.byId.get(ticks(chat).at(-1).agentOf).promptRewrites || [];
+  assert.deepEqual(rows.map(r => r.event), ["settings"]);
+  assert.match(JSON.stringify(rewritten.system), /Saved agents you may ask, by tag: `product` \(Product\)/, "the rewrite sends the list as it is");
+  assert.doesNotMatch(JSON.stringify(rewritten.messages.at(-1)), /Who Filament's agent tool launches now/);
+  const quiet = await chat.send("again", { sendAsIs: true });
+  assert.doesNotMatch(JSON.stringify(quiet.messages), /The descriptions above stay as sent/);
+  assert.deepEqual(chat.app.app.usage.byId.get(ticks(chat).at(-1).agentOf).promptRewrites || [], []);
+}));
+
+// (a18b, the lead's condition 5) subagents.ask left the prompt settings' digest, which so moves at the update for every
+// chat whose own settings name saved agents: that alone is no settings edit. The first turn after the update is the
+// update's one rewrite, or nothing where the bytes held; the turn after is quiet.
+test("the update that takes the saved agents out of the settings digest raises no settings rewrite", () => wireChat({ strict: true, settings: { subagents: { ask: ["product"] } } }, async chat => {
+  const { archive, id } = chat;
+  await chat.send("start");
+  const pin = () => archive.getChain(id).meta.loopPrefix;
+  // The digest as the build before took it: subagents.ask among the prompt settings (prompt-settings.js `promptChoice`).
+  const flat = flatten(archive.chainSettings(id));
+  const before = [...Object.keys(KNOBS).filter(path => KNOBS[path].prompt && path !== "loop.tools"), "subagents.ask"].sort().filter(path => path !== "model.window" && Object.hasOwn(flat, path));
+  const old = sha256(JSON.stringify(before.map(path => [path, flat[path]])));
+  assert.notEqual(old, pin().choice.settings, "the digest moved");
+  for (const bytes of ["held", "moved"]) {
+    archive.mergeMeta(id, { loopPrefix: { ...pin(), build: "before this build", choice: { ...pin().choice, settings: old }, ...(bytes === "moved" ? { sent: "before this build" } : {}) } });
+    await chat.send("after the update", { sendAsIs: true });
+    const rows = (chat.app.app.usage.byId.get(ticks(chat).at(-1).agentOf).promptRewrites || []).map(r => r.event);
+    assert.deepEqual(rows, bytes === "held" ? [] : ["update"], bytes);
+    await chat.send("quiet", { sendAsIs: true });
+    assert.deepEqual(chat.app.app.usage.byId.get(ticks(chat).at(-1).agentOf).promptRewrites || [], [], bytes + ": the turn after is quiet");
+    assert.equal(pin().choice.settings, promptChoice(archive.chainSettings(id)).settings);
+  }
 }));
 
 function pendingSettings(t, fork = false) {

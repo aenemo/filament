@@ -75,11 +75,11 @@ const others = async (w, n, spec) => {
 
 // (fails before: yes — neither tool had the field, nor either tool's text the sentence)
 test("both agent tools keep Stop beside agent_id and explain its immediate effect", () => {
-  assert.equal(PROMPT_VERSION, 143);
+  assert.equal(PROMPT_VERSION, 144);
   const loop = /** @type {any} */ (AGENT_TOOL.input_schema.properties);
   const coder = /** @type {any} */ (coderAgentToolFor({ asks: [] })).input_schema.properties;
   const machines = /** @type {any} */ (coderAgentToolFor({ asks: [], machines: true })).input_schema.properties;
-  for (const props of [loop, coder, machines, /** @type {any} */ (agentToolFor([], [], true)).input_schema.properties]) {
+  for (const props of [loop, coder, machines, /** @type {any} */ (agentToolFor(true)).input_schema.properties]) {
     assert.deepEqual(props.stop, { type: "boolean", description: STOP_WORDS });
     const keys = Object.keys(props);
     assert.equal(keys[keys.indexOf("agent_id") + 1], "stop", "after agent_id");
@@ -317,7 +317,7 @@ test("a coding agent's stop over Filament's MCP door: the call goes to its turn'
   const notes = [];
   const turn = createLaunchTurn({ registry: w.registry, door, chainId: "c1", emit: () => {}, note: (text) => notes.push(text), mailbox: () => null, signal: new AbortController().signal, stopSignal: new AbortController().signal });
   const turns = createAgentTurns();
-  const tools = createAgentTools({ memory: null, memoryToolsOn: () => false, graphs: () => ({ apply: () => ({ ok: true, text: "solo" }) }), turns, subagents: () => ({ offer: () => ({ asks: [] }), asks: () => [] }) });
+  const tools = createAgentTools({ memory: null, memoryToolsOn: () => false, graphs: () => ({ apply: () => ({ ok: true, text: "solo" }) }), turns, subagents: () => ({}) });
   const at = { chain: "c1", turn: null, graph: false, report: false, cwd: w.dir, upstream: "cli", launch: true };
   const off = turns.open("c1", turn);
   const launch = await tools.call("agent", { description: "Fix the parser", prompt: "fix parse() for an empty file", run_in_background: true }, at);

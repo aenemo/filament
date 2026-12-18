@@ -808,5 +808,5 @@ test("the card: a failed task's change the agent applied as it stood is on the a
 
 // (kept — case 13: no prompt or tool changed)
 test("the gate changes no prompt: version 33 stayed (34 came with TG2-D63, 35 with V2-3)", () => {
-  assert.equal(PROMPT_VERSION, 143);
+  assert.equal(PROMPT_VERSION, 144);
 });

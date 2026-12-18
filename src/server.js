@@ -84,7 +84,7 @@ import { BROWSER } from "./app/agent/browser-tool.js";
 import { filamentsOwn } from "./core/browser.js";
 import { ruleFor, rulesFrom } from "./app/agent/rules.js";
 import { addedFoldersOf, createAgentLoopTurn, exposedWords, folderVerdict, loopConfig, newFolderRefusal, outsideRootsWords, parseAgentModel, plainModelProblem, shareKeptOut } from "./app/agent/turn.js";
-import { judgedOutside, permissionMode } from "./app/agent/tools.js";
+import { agentsMachines, judgedOutside, permissionMode } from "./app/agent/tools.js";
 import { createLspPool } from "./adapters/lsp/pool.js";
 import { agentAccountFolder, agentKey, agentTitle } from "./core/catalogues.js";
 import { forksOf, forkHeldBack, heldBack, leftBehind, ownWorktree, readWorktree, takeBack, worktreesOf } from "./adapters/git/places.js";
@@ -984,7 +984,6 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
     graphs: () => deps.graphs ?? null,
     turns: agentTurns,
     subagents: () => deps.subagents ?? null,
-    machines,
     artifacts: artifactStore,
     port: selfPort,
     maxBytes: () => config.get().server.maxBodyBytes,
@@ -2501,6 +2500,8 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
     walled: (name) => walledProblem(config.get(), name, wallFor),
     environment: deps.environment,
     agentCards,
+    // The machines paired for Filament's agents now, which a draft's weight names as its first turn's prompt does.
+    agentsPaired: () => agentsMachines(machines),
     // A coding agent's session makes room with the agent writing Filament's summary of it (HarnessV3-ACP AC5-4).
     agentSelf: createAgentSelf({ config, destination: destinationFor }),
     agentTasks: (chainId) => agentTasks.get(chainId) || [],

@@ -216,7 +216,7 @@ describe("what the graph adds", () => {
 
   // (fails before: yes — the prompt had no graph section)
   test("with the graph, the prompt gains its section and the checklist's line names the choice; version 15, 16 since G2, 17 since G3, 18 since FailurePoints step 5, 24 since the lead reads along, 25 since it answers a worker's call, 26 since a team briefs, checks and answers as a real team does, 27 since a lead looks when something is new and reviews plans, 29 since a lead plans the whole work first and every worker of its team may ask it, 30 since a look holds no worker's thinking, 31 since a lead may launch a brief as attempts, 32 since a model that takes no tools told why it has none (HarnessV4_Tasks E4), 33 since a task's check Filament runs itself (V2-1), 36 since the agent's checklist is on its graph (V2-5), 69 since the graph is always on and its words name no switch", () => {
-    assert.equal(PROMPT_VERSION, 143);
+    assert.equal(PROMPT_VERSION, 144);
     const off = systemPromptFor({ root: "/p", delegateRead: false });
     const on = systemPromptFor({ root: "/p", delegateRead: false, graph: true });
     assert.ok(off.includes(PROMPT.plan) && !on.includes(PROMPT.plan), "the checklist's line gives way to the one that puts it on the graph");

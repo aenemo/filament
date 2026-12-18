@@ -6,9 +6,10 @@ triggers: run everywhere, every machine, all machines, each machine
 
 # One check, every machine
 
-You have other machines where this Filament keeps a device for its agents: your agent tool takes `machine`, and so
-does your background command — `bash_background` in Filament's own loop, `background_command` for Claude Code, Codex
-and Cursor. This is how to run one check on each of them at once and say plainly what passed where.
+Your agent tool takes `machine`, and so does your background command — `bash_background` in Filament's own loop,
+`background_command` for Claude Code, Codex and Cursor. Filament's list of who the agent tool launches names the
+machines paired for its agents; with none paired, `list_machines` says how to pair one: tell the person, and stop there.
+This is how to run one check on each of them at once and say plainly what passed where.
 
 ## In five lines
 

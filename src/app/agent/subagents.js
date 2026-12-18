@@ -10768,11 +10768,11 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
       const sa = subs.get(String(id || ""));
       return sa ? { on: modelWords(sa), chose: choseWords(sa) } : { on: "", chose: "" };
     },
-    /** The saved agents the session's main agent may ask: its tool lists them. */
+    /** The saved agents the session's main agent may ask: the list of who its agent tool launches names them. */
     asks: asksOf,
     /**
      * Builder and Reviewer where what they may do is set on them and the session names no other in their place
-     * (HarnessV4_ShippedAgents_Plan SA1): the agent tool says each one's level as it stands. @param {string} chainId
+     * (HarnessV4_ShippedAgents_Plan SA1): the list of who the agent tool launches says each one's level as it stands. @param {string} chainId
      * @param {{ meta?: boolean }} [o]
      */
     places: (chainId, o) => placesOf(asksOf(chainId, o), (tag) => ctx?.card?.(tag)),

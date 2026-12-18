@@ -13,7 +13,7 @@ import { THREAD_TOOL_THERE } from "../src/app/agent/thread-tool.js";
 import { ARTIFACT_GUIDE, ARTIFACT_TOOL } from "../src/app/agent/artifacts.js";
 import { BROWSER_TOOL } from "../src/app/agent/browser-tool.js";
 
-const loop = [agentToolFor([], [], true), TASKS_TOOL, ARTIFACT_TOOL, BROWSER_TOOL, THREAD_TOOL_THERE];
+const loop = [agentToolFor(true), TASKS_TOOL, ARTIFACT_TOOL, BROWSER_TOOL, THREAD_TOOL_THERE];
 const ctx = /** @type {any} */ ({ chain: "chat", cwd: tmpdir(), launch: true, graph: true, browser: true, artifacts: true, thread: true, held: true });
 const tools = createAgentTools(/** @type {any} */ ({
   memory: null, memoryToolsOn: () => false, turns: createAgentTurns(),
@@ -45,20 +45,26 @@ test("tool-guide prints the same local help, including the native and artifact v
   assert.match(await read(["bogus"], EXIT.usage), /Choose agent/);
 });
 
-test("a guide cannot turn on a disabled tool or advertise an unpaired machine", async () => {
+// (a18b) A plain chat's tool takes machine whatever is paired, so its guide says how; another machine's agents' chat
+// takes none, and its guide says nothing of machines.
+test("a guide cannot turn on a disabled tool, and speaks of machines only where the tool takes machine", async () => {
   for (const name of ["agent", "tasks", "thread", "browser"]) {
     const off = await tools.call(name, { action: "guide" }, { ...ctx, launch: false, graph: false, thread: false, browser: false });
     assert.ok(off.isError);
     assert.match(off.text, /not available/);
   }
-  const unpaired = createAgentTools(/** @type {any} */ ({
-    memory: null, memoryToolsOn: () => false, turns: createAgentTurns(), graphs: () => null,
+  const of = (/** @type {any} */ memory) => createAgentTools(/** @type {any} */ ({
+    memory, memoryToolsOn: () => false, turns: createAgentTurns(), graphs: () => null,
     subagents: () => ({ offer: () => ({ asks: [] }) }), thread: { starts: () => true, on: () => true },
   }));
+  const theirs = of({ archive: { metaOf: () => ({ agentDevice: "dev-1" }) } });
   for (const name of ["agent", "thread"]) {
-    const result = await unpaired.call(name, { action: "guide" }, ctx);
-    assert.ok(!result.isError, result.text);
-    assert.doesNotMatch(result.text, /list_machines|100 MB/);
+    const plain = await of(null).call(name, { action: "guide" }, ctx);
+    assert.ok(!plain.isError, plain.text);
+    assert.match(plain.text, /list_machines/);
+    const agents = await theirs.call(name, { action: "guide" }, ctx);
+    assert.ok(!agents.isError, agents.text);
+    assert.doesNotMatch(agents.text, /list_machines|100 MB/);
   }
 });
 

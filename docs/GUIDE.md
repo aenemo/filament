@@ -955,15 +955,18 @@ off (under Full control, with that machine's memory as its own chats have it) an
 its brief; its report joins your chat as any report does. Its model runs on
 Studio's keys and sign-ins.
 
-**The tool's fields.** Where this Filament keeps a machine for its agents, its agent tool takes `machine` (a machine
+**The tool's fields.** Your chat's agent tool takes `machine` (a machine
 paired for agents, by name or id), `cwd` (a folder there) and `list_machines` (each machine, whether it answers now,
 its system and what it may do there, what it has to work with — its CPUs and their load, memory free, its GPU, the
 coding agents signed in there, how many models answer there — and its clones of your project, each with its branch
 and whether it is clean); `list_models` with `machine` lists the models that answer there. How your agent chooses
 is in [Choosing a machine](#choosing-a-machine-and-one-check-on-every-machine). What a machine has says nothing of
 whose it is: no data folder, user, environment or account.
-Claude Code, Codex and Cursor get the same fields on Filament's agent tool. With no such machine, the tool has none of
-these fields. A call with `machine` runs as Builder or Reviewer; one that forks your chat or shows it a view (`context`), or
+Claude Code, Codex and Cursor get the same fields on Filament's agent tool. The tool is the same whether a machine is
+paired or not: the machines paired now are named in Filament's list of who the tool launches, which your agent reads
+beside it, so pairing one or letting one go never makes a chat reread its history. With none paired, a call that names
+a machine is refused in words that say how to pair one; a chat another machine's agents started takes none of these
+fields. A call with `machine` runs as Builder or Reviewer; one that forks your chat or shows it a view (`context`), or
 names a saved agent, a graph task or one of this machine's providers, is refused in words. For one command there,
 without a sub-agent, see [A command on another machine](#a-command-on-another-machine).
 
@@ -1011,9 +1014,10 @@ from a chat another machine's agents started here: commands do not hop from mach
 Studio, and so do its files: say in the task what to commit and push there. Studio keeps eight such commands running
 for this Filament at most, and writes each to its own log — who, where, what and how it ended, never its output.
 
-**The tool's fields.** Where this Filament keeps a machine for its agents, `bash_background` and `background_command`
-take `machine` (by name or id) and `cwd` (a folder there), and one sentence of their text says where such a command
-runs. With no such machine, neither tool has these fields.
+**The tool's fields.** In a chat of yours, `bash_background` and `background_command` take `machine` (by name or id)
+and `cwd` (a folder there) whether or not a machine is paired, and one sentence of their text says where such a command
+runs: a pairing changes no tool mid-chat. With none paired, a command that names one is refused in words that say how
+to pair one; a chat another machine's agents started takes none of these fields.
 
 ### Choosing a machine, and one check on every machine
 
@@ -8120,9 +8124,10 @@ another machine of yours to run it on.
   is taken back, and your agent gets a letter saying why. A thread taken back takes back what its start made too: the
   project made for its folder, where no other chat is in it, and the folders it created, while they are empty. The
   **Threads** switch in the chat's tools (`thread` in `loop.tools`) turns the tool off for one chat.
-- **On another machine.** Where a machine of yours is paired for Filament's agents and lets this one's **Agents** in
-  (Remote access), the tool also takes `machine`, and your agent can start the thread there: a chat of its own on that
-  machine, on the model it names or your chat's, where that model answers there — never another picked quietly; a
+- **On another machine.** In a chat of yours the tool also takes `machine`, paired or not; where a machine of yours is
+  paired for Filament's agents and lets this one's **Agents** in (Remote access), your agent can start the thread
+  there: a chat of its own on that machine, on the model it names or your chat's, where that model answers there —
+  never another picked quietly; a
   provider named is refused, as is a model that does not answer there, with that machine's models. It runs in your
   chat's mode as far as that machine lets this one's agents (Full access runs unasked there only where **Without
   asking** or **Full control** is on), kept to your chat's rules that refuse or ask, the commands you refused, its

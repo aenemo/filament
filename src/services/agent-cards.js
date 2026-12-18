@@ -140,7 +140,8 @@ function isMetaModelRef(m, lookup) {
 
 /**
  * The saved agents a list of tags names (a session's `subagents.ask`, HarnessV4_Tasks E15 step 3): those whose card
- * exists, in the list's order, each once — who an agent's tool lists, each with the line that says what it is good for.
+ * exists, in the list's order, each once — whom the list of who an agent's tool launches names, each with the line that
+ * says what it is good for.
  * @param {unknown} tags @param {(tag: string) => AgentCard | null | undefined} find
  * @returns {Askable[]}
  */
@@ -319,8 +320,8 @@ export const SHIPPED_CARDS = Object.freeze({
 
 /**
  * @typedef {{ tag: string, name: string, goodFor: string, may: typeof CARD_MAY[number], from: string | null, root?: string }} Askable
- *   a saved agent a session names for its agent: who an agent's tool lists, with what it may do and the card it was
- *   copied from
+ *   a saved agent a session names for its agent: named in the list of who its agent tool launches, with what it may do
+ *   and the card it was copied from
  */
 
 /** A shipped card as the store gives one. @param {string} tag @returns {AgentCard | null} */

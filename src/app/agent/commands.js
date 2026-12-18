@@ -37,8 +37,8 @@ export const BACKGROUND_COMMAND_TOOL = Object.freeze({
   },
 });
 /**
- * The tool as a plain chat's agent is offered it where this Filament keeps a machine for its agents (the remote-agents
- * plan's c-tools), as its agent tool takes machine there: machine and cwd after its own.
+ * The tool as a plain chat's agent is offered it (the remote-agents plan's c-tools), as its agent tool takes machine
+ * there whatever is paired now (a18b): machine and cwd after its own.
  */
 export const BACKGROUND_COMMAND_MACHINE_TOOL = Object.freeze({
   ...BACKGROUND_COMMAND_TOOL,

@@ -1911,7 +1911,7 @@ export const CONFIG_SCHEMA = group("Filament configuration.", {
           "array",
           [],
           "The saved agents a session's main agent may ask, by tag.",
-          "Empty: nobody. Each tag names a card in the harness's Library, where a card's tick “Your agent may use it” writes this list. The `agent` tool then lists these agents, each with the line that says what it is good for, and the agent's instructions say when to ask one. A session's own `subagents.ask` replaces the list for that session.",
+          "Empty: nobody. Each tag names a card in the harness's Library, where a card's tick “Your agent may use it” writes this list. Filament's list of who the `agent` tool launches then names them, each with the line that says what it is good for and what it may do, and the agent's instructions say when to ask one; the tool itself stays as it is, so a change reaches a running chat with its next message. A session's own `subagents.ask` replaces the list for that session.",
           { itemType: "string" },
         ),
         worktree: p(

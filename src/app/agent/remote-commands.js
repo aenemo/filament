@@ -49,8 +49,8 @@ const CWD_CHARS = 200;
 /** The machine a command names, trimmed: "" for none — it runs here. @param {any} input */
 export const onMachine = (input) => (input?.machine == null ? "" : String(input.machine).trim());
 
-/** A command on another machine where it is not offered: a sub-agent's, a team's, or a Filament with no such machine. */
-export const NOT_OFFERED_THERE = "Not run: no command runs on another machine from here — machine is offered to a chat's own agent where this Filament keeps a machine for its agents. Leave machine out to run it here.";
+/** A command on another machine where it is not offered: a sub-agent's, or a team's. */
+export const NOT_OFFERED_THERE = "Not run: no command runs on another machine from here — machine is offered to a chat's own agent alone. Leave machine out to run it here.";
 /** A command on another machine from a read-only chat: its mode is a ceiling there too. */
 export const READ_ONLY_THERE = "Not run: this chat is read-only, and runs no command on another machine either — the person may switch its mode.";
 /**

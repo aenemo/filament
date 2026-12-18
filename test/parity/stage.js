@@ -22,7 +22,7 @@ import { projectIdOf } from "../../src/core/project-id.js";
 import { EVIDENCE_HEAD } from "../../src/services/memory/brain.js";
 import { newGoal } from "../../src/services/memory/goal.js";
 import { createMachines } from "../../src/services/machines/index.js";
-import { keepsAgentsMachine } from "../../src/app/agent/tools.js";
+import { agentsMachines } from "../../src/app/agent/tools.js";
 import { FAKE_ACP_AGENT, FIXTURES, TEST_CLOCK, anthropicReply, fakeUpstream, startApp, copyFakeAcp } from "../helpers/app.js";
 import { scratchDir } from "../helpers/scratch.js";
 import { keptForAgents } from "../helpers/two-machines.js";
@@ -376,11 +376,12 @@ export async function openStage() {
   await posted("/api/plugins/install", { from: "claude/acme", name: "nudge" });
   await posted("/api/memory/remember", { text: PLANTED.memory, kind: "rule", project: projectIdOf(projDir) });
   // The machine it keeps for its agents: read by Filament at each turn, as the person's remotes.json is. A stage that
-  // kept none would hold every agent to tools that take no machine, the loop's among them, and see nothing amiss.
+  // kept none would name no machine in the list beside the agent tool, refuse every call that names one, and see
+  // nothing amiss.
   const agentsMachine = await keptForAgents({ dataDir: shim.dataDir }, { name: "Parity stage" });
-  if (!keepsAgentsMachine(createMachines({ dataDir: shim.dataDir }))) {
+  if (!agentsMachines(createMachines({ dataDir: shim.dataDir })).length) {
     await agentsMachine.stop();
-    throw new Error("the stage keeps no machine for its agents: its tools would take no machine");
+    throw new Error("the stage keeps no machine for its agents: none would be named beside the tools");
   }
   /** Where each turn the stage sent began among the native model's calls. @type {number[]} */
   const turnStarts = [];

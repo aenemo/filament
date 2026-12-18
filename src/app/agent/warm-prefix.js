@@ -39,7 +39,7 @@ export function relaidOf(archive, chain, pin) {
 const toolNames = list => new Map(list.map(t => [t.name, JSON.stringify(t)]));
 const say = names => names.slice(0, 12).join(", ") + (names.length > 12 ? " and " + (names.length - 12) + " more" : "");
 
-function difference(held, current, overlay, bindings) {
+function difference(held, current, { overlay, launches }, bindings) {
   const before = toolNames([...held.tools, ...held.memory]);
   const now = toolNames([...current.tools, ...current.memory]);
   const available = new Set(bindings.back.map(([name]) => name));
@@ -55,19 +55,9 @@ function difference(held, current, overlay, bindings) {
   if (added.some(n => n.startsWith("mcp__")) && before.has("mcp") && now.has("mcp"))
     parts.push("Use mcp to find and call new connector tools in the meantime.");
   if (edited.length) parts.push("Changed: " + say(edited));
-  if (edited.includes("agent")) {
-    const fields = list => list.find(t => t.name === "agent")?.input_schema?.properties;
-    const past = fields(held.tools), present = fields(current.tools);
-    if (!!past?.machine !== !!present?.machine)
-      parts.push(present?.machine ? "A paired machine is available for agents. Use agent with list_machines to see it." : "Paired machines are no longer available for agents.");
-    const was = past?.subagent_type;
-    const is = present?.subagent_type;
-    const removed = (was?.enum || []).filter(tag => !is?.enum?.includes(tag));
-    const available = (is?.enum || []).filter(tag => !was?.enum?.includes(tag));
-    if (removed.length) parts.push("Agents no longer available: " + say(removed));
-    if (available.length) parts.push("Agents now available: " + say(available));
-    if (is?.description && is.description !== was?.description) parts.push(is.description);
-  }
+  // Who the agent tool launches — the saved agents, Builder's and Reviewer's levels, the machines paired — moves no
+  // tool (a18b): its section above stays as sent, and this says it as it stands now.
+  if (current.rules.launches !== held.rules.launches && launches) parts.push(launches);
   if (current.rules.overlay !== held.rules.overlay)
     parts.push(overlay ? "Current operator instructions:\n" + overlay : "The operator removed the previous additional instructions.");
   if (current.rules.trailer !== held.rules.trailer)
@@ -91,7 +81,7 @@ export function warmPrefix({ archive, chain, choice: snapshot = promptChoice(arc
   const values = effective && { ...effective, "subagents.parallelize": digest(system.parallel), "model.window": digest(system.window || null) };
   const build = buildPrint();
   const context = digest([root, model, destination]);
-  const rules = { overlay: digest(system.overlay), parallel: system.parallel, trailer: system.trailer };
+  const rules = { overlay: digest(system.overlay), parallel: system.parallel, trailer: system.trailer, launches: digest(system.launches || "") };
   const current = { request: system.request, system: system.standing, tools, memory, names, rules };
   const hash = digest(current);
   const sent = sentBytes(current);
@@ -122,7 +112,7 @@ export function warmPrefix({ archive, chain, choice: snapshot = promptChoice(arc
       } else {
         selected = held;
         bindings = namesBack({ sent: Object.keys(held.names), names: held.names, tools: connectors, door: held.tools.some(t => t.name === "mcp") });
-        if (tell && told !== hash) note = difference(held, current, system.overlay, bindings);
+        if (tell && told !== hash) note = difference(held, current, system, bindings);
       }
     } else {
       event = "prefix missing";

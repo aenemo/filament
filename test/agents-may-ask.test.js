@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSubagentRegistry } from "../src/app/agent/subagents.js";
 import { PROMPT, PROMPT_VERSION, TOOL_TEXT, systemPromptFor } from "../src/app/agent/prompt.js";
-import { AGENT_TOOL, SUBAGENT_OFF, agentToolFor, coderAgentToolFor, loopToolArgs, toolSetFor } from "../src/app/agent/tools.js";
+import { AGENT_TOOL, SUBAGENT_OFF, agentToolFor, coderAgentToolFor, launchesNow, loopToolArgs, toolSetFor } from "../src/app/agent/tools.js";
 import { askablesOf, createAgentCardStore } from "../src/services/agent-cards.js";
 import { askLine, isAskLine, withoutAskLine } from "../src/core/messages.js";
 import { foldedTranscript, messagesTranscript, turnTranscript } from "../src/app/sessions/compaction.js";
@@ -52,45 +52,44 @@ const textOf = (m) => (typeof m?.content === "string" ? m.content : (m?.content 
 // ---------------------------------------------------------------------------------------------------
 
 // (fails before: yes — there was one agent tool: no list of whom to ask, and no kind beside the tool's own two)
+// Version 144 (a18b, the lead's ruling 3 of 12-18): the list stands beside the tool, never in it, so a saved agent named
+// or edited moves no tool's bytes.
 describe("the agent tool of a session that names agents", () => {
   // (fails before: yes — OA1 case 4: the list said nothing of what each may do, and a worker's tag was listed apart)
-  test("lists each with its line and its level, takes their tags as kinds, and is one frozen tool per list", () => {
-    assert.equal(agentToolFor([]), AGENT_TOOL, "nobody named: the tool itself, byte for byte");
-    const tool = agentToolFor(ASKS);
-    assert.equal(agentToolFor(ASKS.map((a) => ({ ...a }))), tool, "the same list sends the same tool");
-    assert.ok(Object.isFrozen(tool));
-    assert.equal(tool.name, "agent");
-    assert.equal(tool.description, `${TOOL_TEXT.agent}\n\n${TOOL_TEXT.agentAsk} \`pm\` (PM): Scope, priority and what to leave out (edits in its own copy). \`designer\` (Designer): How it reads and feels (reads only).`);
-    assert.deepEqual(tool.input_schema.properties.subagent_type.enum, ["builder", "reviewer", "pm", "designer"]);
-    assert.match(tool.input_schema.properties.subagent_type.description, / Or a saved agent's tag, to ask it as its card says\.$/);
-    assert.deepEqual(AGENT_TOOL.input_schema.properties.subagent_type.enum, ["builder", "reviewer"], "the tool itself is untouched");
-    assert.notEqual(agentToolFor([ASKS[0]]), tool, "another list is another tool");
-    assert.notEqual(agentToolFor([ASKS[1], ASKS[0]]), tool, "and so is another order");
+  test("the list beside it names each with its line and its level; the tool is one, its kind field any tag", () => {
+    assert.equal(agentToolFor(), AGENT_TOOL, "the tool itself, byte for byte");
+    assert.equal(
+      launchesNow({ asks: ASKS }, "your tools").split("\n")[1],
+      "Saved agents you may ask, by tag: `pm` (PM): Scope, priority and what to leave out (edits in its own copy). `designer` (Designer): How it reads and feels (reads only).",
+    );
+    assert.equal(AGENT_TOOL.input_schema.properties.subagent_type.description, TOOL_TEXT.agentKind);
+    assert.ok(!("enum" in AGENT_TOOL.input_schema.properties.subagent_type), "a tag is checked at the call");
+    assert.ok(!JSON.stringify(AGENT_TOOL).includes("`pm`"));
+    assert.notEqual(launchesNow({ asks: [ASKS[0]] }, "your tools"), launchesNow({ asks: ASKS }, "your tools"), "another list is said anew");
+    assert.equal(launchesNow({}, "your tools").split("\n").length, 1, "nobody named: Builder's and Reviewer's line alone");
   });
 
-  test("the session's set carries it in the agent tool's place; a session that switched the tool off carries neither", () => {
-    const set = toolSetFor({ delegateRead: false, asks: ASKS });
-    assert.equal(set, toolSetFor({ delegateRead: false, asks: [...ASKS] }), "one frozen set per list");
-    assert.equal(set.find((t) => t.name === "agent"), agentToolFor(ASKS));
+  test("the session's set holds the tool whoever it names; a session that switched the tool off carries none", () => {
     const plain = toolSetFor({ delegateRead: false });
     assert.equal(plain.find((t) => t.name === "agent"), AGENT_TOOL);
-    assert.deepEqual(set.map((t) => t.name), plain.map((t) => t.name), "nothing else moves");
-    assert.equal(toolSetFor({ delegateRead: false, disabled: ["agent"], asks: ASKS }).some((t) => t.name === "agent"), false);
-    assert.equal(loopToolArgs({ asks: ASKS }).find((t) => t.name === "agent"), agentToolFor(ASKS));
+    assert.equal(toolSetFor({ delegateRead: false, disabled: ["agent"] }).some((t) => t.name === "agent"), false);
     assert.equal(loopToolArgs({}).find((t) => t.name === "agent"), AGENT_TOOL);
   });
-
 });
 
 // (fails before: yes — the instructions said nothing of asking, of the count, or of when not to split work)
 describe("the instructions", () => {
   const base = { root: "R", delegateRead: false };
   test("say when to ask only where agents are named, the agent tool is on, and the run is the session's own agent", () => {
-    assert.equal(PROMPT_VERSION, 143);
+    assert.equal(PROMPT_VERSION, 144);
     const named = systemPromptFor({ ...base, asks: true });
     // (the owner's of 11-14: while Parallelize tasks is off, the line on the person's card stands between them)
     assert.ok(named.includes(`${PROMPT.agent}\n${PROMPT.agentRecipes}\n${PROMPT.parallelOff}\n${PROMPT.agentAsk}`), "what an answer is worth: after the agent tool's own line, its three recipes and the hold");
     assert.ok(systemPromptFor({ ...base, asks: true, parallel: true }).includes(`${PROMPT.agent}\n${PROMPT.agentRecipes}\n${PROMPT.agentAsk}`), "on: right after the three recipes");
+    // (a18b) Who the tool launches now stands between the hold and what an answer is worth.
+    const launches = launchesNow({ asks: ASKS }, "your tools");
+    assert.ok(systemPromptFor({ ...base, asks: true, launches }).includes(`${PROMPT.parallelOff}\n${launches}\n${PROMPT.agentAsk}`));
+    for (const o of [{ toolsOff: ["agent"] }, { toolsOff: SUBAGENT_OFF, subagent: true }]) assert.ok(!systemPromptFor({ ...base, launches, ...o }).includes(launches), "no tool, or a sub-agent: no list");
     for (const words of [PROMPT.agentAsk, PROMPT.askFirst]) {
       assert.ok(!systemPromptFor(base).includes(words), "nobody named: not a word of it");
       assert.ok(!systemPromptFor({ ...base, asks: true, toolsOff: ["agent"] }).includes(words), "no tool, no line");
@@ -121,14 +120,14 @@ describe("the instructions", () => {
     const named = systemPromptFor({ ...base, asks: true });
     assert.ok(named.includes(`${PROMPT.ambiguity}\n- ${PROMPT.askFirst}\n\n${PROMPT.headTools}`), "the last rule under How you work");
     assert.ok(named.indexOf(PROMPT.askFirst) < named.indexOf(PROMPT.agent), "before any tool's line");
-    assert.match(PROMPT.askFirst, /^The developer named saved agents for you to consult; the agent tool lists them\./);
+    assert.match(PROMPT.askFirst, /^The developer named saved agents for you to consult; Filament's list of who the agent tool launches names them\./);
     assert.match(PROMPT.askFirst, /When you are choosing between ways that could both be right and the files cannot tell you which/);
     assert.match(PROMPT.askFirst, /ask the agent whose line fits before you pick, whether you will then decide yourself or put the choice to the developer\. Not for what you can check by reading\.$/);
   });
 
   test("say what an answer is worth, that the developer may overrule it, the count on every result, and when not to split", () => {
     // (fails before: yes — OA1: an agent asked "gives its view and changes nothing")
-    assert.match(PROMPT.agentAsk, /^A saved agent you ask sees of this session only what its card says — by default nothing, so that its view is its own — and does what its card's level allows, as the agent tool names it: it reads only, runs things in its own copy and keeps nothing, or edits in its own copy, where what it changed waits to be applied\./);
+    assert.match(PROMPT.agentAsk, /^A saved agent you ask sees of this session only what its card says — by default nothing, so that its view is its own — and does what its card's level allows, as Filament's list names it: it reads only, runs things in its own copy and keeps nothing, or edits in its own copy, where what it changed waits to be applied\./);
     assert.match(PROMPT.agentAsk, /It prepares a decision; it does not stand in for the developer's yes/);
     assert.match(PROMPT.agentAsk, /may overrule it: their words then reach you as a message and stand over the advice\.$/);
     assert.match(PROMPT.agent, /Do not split what is quicker done here: a change inside one file, a small fix, or a job whose sub-agent would need this whole conversation to do it\./);
@@ -339,9 +338,8 @@ describe("the agent asks a saved agent the developer's message names in plain wo
   test("the tool takes it by name or tag in one field of its own, the same bytes in every session", () => {
     const field = { type: "string", description: TOOL_TEXT.agentSaved };
     assert.deepEqual(AGENT_TOOL.input_schema.properties.saved_agent, field);
-    assert.equal(agentToolFor(ASKS).input_schema.properties.saved_agent, AGENT_TOOL.input_schema.properties.saved_agent, "a session that names agents carries the same field");
-    assert.equal(coderAgentToolFor({ asks: [] }).input_schema.properties.saved_agent, AGENT_TOOL.input_schema.properties.saved_agent, "and so does a coding agent's tool");
-    assert.deepEqual(AGENT_TOOL.input_schema.properties.subagent_type.enum, ["builder", "reviewer"], "the kinds stay the tool's own");
+    assert.equal(agentToolFor(true).input_schema.properties.saved_agent, AGENT_TOOL.input_schema.properties.saved_agent, "a session that sends work to machines carries the same field");
+    assert.equal(coderAgentToolFor({ asks: ASKS }).input_schema.properties.saved_agent, AGENT_TOOL.input_schema.properties.saved_agent, "and so does a coding agent's tool");
   });
 
   test("the message's names are kept for its session: a new message replaces them, a note adds its own, and a name no card holds is never among them", () => {
@@ -704,7 +702,7 @@ describe("through the app", () => {
     // Nobody named, and the agent tool switched off: the message is the developer's alone.
     assert.deepEqual(await turn(await newSession(), "say hello"), { head: [null, null], words: ["say hello"] });
     assert.deepEqual(await turn(await newSession({ subagents: { ask: ["pm"] }, loop: { tools: { agent: false } } }), "say hello"), { head: [null, null], words: ["say hello"] });
-    // A deleted card loses its ask line. The old tool list needs a correction just once.
+    // A deleted card loses its ask line. The list in the prompt held as sent is said anew just once (a18b).
     const copy = await shim.api("/api/agents", { method: "POST", body: { from: "pm", tag: "gone", name: "Gone" } });
     assert.equal(copy.status, 200, await copy.clone().text());
     const mixed = await newSession({ subagents: { ask: ["gone"] } });
@@ -714,7 +712,8 @@ describe("through the app", () => {
     assert.deepEqual(two.head, [null, null]);
     assert.equal(two.words?.length, 2);
     assert.equal(two.words?.[0], "two");
-    assert.match(two.words?.[1] || "", /^Agents no longer available: gone$/m);
+    assert.match(two.words?.[1] || "", /^Who Filament's agent tool launches now \(subagent_type\): builder \(the default\)/m);
+    assert.doesNotMatch(two.words?.[1] || "", /`gone`|Saved agents you may ask/);
     assert.equal(two.words?.some(isAskLine), false);
     assert.deepEqual(await turn(mixed, "three"), { head: [null, null], words: ["three"] });
   });
@@ -731,7 +730,8 @@ describe("through the app", () => {
   });
 
   // (fails before: yes — the route did not exist, and no request's tool named a saved agent)
-  test("a tick on a card is the default for every chat that has not chosen: the list is kept, and the next turn's tool and instructions carry it", async () => {
+  // (a18b: the list rides the instructions beside the tool, which holds its bytes)
+  test("a tick on a card is the default for every chat that has not chosen: the list is kept, and the next turn's instructions carry it", async () => {
     const before = await (await shim.api("/api/agents")).json();
     assert.deepEqual(before.ask, []);
     const bad = await shim.api("/api/subagents/ask", { method: "PUT", body: { tags: ["pm", "nobody"] } });
@@ -741,19 +741,23 @@ describe("through the app", () => {
     assert.equal(put.status, 200, await put.clone().text());
     assert.deepEqual((await put.json()).ask, ["pm", "designer"]);
     assert.deepEqual((await (await shim.api("/api/agents")).json()).ask, ["pm", "designer"]);
+    let namedTool = "";
     try {
       const id = await newSession();
       const mark = up.received.length;
       await send(id, { content: "say hello" });
       const req = mainSince(mark)[0];
-      assert.deepEqual(agentTool(req).input_schema.properties.subagent_type.enum, ["builder", "reviewer", "pm", "designer"]);
-      assert.ok(agentTool(req).description.includes("`pm` (PM): ") && agentTool(req).description.includes("`designer` (Designer): "));
-      assert.ok(JSON.stringify(req.body.system).includes("The developer named saved agents for you to consult"));
+      const system = JSON.stringify(req.body.system);
+      assert.ok(system.includes("Saved agents you may ask, by tag: `pm` (PM): ") && system.includes("`designer` (Designer): "), system);
+      assert.ok(system.includes("The developer named saved agents for you to consult"));
+      namedTool = JSON.stringify(agentTool(req));
+      assert.ok(!namedTool.includes("`pm`"), "the tool names nobody");
       // A chat that chose its own list: that list, whole, in the default's place.
       const own = await newSession({ subagents: { ask: ["skeptic"] } });
       const mark2 = up.received.length;
       await send(own, { content: "say hello" });
-      assert.deepEqual(agentTool(mainSince(mark2)[0]).input_schema.properties.subagent_type.enum, ["builder", "reviewer", "skeptic"]);
+      const ownSystem = JSON.stringify(mainSince(mark2)[0].body.system);
+      assert.ok(ownSystem.includes("Saved agents you may ask, by tag: `skeptic` (Skeptic): ") && !ownSystem.includes("`pm`"), ownSystem);
     } finally {
       const clear = await shim.api("/api/subagents/ask", { method: "PUT", body: { tags: [] } });
       assert.equal(clear.status, 200);
@@ -762,8 +766,9 @@ describe("through the app", () => {
     const mark = up.received.length;
     await send(id, { content: "say hello" });
     const req = mainSince(mark)[0];
-    assert.deepEqual(agentTool(req).input_schema.properties.subagent_type.enum, ["builder", "reviewer"], "nobody named: the tool as it was");
+    assert.equal(JSON.stringify(agentTool(req)), namedTool, "nobody named: the same tool, byte for byte");
     assert.ok(!JSON.stringify(req.body.system).includes("The developer named saved agents"));
+    assert.ok(!JSON.stringify(req.body.system).includes("Saved agents you may ask"));
   });
 
   // (fails before: yes — the model's call with a tag started a writing sub-agent with the question as its task)

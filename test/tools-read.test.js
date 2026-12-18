@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { callLost, callShape, movedWords, staleMaking, toolsMoved, toolsRead, withAdded } from "../src/core/tools-read.js";
 import { agentToolsAnew } from "../src/core/catalogues.js";
+import { coderAgentToolFor } from "../src/app/agent/tools.js";
 import { SessionMap } from "../src/adapters/agents/acp/sessions.js";
 import { AcpBridge } from "../src/adapters/agents/acp/bridge.js";
 import { COMPACTION_HEADER } from "../src/adapters/agents/compactions.js";
@@ -122,6 +123,19 @@ describe("what moved since a session first read its tools", () => {
     const added = toolsMoved(first, toolsRead([{ server: "filament", tools: [tool("tasks"), tool("browser"), tool("space")] }, { server: "github", tools: [tool("search")] }]));
     assert.deepEqual(added, { gone: [], changed: [], added: ["filament/space"] });
     assert.equal(staleMaking(added), false);
+  });
+
+  // (a18b, the lead's condition on ruling 3 of 12-18) A session that first read the agent tool's kind field with the tags
+  // it took then, the field taking any tag since version 144: no call made its first way is lost, so it goes on.
+  test("the agent tool's kind field losing its tags whole, at the update to version 144, moves nothing", () => {
+    for (const machines of [false, true]) {
+      const now = /** @type {any} */ (coderAgentToolFor({ asks: [], machines }));
+      const then = { ...now.input_schema, properties: { ...now.input_schema.properties, subagent_type: { type: "string", enum: ["builder", "reviewer", "pm"], description: "builder (the default): …" } } };
+      const read = (/** @type {any} */ inputSchema) => toolsRead([{ server: "filament", tools: [{ name: "agent", description: now.description, inputSchema }] }]);
+      const moved = toolsMoved(read(then), read(now.input_schema));
+      assert.deepEqual(moved, { gone: [], changed: [], added: [] });
+      assert.equal(staleMaking(moved), false);
+    }
   });
 
   // (fails before: yes — the lead's reply to lt_a9458d1c: a door server whose words move between listings made every

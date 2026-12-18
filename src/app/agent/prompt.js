@@ -765,13 +765,18 @@
 // lines, a file, a report) is data all the same. No other byte of the prompt moves.
 //
 // Version 143 shortens the five largest tools. Detailed usage now lives in each tool's guide.
+//
+// Version 144 (a18b, the lead's ruling 3 of 12-18): the agent tool's kind field is a plain string and its text names
+// no saved agent, level or machine — one definition whatever the person saves or pairs. The main agent's tools section
+// says who the tool launches now (`launches`, tools.js `launchesNow`) after the three ways its sub-agents pay, and the
+// lines on asking a saved agent point at that list.
 
 import { doorLines } from "../../core/mcp-door.js";
 // The graph section's line while Parallelize tasks is on (the owner's of 11-09, k2): kept with the side-by-side words.
 import { PARALLEL_CONSENT } from "../../core/task-graph.js";
 import { TOOLS_OFF_WORDS } from "../../core/tools-off.js";
 
-export const PROMPT_VERSION = 143;
+export const PROMPT_VERSION = 144;
 
 const GRAPH_COMMAND =
   "- Mechanical work — a mutation pass, test shards, a typecheck, builds — needs no model: give it to command. Filament runs it in copies of your folder, several items at once, and its end reaches you as a message naming each run that did not pass, with the end of its output. When those are what you ran it to find — the mutants that survived, say — take it as done with tasks done, and the tasks that need it start.";
@@ -853,8 +858,9 @@ export const PROMPT = Object.freeze({
   parallelOff:
     "Parallelize tasks is off: the person has not agreed to sub-agents that change files working beside you. What you can do yourself, do yourself, one piece after another. A builder pays only where two or more independent pieces run at once while you do another or check their work. When that pays, launch them in one reply: Filament holds each and asks the person on a card, which starts them on their Accept, or by itself after 60 seconds, and tells you which. Until then, do none of their work. A task you give by: sub-agent is held the same way. Only the card is their yes: \"go ahead\" or an approved plan is a yes to the work, not to who does it. On One at a time the work is yours for this turn: launch no builder for it again, one by one either, and start no other agent on it through a shell command. A reviewer only reads and is never held.",
   // Where the session names saved agents its agent may ask (HarnessV4_Tasks E15 step 3): what an answer is worth, after
-  // the agent tool's line. The tool's own text lists who they are; `askFirst` says when to ask one.
-  agentAsk: "A saved agent you ask sees of this session only what its card says — by default nothing, so that its view is its own — and does what its card's level allows, as the agent tool names it: it reads only, runs things in its own copy and keeps nothing, or edits in its own copy, where what it changed waits to be applied. It prepares a decision; it does not stand in for the developer's yes: where their rules or the permission mode ask for their word, you still ask them. Weigh the answer, say in your reply what you decided and where you differed, and go on. The developer sees each answer as a card and may overrule it: their words then reach you as a message and stand over the advice.",
+  // the agent tool's line. Filament's list of who the tool launches names them (a18b, tools.js `launchesNow`); `askFirst`
+  // says when to ask one.
+  agentAsk: "A saved agent you ask sees of this session only what its card says — by default nothing, so that its view is its own — and does what its card's level allows, as Filament's list names it: it reads only, runs things in its own copy and keeps nothing, or edits in its own copy, where what it changed waits to be applied. It prepares a decision; it does not stand in for the developer's yes: where their rules or the permission mode ask for their word, you still ask them. Weigh the answer, say in your reply what you decided and where you differed, and go on. The developer sees each answer as a card and may overrule it: their words then reach you as a message and stand over the advice.",
   // Where the chat's agent has the thread tool and the agent tool (version 132, the owner's design of 11-30, its words):
   // when a sub-agent, when a thread — the loop's tools section, and a coding agent's block beside the two tools
   // (agent-context.js `threadBlock`).
@@ -862,7 +868,8 @@ export const PROMPT = Object.freeze({
     "Thread or sub-agent. Use a sub-agent (agent) for a bounded job that ends in one answer: a review, a search, one build step. Use a thread (thread) for a workstream: work that needs its own sub-agents, this chat's full permissions, its own model, many steps, or the person's attention along the way. Give each thread its own files, its own branch, and a brief that says what to send back. Start only as many as you can keep track of.",
   // A coding agent's own chat given Filament's agent tool (HarnessV4_Tasks E12 step 2, E15 step 3): what stands in its
   // session beside the tool's text — `coderAgentModel` says what a launch runs on, the agent's own model last (the
-  // owner's of 11-06). `agentAsk` stands between it and the rules where the session names saved agents.
+  // owner's of 11-06). `askFirst` and `agentAsk` stand in the list's block where the session names saved agents
+  // (agent-launch.js `launchesWords`).
   // `Held`: a session whose own sub-agent tool Filament holds back beside it (Claude Code's Agent and Task, toolset.js
   // `CLAUDE_OWN_AGENTS`; Codex's, Qoder's and Cursor's SDK's, acp/own-agents.js); the others may have one of
   // their own (Antigravity, which takes no switch for it), asked to use Filament's in its place (version 114).
@@ -919,7 +926,7 @@ export const PROMPT = Object.freeze({
   // When to ask a saved agent (HarnessV4_Tasks E15 step 3, AG-73): a working rule, after the rule on an unclear
   // request — a model weighs two ways under the rules of how it works, and does not look among its tools' lines then.
   // A bullet there; a plain line in a coding agent's block.
-  askFirst: "The developer named saved agents for you to consult; the agent tool lists them. When you are choosing between ways that could both be right and the files cannot tell you which — what the people who use this work will see or have to do, what to remove or replace, a default — ask the agent whose line fits before you pick, whether you will then decide yourself or put the choice to the developer. Not for what you can check by reading.",
+  askFirst: "The developer named saved agents for you to consult; Filament's list of who the agent tool launches names them. When you are choosing between ways that could both be right and the files cannot tell you which — what the people who use this work will see or have to do, what to remove or replace, a default — ask the agent whose line fits before you pick, whether you will then decide yourself or put the choice to the developer. Not for what you can check by reading.",
   // The folders a session adds to the working folder for reading (OV-D22): after the working folder's line.
   added: "Folders added to it, which your file tools and commands that only read reach too (a change there is as anywhere outside the working folder):",
   headTools: "# Your tools",
@@ -1044,7 +1051,8 @@ const HANDS = ["read", "write", "edit", "bash", "bash_background", "bash_output"
  * E15). A card run in Builder's or Reviewer's place has its paragraph after its role and reports as
  * any sub-agent; one asked by its tag (`asked`, OA1) is told who it answers as, the frame of a saved agent asked by its
  * name and the card's paragraph, and its report line is an answer's. `asks`: the session names saved agents its agent may ask
- * (step 3): the line that says when to ask one follows the agent tool's. `attended`: the developer launched this
+ * (step 3): the line that says when to ask one follows the agent tool's. `launches`: who the main agent's agent tool
+ * launches now (tools.js `launchesNow`, version 144), its own paragraph in the tools section. `attended`: the developer launched this
  * sub-agent themselves and the session's page can answer (step 5, AG-165), so its permission line says a call that
  * needs approval waits for them. `cardSkills`: the skills its card carries, in the words agent/card-skills.js says
  * them, their own section after its role; with none, no section and not a byte more.
@@ -1060,9 +1068,9 @@ const HANDS = ["read", "write", "edit", "bash", "bash_background", "bash_output"
  * `trailer`: Settings › Agent loop's `sessions.commitTrailer` is on (version 108), and the care section's git line has a
  * commit end with Filament's co-author line — every prompt's, a sub-agent's too. Off, the
  * sentence is version 107's.
- * @param {{ noTools?: boolean, browser?: boolean, root: string, delegateRead: boolean, toolsOff?: readonly string[], web?: { fetch?: boolean, search?: boolean } | null, mcp?: readonly { name: string, tools?: number, door?: boolean, note?: string }[], overlay?: string, subagent?: boolean, attended?: boolean, readOnly?: boolean, card?: { name: string, thinks: string, asked?: boolean } | null, cardSkills?: string, environment?: string, graph?: boolean, task?: "work" | "review" | null, asks?: boolean, added?: readonly string[], parallel?: boolean, trailer?: boolean }} args
+ * @param {{ noTools?: boolean, browser?: boolean, root: string, delegateRead: boolean, toolsOff?: readonly string[], web?: { fetch?: boolean, search?: boolean } | null, mcp?: readonly { name: string, tools?: number, door?: boolean, note?: string }[], overlay?: string, subagent?: boolean, attended?: boolean, readOnly?: boolean, card?: { name: string, thinks: string, asked?: boolean } | null, cardSkills?: string, environment?: string, graph?: boolean, task?: "work" | "review" | null, asks?: boolean, launches?: string, added?: readonly string[], parallel?: boolean, trailer?: boolean }} args
  */
-export function systemPromptFor({ root, delegateRead, toolsOff = [], web = null, mcp = [], overlay = "", subagent = false, attended = false, readOnly = false, card = null, cardSkills = "", environment = "", graph = false, task = null, asks = false, noTools = false, added = [], browser = false, parallel = false, trailer = false }) {
+export function systemPromptFor({ root, delegateRead, toolsOff = [], web = null, mcp = [], overlay = "", subagent = false, attended = false, readOnly = false, card = null, cardSkills = "", environment = "", graph = false, task = null, asks = false, launches = "", noTools = false, added = [], browser = false, parallel = false, trailer = false }) {
   const off = new Set(toolsOff);
   const handsOff = HANDS.filter((n) => off.has(n));
   const fetchOn = !!web?.fetch && !off.has("web_fetch");
@@ -1105,6 +1113,7 @@ export function systemPromptFor({ root, delegateRead, toolsOff = [], web = null,
       !off.has("agent") && PROMPT.agent,
       !off.has("agent") && PROMPT.agentRecipes,
       !off.has("agent") && !subagent && !parallel && PROMPT.parallelOff,
+      !off.has("agent") && !subagent && String(launches || "").trim(),
       asksOn && PROMPT.agentAsk,
       !off.has("thread") && !off.has("agent") && !subagent && PROMPT.threadOrAgent,
       delegateRead && !off.has("delegate_read") && PROMPT.delegateRead,
@@ -1161,10 +1170,11 @@ export const TOOL_TEXT = Object.freeze({
   agentSync: "With agent_id and prompt, merge local edits into its worktree first.",
   agentAttach: "Paths or picture N from this turn. Up to 8 items.",
   agentStop: "With agent_id alone, stop immediately. Never send a stop message.",
-  agentAsk: "Saved agents by tag and access level.",
-  agentMachine: "A paired machine can work on a copy of this project. The remote copy returns edits for apply. With cwd, edits stay there.",
-  // After bash_background's text and a coding agent's background_command's, where this Filament keeps a machine for its
-  // agents (the remote-agents plan's c-tools): their fields machine and cwd (tools.js COMMAND_MACHINE_FIELDS).
+  agentKind: "builder (the default) or reviewer, or the tag of a saved agent you may ask: Filament's list of who this tool launches says what each does.",
+  agentMachine: "Where a machine is paired for Filament's agents (its list of who this tool launches names them), one can work on a copy of this project there. The remote copy returns edits for apply. With cwd, edits stay there.",
+  // After bash_background's text and a coding agent's background_command's, where the chat may send work to a machine of
+  // this Filament's, paired or not (the remote-agents plan's c-tools, a18b): their fields machine and cwd (tools.js
+  // COMMAND_MACHINE_FIELDS).
   commandMachine:
     "machine runs it on another of the machines paired for Filament's agents, in its clone of this project or in cwd there: this chat's mode judges it there, as far as that machine allows, an ask there waits for the person's answer here, and its output and its end come back here as a local command's.",
   coderWait:

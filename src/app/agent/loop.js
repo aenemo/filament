@@ -407,7 +407,7 @@ const FOLDER_NOTE = "it names Filament's data folder, which another machine's ag
  *   waits in place for the developer's answer, which this resolves with — null when the wait ended unanswered (its
  *   stop, the hang-up: the signal). The question carries the always-allow waiting for the call's shape (`offer`).
  * @property {{ start: (input: any, o: { root: string, ask: import("./remote-commands.js").AskHere, rule?: string | null, signal?: AbortSignal | null, mode?: string | null }) => Promise<{ id: string, s: any }>, answer: (id: string, o: { check: (answer: any) => string, signal: AbortSignal }) => Promise<any>, agentsChat?: boolean } | null} [machines]
- *   a chat's own agent where this Filament keeps a machine for its agents (the remote-agents plan's c-tools): its
+ *   a chat's own agent, whatever is paired now (the remote-agents plan's c-tools, a18b): its
  *   bash_background's `machine` starts the command there (`start`, remote-commands.js), judged there in this run's
  *   mode as the call is made (`mode`), and an ask there — or this
  *   chat's rule that asks first (`rule`) — waits on this run's card for the person's press (`answer`, the run's
@@ -1316,8 +1316,8 @@ async function loopTurn(a, ctl) {
       notes.push(`agent: ${u.name} refused in words — the run carries it so its tools stay the bytes the provider caches (a fork's copy of the main agent's, or the main agent's own report beside its graph), and may not call it`);
       return { result: refusedCall(u, notCallable[u.name], null) };
     }
-    // A command on another machine (the remote-agents plan's c-tools): offered to a chat's own agent where this Filament
-    // keeps a machine for its agents. This chat's mode is a ceiling — read-only, or a deny rule, refuses it here —, then
+    // A command on another machine (the remote-agents plan's c-tools): offered to a chat's own agent, a machine named that
+    // this Filament keeps none of refused there in words (a18b). This chat's mode is a ceiling — read-only, or a deny rule, refuses it here —, then
     // judges it there (runOne's `mode`), capped by that machine's grants, and an ask there waits on this run's card (`askThere`). An ask or a review
     // rule of this chat asks on that card first (runOne's `rule`), before anything is sent there. Where machine is
     // offered, cwd without it is refused; elsewhere it is no field of the tool's, and goes unread.

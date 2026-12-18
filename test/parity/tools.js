@@ -62,9 +62,8 @@ export const FILAMENT_OWN = Object.freeze({
 });
 
 /**
- * The fields of Filament's tools that say where their work runs, which they take where this Filament keeps a machine for
- * its agents (agent/tools.js `keepsAgentsMachine`), as the stage's does: the agent tool's, a background command's and
- * the thread tool's.
+ * The fields of Filament's tools that say where their work runs, which they take wherever the chat may send work to a
+ * machine of this Filament's (a18b): the agent tool's, a background command's and the thread tool's.
  */
 export const THERE_FIELDS = Object.freeze([
   ...new Set([...Object.keys(AGENT_MACHINE_FIELDS), ...Object.keys(COMMAND_MACHINE_FIELDS), ...Object.keys(THREAD_TOOL_THERE.input_schema.properties).filter((k) => !(k in THREAD_TOOL.input_schema.properties))]),

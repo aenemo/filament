@@ -38,7 +38,7 @@ const pairs = actions.flatMap(action => states.map(state => ({ state, action }))
 function sample(path, root) {
   const values = {
     "model.window": 100_000, "loop.tools": { write: false }, "loop.addedFolders": [join(root, "extra")],
-    "loop.readerModel": "brain-reader", "subagents.ask": ["reviewer"], "subagents.parallelize": true,
+    "loop.readerModel": "brain-reader", "subagents.parallelize": true,
     "memory.enabled": false, "memory.briefing": false, "memory.tools": false,
     "instructions.files": ["GUIDE.md"], "instructions.userFiles": [join(root, "personal.md")],
     "instructions.session": "Use the parser in the example project.", "skills.on": [{ name: "filament-skill", enabled: false }],

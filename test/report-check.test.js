@@ -187,7 +187,7 @@ test("the report tool has checked, its words say it, and the prompt is version 3
   // Said at its own field since the owner's tool plan of 11-08, not in the tool's text.
   assert.equal(c.description, "Only where your task changes files and has no check: one to five commands that prove it done, each exactly as you ran it. Filament runs them again in your worktree as the task's check.");
   assert.doesNotMatch(TOOL_TEXT.report, /checked/);
-  assert.equal(PROMPT_VERSION, 143);
+  assert.equal(PROMPT_VERSION, 144);
   for (const tool of [TASKS_TOOL, CODER_TASKS_TOOL]) assert.doesNotMatch(JSON.stringify(tool), /checked/, tool.name);
 });
 

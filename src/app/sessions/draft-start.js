@@ -20,7 +20,8 @@ import { coderEnvironmentText, environmentSummary } from "../agent/environment.j
 import { instructionsBlock, ownReads } from "../agent/instructions.js";
 import { careBlock, environmentBlock, instructionsBlocks, workBlock } from "../agent-context.js";
 import { addedFoldersOf, loopConfig, disabledTools, parseAgentModel } from "../agent/turn.js";
-import { loopToolArgs } from "../agent/tools.js";
+import { launchesNow, loopToolArgs } from "../agent/tools.js";
+import { THREAD } from "../agent/thread-tool.js";
 import { SPACE } from "../agent/space.js";
 import { SKILL_TOOL, SKILL_TOOL_NAME, calledNotes, loadSkills, triggeredSkills } from "../agent/skills.js";
 import { browserOffered } from "../agent/browser-tool.js";
@@ -78,12 +79,13 @@ function upstreamOf(cfg, name) {
  * `environment` is the folder's capture (HarnessV3-SystemPrompt): the loop names it, the model and the window in its
  * prompt, so the prompt part weighs the section the first turn sends.
  * `asks`: the saved agents the draft's agent may ask (its `subagents.ask`, HarnessV4_Tasks E15 step 3), which its
- * agent tool lists and its prompt speaks of.
+ * prompt lists (tools.js `launchesNow`) and speaks of; `paired`, the machines kept for its agents, where the caller
+ * knows them.
  * `mcpTested`: an MCP server's last test in Settings › MCP servers, by its spec, or null. The space tool rides where
  * the draft belongs to a project, as the turn offers it (team_v2_plan TV2-D7; app/agent/space.js).
  * @param {{ cfg: any, eff: any, cwd: string, projectId: string, text?: string, memory?: any, modelProblem?: ((name: string) => string | null) | null,
  *   environment?: import("../agent/environment.js").EnvironmentFacts | null,
- *   asks?: readonly import("../agent/tools.js").Askable[], places?: readonly import("../agent/tools.js").Askable[],
+ *   asks?: readonly import("../agent/tools.js").Askable[], places?: readonly import("../agent/tools.js").Askable[], paired?: readonly string[] | null,
  *   mcpTested?: ((spec: any) => { ok: boolean, words: string } | null) | null,
  *   spaceMade?: ((project: string) => boolean) | null, excluded?: string | null, outside?: boolean, metaParallel?: boolean,
  *   agentProfile?: ((upstreamId: string) => any) | null }} a
@@ -96,7 +98,7 @@ function upstreamOf(cfg, name) {
  *   `agentProfile`: what a coding agent's program declared at its last start (acp/profile.js `readProfile`), whose
  *   tool names the work block's own question tool takes, as acp-turn.js gives it
  */
-export function startAnatomy({ cfg, eff, cwd, projectId, text = "", memory = null, modelProblem = null, environment = null, asks = [], places = [], mcpTested = null, spaceMade = null, excluded = null, outside = false, metaParallel = false, agentProfile = null }) {
+export function startAnatomy({ cfg, eff, cwd, projectId, text = "", memory = null, modelProblem = null, environment = null, asks = [], places = [], paired = null, mcpTested = null, spaceMade = null, excluded = null, outside = false, metaParallel = false, agentProfile = null }) {
   const name = String(eff?.model?.name || "").trim();
   const engine = draftEngine(cfg, name);
   const w = engine.model ? sessionWindowFor(cfg, engine.model, eff?.model?.window) : { tokens: 0, source: null };
@@ -124,13 +126,17 @@ export function startAnatomy({ cfg, eff, cwd, projectId, text = "", memory = nul
   // The agent's browser, on the session's switch (HarnessV4_Browser_Plan BR-D5): its tool and its prompt's line.
   const browser = browserOffered(eff, off);
   const wordsOnly = loop && !!engine.model && modelCapsFor(cfg, engine.model)?.tools?.available === false;
-  const sys = loop ? loopSystem({ cfg, noTools: wordsOnly, doc: eff, root: cwd, readerModel, off: sendOff, web, mcp: [], environment, model: engine.model || "", window: windowTokens, graph: true, asks: asks.length > 0 && !off.includes("agent"), added: addedFoldersOf(cfg, eff?.loop?.addedFolders).folders, browser, skillSet: skillsBase, metaParallel }) : null;
+  // Its tools take machine as the turn's do, a fact of the chat and not of what is paired (a18b); who its agent tool
+  // launches is its prompt's, the machines paired left out where the caller names none (`paired`).
+  const machines = !wordsOnly && (!off.includes("agent") || !off.includes("bash_background") || !off.includes(THREAD));
+  const launches = off.includes("agent") ? "" : launchesNow({ asks, places, machines: machines && paired ? paired : null }, "your tools");
+  const sys = loop ? loopSystem({ cfg, noTools: wordsOnly, doc: eff, root: cwd, readerModel, off: sendOff, web, mcp: [], environment, model: engine.model || "", window: windowTokens, graph: true, asks: asks.length > 0 && !off.includes("agent"), launches, added: addedFoldersOf(cfg, eff?.loop?.addedFolders).folders, browser, skillSet: skillsBase, metaParallel }) : null;
   // The skill tool rides where the Library or the plugins on hold a skill, after the loop's own and its MCP tools, as
   // the turn sends it (B4; prompt version 54).
   const own = loop && !wordsOnly
     ? [
         // A chat's own agent may come back to it later (agent/come-back.js).
-        ...loopToolArgs({ delegateRead: !!readerModel, disabled: sendOff, web, graph: true, asks: off.includes("agent") ? [] : asks, places: off.includes("agent") ? [] : places, browser, comeBack: true }),
+        ...loopToolArgs({ delegateRead: !!readerModel, disabled: sendOff, web, graph: true, browser, comeBack: true, machines }),
         ...(sys && sys.skillSet.skills.length + (sys.skillSet.library?.length ?? 0) > 0 && !sendOff.includes(SKILL_TOOL_NAME) ? [SKILL_TOOL] : []),
       ]
     : [];

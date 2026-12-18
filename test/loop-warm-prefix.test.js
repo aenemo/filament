@@ -354,7 +354,8 @@ for (const fault of ["lost", "corrupt"]) test("a " + fault + " tool list disclos
     archive.readLoopPrefix = read;
   }
   const check = ticks(chat).at(-1).promptChecks[0];
-  assert.match(check.changes[0].at, /^tools\./);
+  // Reviewer's level is said in the system's list of who the agent tool launches (a18b), never in the tools.
+  assert.match(check.changes[0].at, /^system\./);
   assert.equal(check.changes[0].event, "prefix missing");
   const rows = chat.app.app.usage.byId.get(ticks(chat).at(-1).agentOf).promptRewrites;
   assert.deepEqual(rows.map(r => r.event), ["prefix missing"]);
@@ -613,7 +614,7 @@ test("a mid-turn fold records the rebuilt positions" + (answering ? " while answ
   assert.deepEqual(cuts, pin().cuts.slice(0, -1));
 }));
 
-for (const mode of ["retry", "fold", "summary", "fold with excluded client", "instructions", "first briefing", "deferred briefing", "summary tools", "changed tools", "window change"]) {
+for (const mode of ["retry", "fold", "summary", "fold with excluded client", "instructions", "first briefing", "deferred briefing", "summary tools", "changed agents", "window change"]) {
   test("one briefing and instruction set across a warm " + mode, async () => {
     let file = "";
     let step = 0;
@@ -667,7 +668,7 @@ for (const mode of ["retry", "fold", "summary", "fold with excluded client", "in
       for (const name of ["one", "two", "three"]) {
         file = name;
         step = 0;
-        if (mode === "changed tools" && name !== "two") {
+        if (mode === "changed agents" && name !== "two") {
           const r = await chat.app.api("/api/agents/reviewer", { method: "PUT", body: { may: name === "one" ? "copy" : "read" } });
           assert.equal(r.status, 200);
         }
@@ -712,9 +713,12 @@ for (const mode of ["retry", "fold", "summary", "fold with excluded client", "in
       await send("read four.txt");
       const next = rounds[at];
       assert.deepEqual(boundary.tools, next.tools);
-      if (mode === "changed tools") {
-        assert.notEqual(JSON.stringify(boundary.tools), JSON.stringify(rounds[0].tools));
-        assert.ok(ticks(chat).some(r => r.promptChecks?.some(c => c.changes.some(x => x.at.startsWith("tools.") && x.event === "compaction"))));
+      if (mode === "changed agents") {
+        // Reviewer's level moves the system's list of who the agent tool launches (a18b), never the tools: held while
+        // warm, taken at the fold.
+        assert.equal(JSON.stringify(boundary.tools), JSON.stringify(rounds[0].tools));
+        assert.notEqual(JSON.stringify(boundary.system), JSON.stringify(rounds[0].system));
+        assert.ok(ticks(chat).some(r => r.promptChecks?.some(c => c.changes.some(x => x.at.startsWith("system.") && x.event === "compaction"))));
       }
       assert.deepEqual(Object.keys(chat.archive.getChain(id).meta.briefingSeat), ["harness"]);
       assert.equal(JSON.stringify(boundary.system) === JSON.stringify(next.system), true, "the first warm turn after the fold keeps the system sent at the fold");

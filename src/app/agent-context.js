@@ -13,7 +13,7 @@ import { pluginLine, skillLines } from "./agent/skills.js";
 import { sealedListText } from "./agent/envelopes.js";
 import { liftMemoryBlocks, memoryBlock } from "../services/memory/brain.js";
 import { GOAL_BLOCK_KIND } from "../services/memory/goal.js";
-import { LAUNCH_BLOCK, LAUNCH_GONE, launchWords } from "./agent-launch.js";
+import { LAUNCH_BLOCK, LAUNCH_GONE, LAUNCHES_BLOCK, LAUNCHES_GONE, launchWords, launchesWords } from "./agent-launch.js";
 import { ROLE_BLOCK } from "./agent-worker.js";
 import { PROMPT, SERVED_ASK_RULE, coderCare, coderRules, ownArtifactsRule } from "./agent/prompt.js";
 import { INSTRUCTIONS_HEADS } from "./agent/instructions.js";
@@ -395,7 +395,8 @@ export function agentContext({ format, body, originalBlocks = 0, graph, trailer 
   if (graph) standing.push({ id: GRAPH_TOOL, text: `<filament-context kind="tasks">\n${CODER_GRAPH_TEXT}\n</filament-context>`, gone: GRAPH_GONE, tool: GRAPH_TOOL });
   if (graph && parallel && launch) standing.push({ id: PARALLEL_BLOCK, text: `<filament-context kind="parallel">\n${CODER_PARALLEL_TEXT}\n</filament-context>`, gone: PARALLEL_GONE, tool: GRAPH_TOOL });
   else if (!parallel && launch) standing.push({ id: PARALLEL_BLOCK, text: `<filament-context kind="parallel">\n${CODER_PARALLEL_OFF_TEXT}\n</filament-context>`, gone: PARALLEL_OFF_GONE, tool: LAUNCH_TOOL });
-  if (launch) standing.push({ id: LAUNCH_BLOCK, text: launchWords({ ...launch, held: false }), held: launchWords({ ...launch, held: true }), gone: LAUNCH_GONE, tool: LAUNCH_TOOL });
+  if (launch) standing.push({ id: LAUNCH_BLOCK, text: launchWords({ held: false }), held: launchWords({ held: true }), gone: LAUNCH_GONE, tool: LAUNCH_TOOL });
+  if (launch) standing.push({ id: LAUNCHES_BLOCK, text: launchesWords(launch), gone: LAUNCHES_GONE, tool: LAUNCH_TOOL });
   if (work === "main") standing.push(threadBlock());
   if (trailer) standing.push({ id: TRAILER_BLOCK, text: CODER_TRAILER_TEXT, gone: TRAILER_GONE });
   if (edits) standing.push(editsBlock());

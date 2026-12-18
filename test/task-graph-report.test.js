@@ -93,7 +93,7 @@ describe("the report tool", () => {
 
   // (fails before: yes — PROMPT_VERSION was 15, and a task's sub-agent had a sub-agent's report line)
   test("a task's sub-agent's prompt: its report line in place of a sub-agent's, and nothing else moves; version 16, 17 since G3, 18 since FailurePoints step 5, 24 since the lead reads along, 25 since it answers a worker's call, 27 since a reading lead's worker asks it, 29 since every worker of a team asks it, 30 since a sub-agent whose agent reads along is told its thinking is its own, 31 since a lead may launch a brief as attempts, 32 since a model that takes no tools told why it has none (HarnessV4_Tasks E4), 33 since a task's check Filament runs itself (V2-1)", () => {
-    assert.equal(PROMPT_VERSION, 143);
+    assert.equal(PROMPT_VERSION, 144);
     for (const card of [SHIPPED_CARDS.builder, SHIPPED_CARDS.reviewer]) {
       const plain = systemPromptFor({ root: "/p", delegateRead: false, toolsOff: SUBAGENT_OFF, subagent: true, card });
       assert.equal(systemPromptFor({ root: "/p", delegateRead: false, toolsOff: SUBAGENT_OFF, subagent: true, card, task: "work" }), plain.replace(PROMPT.subagentReport, PROMPT.taskReport));

@@ -44,8 +44,8 @@ const SAVED = [
 
 /**
  * Filament's own tools as each kind of session lists them (agent-tools.js `list`), every switch on: a chat's own agent,
- * a sub-agent on a graph task that holds its check, and a crafter's chat — with a dozen saved agents, which the agent
- * tools' words grow by.
+ * a sub-agent on a graph task that holds its check, and a crafter's chat — with a dozen saved agents, which no tool's
+ * words grow by since version 144 (a18b): the list beside the tool names them.
  */
 function sessionsListed() {
   const registry = (/** @type {boolean} */ crafts) =>
@@ -55,7 +55,6 @@ function sessionsListed() {
       graphs: () => ({ apply: () => ({ ok: true, text: "" }) }),
       turns: createAgentTurns(),
       subagents: () => /** @type {any} */ ({ offer: () => ({ asks: SAVED }), asks: () => SAVED, checksOf: () => ["npm test"] }),
-      machines: /** @type {any} */ ({ list: () => [{ device: { scope: "agent" } }] }),
       artifacts: /** @type {any} */ ({}),
       commands: /** @type {any} */ ({}),
       comeBackOn: () => true,

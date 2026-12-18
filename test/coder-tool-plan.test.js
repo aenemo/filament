@@ -8,6 +8,7 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { buildAgentTools, createAgentTools } from "../src/app/agent-tools.js";
 import { coderAgentToolFor } from "../src/app/agent/tools.js";
+import { launchesWords } from "../src/app/agent-launch.js";
 import { descriptionCapOf } from "../src/core/tool-limits.js";
 import { PROBED_TOOL_LIMITS } from "../src/core/tool-limits-probed.js";
 /** @type {import("../src/app/agent/tools.js").Askable[]} */
@@ -73,14 +74,12 @@ describe("a coding agent's tool texts (the owner's tool plan of 11-08)", () => {
     assert.deepEqual(long, []);
   });
 
-  test("the agent tool's own text is the same whoever the session names: the saved agents are said at subagent_type", () => {
+  // (a18b, the lead's ruling 3 of 12-18: the saved agents are said beside the tool, never in it)
+  test("the agent tool is the same whoever the session names: the saved agents are said in the list beside it", () => {
     const none = coderAgentToolFor({ asks: [] });
-    const named = coderAgentToolFor({ asks: ASKS });
-    assert.equal(named.description, none.description);
-    const kind = named.input_schema.properties.subagent_type;
-    assert.ok(kind.enum.includes("product"));
-    assert.match(kind.description, /`product` \(Product\): Weighs a plan against the product \(reads only\)\./);
-    assert.doesNotMatch(none.input_schema.properties.subagent_type.description, /saved agents/i);
+    assert.equal(coderAgentToolFor({ asks: ASKS }), none);
+    assert.match(launchesWords({ asks: ASKS }), /`product` \(Product\): Weighs a plan against the product \(reads only\)\./);
+    assert.doesNotMatch(JSON.stringify(none), /`product`/);
     // A task whose needs are not done is refused (core/task-graph.js `helperRefusal`): its field says which it takes.
     assert.match(none.input_schema.properties.task.description, /ready graph task id for launch or follow-up/);
   });

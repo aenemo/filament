@@ -11,6 +11,8 @@ import { forkPrompt } from "../src/services/memory/fork-prompt.js";
 const thoughts = b => b.messages.flatMap((m, i) => m.content?.some?.(v => v.type === "thinking") ? [i] : []);
 const rewrites = chat => chat.app.app.usage.byId.get(ticks(chat).at(-1).agentOf).promptRewrites || [];
 const exchange = (b, n) => signed(b, n % 2 ? use("read" + n) : text());
+// Reviewer's level moved to its own copy: the tools hold, and the note says who the agent tool launches now (a18b).
+const AGENT_CHANGE = "reviewer: your tools in its own copy of the project";
 
 async function fork(chat, atTurn, id = chat.id) {
   const r = await chat.app.api("/api/sessions/" + id + "/fork", { method: "POST", body: { atTurn } });
@@ -471,7 +473,7 @@ for (const change of ["agent", "operator"]) test("rewinding the turn that carrie
     const r = await chat.app.api("/api/config", { method: "PUT", body: { ...config, agentLoop: { ...config.agentLoop, systemPrompt: "use shorter paragraphs" } } });
     assert.equal(r.status, 200);
   }
-  const said = b => JSON.stringify(b.messages.at(-1)).includes(change === "agent" ? "Changed: agent" : "use shorter paragraphs");
+  const said = b => JSON.stringify(b.messages.at(-1)).includes(change === "agent" ? AGENT_CHANGE : "use shorter paragraphs");
   assert.equal(said(await chat.send("second")), true);
   assert.equal(said(await chat.send("already told")), false);
   const back = await chat.app.api(chat.api + "/rewind", { method: "POST", body: { turn: 2, what: "conversation" } });
@@ -543,8 +545,8 @@ test("forking before a tools notice restores it once, forking after keeps it in 
     const child = await fork(chat, at);
     const b = await next(chat, child);
     assert.equal(invalidAt(b), -1);
-    assert.equal(JSON.stringify(b.messages.at(-1)).includes("Changed: agent"), at === 1);
-    assert.equal(JSON.stringify((await next(chat, child)).messages).split("Changed: agent").length, 2);
+    assert.equal(JSON.stringify(b.messages.at(-1)).includes(AGENT_CHANGE), at === 1);
+    assert.equal(JSON.stringify((await next(chat, child)).messages).split(AGENT_CHANGE).length, 2);
   }
 }));
 
@@ -584,7 +586,7 @@ test("a fork keeps shared tools until the last chat releases them", () => wireCh
   assert.equal(r.status, 200);
   const b = await next(chat, child);
   assert.deepEqual(b.tools, first.tools);
-  assert.match(JSON.stringify(b.messages.at(-1)), /Changed: agent/);
+  assert.match(JSON.stringify(b.messages.at(-1)), new RegExp(AGENT_CHANGE));
   assert.equal(invalidAt(b), -1);
   archive.deleteChain(child);
   assert.deepEqual(hashes(), [last]);

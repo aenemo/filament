@@ -10,7 +10,7 @@
 // main agent" holds here too (the owner's of 11-06, where V4-D276 and AG-66 had kept them off the agent's model).
 import { LAUNCH_TOOL } from "../adapters/agents/context.js";
 import { PROMPT } from "./agent/prompt.js";
-import { ENVELOPE } from "./agent/tools.js";
+import { ENVELOPE, launchesNow } from "./agent/tools.js";
 import { waitedCommands } from "./agent/commands.js";
 import { MCP_PATIENCE_MS, createAgentInbox, heldFor } from "./agent-inbox.js";
 
@@ -22,20 +22,35 @@ export const LAUNCH_BLOCK = "agents";
 /**
  * What stands in the agent's session beside the tool's own text (AG-67): that the tool is Filament's, and whether the
  * agent's own sub-agent tool stands beside it or is held back (`held`), when its sub-agents pay and three ways they do
- * (step 4), when to ask a saved agent (the loop's words), and how a late report reaches it. What a launch runs on is
- * the tool's model field's to say.
- * @param {LaunchOffer} offer
+ * (step 4), and how a late report reaches it. What a launch runs on is the tool's model field's to say; who it launches
+ * now, the list's beside it (`launchesWords`).
+ * @param {{ held?: boolean }} o
  * @returns {string}
  */
-export function launchWords({ asks, held = false }) {
+export function launchWords({ held = false }) {
   // That Filament's context blocks are instructions is the head's to say (adapters/agents/context.js `CONTEXT_HEAD`);
   // whether the agent's own sub-agent tool stands beside Filament's is its offer's (`held`, the owner's prompt pass of
   // 11-08).
-  const lines = [held ? PROMPT.coderAgentHeld : PROMPT.coderAgent, held ? PROMPT.coderAgentModelHeld : PROMPT.coderAgentModel, PROMPT.agentRecipes, asks.length ? PROMPT.askFirst : "", asks.length ? PROMPT.agentAsk : "", PROMPT.coderAgentRules];
-  return `<filament-context kind="${LAUNCH_BLOCK}">\n${lines.filter(Boolean).join("\n")}\n</filament-context>`;
+  const lines = [held ? PROMPT.coderAgentHeld : PROMPT.coderAgent, held ? PROMPT.coderAgentModelHeld : PROMPT.coderAgentModel, PROMPT.agentRecipes, PROMPT.coderAgentRules];
+  return `<filament-context kind="${LAUNCH_BLOCK}">\n${lines.join("\n")}\n</filament-context>`;
 }
 /** The tool gone from the session: a team's lead took its place, its own agent tool in its hands. */
 export const LAUNCH_GONE = "Filament's agent tool is gone from this session for now.";
+/** The block of Filament's context that says who the agent tool launches now: it stands beside the tool's. */
+export const LAUNCHES_BLOCK = "agents-now";
+/** The list gone with the tool. */
+export const LAUNCHES_GONE = "Filament's list of who its agent tool launches no longer stands for this session.";
+/**
+ * Who the agent tool launches now (a18b, tools.js `launchesNow`): a runtime fact, so it stands as a block of its own,
+ * said again whole with the next prompt where it changes — a saved agent named or edited, a place's level, a machine
+ * paired — while the tool's bytes hold. Where the session names saved agents, when to ask one (the loop's words).
+ * @param {LaunchOffer} offer
+ * @returns {string}
+ */
+export function launchesWords({ asks, places = [], machines = false, paired = [] }) {
+  const lines = [launchesNow({ asks, places, machines: machines ? paired : null }, "Filament's file and shell tools"), asks.length ? `${PROMPT.askFirst}\n${PROMPT.agentAsk}` : ""];
+  return `<filament-context kind="${LAUNCHES_BLOCK}">\n${lines.filter(Boolean).join("\n")}\n</filament-context>`;
+}
 
 /**
  * The agent's turn, over the door its harness turn opened in the registry.

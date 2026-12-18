@@ -149,7 +149,7 @@ describe("where it is said: the harness's picker and the upstream card's chips",
 describe("the prompt of a model that takes none", () => {
   // (fails before: yes — such a model was told of hands it did not have)
   test("its tools section is one line, and the graph's section, which works through a tool, goes; every other prompt is version 30's (OC-24)", () => {
-    assert.equal(PROMPT_VERSION, 143);
+    assert.equal(PROMPT_VERSION, 144);
     const base = { root: "R", delegateRead: false, graph: true };
     const none = systemPromptFor({ ...base, noTools: true });
     const tools = none.split("\n\n").find((b) => b.startsWith("# Your tools"));
