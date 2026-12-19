@@ -677,14 +677,14 @@ function notesAsk(graph, i) {
   };
   if (i.action === "find") {
     const words = typeof i.words === "string" ? i.words.toLowerCase().split(/\s+/).filter(Boolean) : [];
-    for (const f of ["title", "text", "files", "picture", "forget", "from"]) if (i[f] !== undefined && i[f] !== null) problems.push(`find takes words, and id alone: ${f} is ${f === "title" || f === "from" ? "read's" : "keep's"}`);
+    for (const f of ["title", "text", "files", "picture", "forget", "from"]) if (holds(i[f])) problems.push(`find takes words, and id alone: ${f} is ${f === "title" || f === "from" ? "read's" : "keep's"}`);
     if (i.words !== undefined && i.words !== null && typeof i.words !== "string") problems.push("words is text: what to look for, each word on the lines found");
     else if (!words.length) return shaped("find", "find needs words: what to look for — each line found holds every one of them", i);
     if (words.join(" ").length > FIND_WORDS) problems.push(`words is ${FIND_WORDS} characters at most: a few words that the lines you look for hold`);
     return problems.length ? refusedAll(problems) : { kind: "find", task: id, graph: graph.startedAt, title: "", text: null, files: [], picture: "", forget: [], from: 0, words };
   }
   if (i.action === "read") {
-    for (const f of ["text", "files", "picture", "forget"]) if (i[f] !== undefined && i[f] !== null) problems.push(`read takes id, title and from alone: ${f} is keep's`);
+    for (const f of ["text", "files", "picture", "forget"]) if (holds(i[f])) problems.push(`read takes id, title and from alone: ${f} is keep's`);
     const from = i.from === undefined || i.from === null ? 0 : Number.isInteger(i.from) && i.from >= 0 ? i.from : (problems.push("from is a whole number: where a long note's or file's next part starts, as its last part said"), 0);
     if (from > 0 && !title) problems.push("from reads on in one note or file: give its title too");
     return problems.length ? refusedAll(problems) : { kind: "read", task: id, graph: graph.startedAt, title, text: null, files: [], picture: "", forget: [], from };
@@ -698,7 +698,7 @@ function notesAsk(graph, i) {
   const picture = i.picture === undefined || i.picture === null ? "" : typeof i.picture === "string" ? i.picture.trim() : (problems.push("picture is a picture's name, as its agent's report gives it"), "");
   const empty = body === null && !files.length && !picture && !forget.length && !problems.length;
   if (empty) problems.push("keep takes something to keep: title and text (a note), files (paths), picture (a picture's name) — or forget");
-  if (i.from !== undefined && i.from !== null) problems.push("from is read's: where a long note's next part starts");
+  if (holds(i.from)) problems.push("from is read's: where a long note's next part starts");
   if (problems.length) return empty ? shaped("keep", refusedAll(problems).error, i) : refusedAll(problems);
   return { kind: "keep", task: id, graph: graph.startedAt, title, text: body, files, picture, forget, from: 0 };
 }
@@ -1230,6 +1230,12 @@ function readFields(id, input, base, known, vet) {
 
 /** Whether a field's value says something: given, and not empty. @param {unknown} v */
 const meant = (v) => v !== undefined && v !== null && v !== "" && v !== false && !(Array.isArray(v) && !v.length);
+/**
+ * Whether a field an action does not take holds anything: not at its empty default. A strict tool schema has the model
+ * send every field, the ones it does not use as "", 0, false or [] (the P0 handoff of 12-19, item 8).
+ * @param {unknown} v
+ */
+const holds = (v) => meant(v) && v !== 0;
 
 /**
  * A command task's fields (HarnessV3-TaskGraph-v2 V2-3): its name, its needs, its run — one to five commands, each one
@@ -2467,7 +2473,9 @@ function underWords(next, added) {
 
 /** The ids a start or a drop names: ids, or one id. @param {Record<string, any>} i @param {string} action @returns {string[] | string} */
 function readIds(i, action) {
-  const raw = Array.isArray(i.ids) ? i.ids : i.id !== undefined && i.id !== null && i.id !== "" ? [i.id] : null;
+  const one = i.id !== undefined && i.id !== null && i.id !== "" ? [i.id] : null;
+  // An empty ids beside an id names that id.
+  const raw = Array.isArray(i.ids) && (i.ids.length || !one) ? i.ids : one;
   if (!raw || !raw.length || raw.some((x) => !text(x))) return `${action} needs ids: the tasks to ${action}`;
   return [...new Set(raw.map((x) => text(x).toLowerCase()))];
 }
@@ -2483,7 +2491,7 @@ function readIds(i, action) {
  * @param {Record<string, any>} i @param {string} action @returns {Entry[] | string}
  */
 function entriesOf(i, action) {
-  const named = i.ids !== undefined && i.ids !== null ? true : i.id !== undefined && i.id !== null && i.id !== "";
+  const named = (i.ids != null && !(Array.isArray(i.ids) && !i.ids.length)) || (i.id !== undefined && i.id !== null && i.id !== "");
   if (named || !Array.isArray(i.tasks) || !i.tasks.length) {
     const ids = readIds(i, action);
     return typeof ids === "string" ? ids : ids.map((id) => ({ id }));
@@ -4004,7 +4012,7 @@ function change(graph, i, fields, vet, threadOf, foundOf, at, { shared, turn = n
       problems.push(unknown);
     }
     // needed_by is an add's, for a new task (g1): a change names the needs of the tasks that need it.
-    if (needed !== undefined) {
+    if (holds(needed)) {
       const ts = readNeededBy(id, needed);
       const ids = "ids" in ts ? ts.ids.filter((x) => x !== id) : [];
       problems.push(`${id}: needed_by is add's, for a new task — ${ids.length ? `to have ${andWords(ids)} need ${id}, change ${ids.length === 1 ? `${ids[0]}'s` : "their"} needs` : `to have tasks need ${id}, change their needs`}`);
