@@ -713,12 +713,14 @@ describe("/autofit typed in the harness chat", () => {
   });
 });
 
-// ---- one writer at a time, and a turn that starts mid-summary owns the session ----
+// ---- one writer at a time, and a turn sent mid-summary waits for it ----
 describe("a compaction write is exclusive", () => {
   let shim, up, sized;
   /** The summary calls that reached the provider: a test waits for the next one with `until`, so a fit that never
    * summarizes fails at the deadline and says so, where a bare wait hung the file. */
   let summaries = 0;
+  /** The requests of the turn sent while a fit summarizes. @type {any[]} */
+  const slow = [];
   before(async () => {
     up = await countedUpstream(async (call) => {
       const last = [...(call.body?.messages || [])].reverse().find((m) => m.role === "user");
@@ -728,7 +730,10 @@ describe("a compaction write is exclusive", () => {
         summaries++;
         await new Promise((r) => setTimeout(r, 600)); // a summary takes its time — the window the guards exist for
         text = "The user opened with turn one.";
-      } else if (said.includes("slow turn")) await new Promise((r) => setTimeout(r, 1500));
+      } else if (said.includes("slow turn")) {
+        slow.push(call.body);
+        await new Promise((r) => setTimeout(r, 1500));
+      }
       else if (said.includes("turn one")) text = "detail ".repeat(2330);
       else if (said.includes("turn two")) text = "detail ".repeat(1000);
       return anthropicReply("", { model: call.body?.model || "m-1", stop: "end_turn", blocks: [{ type: "text", text }], usage: { input_tokens: 5, output_tokens: 3 } });
@@ -774,16 +779,25 @@ describe("a compaction write is exclusive", () => {
     assert.equal((await rowsOf(id)).length, 1);
   });
 
-  test("a turn that starts while the summary is written owns the session: the fit writes nothing", async () => {
+  // (changed in the open, the P0 handoff's t220: a turn sent while the fit's summary was written ran at once on the
+  // history being compacted, and the fit threw the summary paid for away. The turn waits for the fit now, and goes on
+  // what it leaves.)
+  test("a turn sent while the summary is written waits for it: the fit lands, and the turn goes on its summary", async () => {
     const id = await session();
     const asked = summaries;
     const pending = fit(id);
     await until(() => summaries > asked, "the fit's summary call");
     const turn = shim.api(`/api/sessions/${encodeURIComponent(id)}/turns`, { method: "POST", body: { content: "slow turn" } });
     const r = await pending;
-    assert.equal(r.status, 409);
-    assert.match(await r.text(), /a turn started while \/autofit summarized; nothing was written/);
-    assert.equal((await turn).status, 200, "the turn itself runs untouched");
-    assert.equal((await rowsOf(id)).length, 0);
+    assert.equal(r.status, 200, await r.clone().text());
+    const done = await r.json();
+    assert.equal(done.action, "compacted", done.note);
+    const ran = await turn;
+    assert.equal(ran.status, 200, "the turn runs once the fit is done");
+    await ran.text();
+    assert.equal((await rowsOf(id)).length, 1, "the summary paid for is kept");
+    const [summary, , said, ...more] = slow.at(-1)?.messages || [];
+    assert.match(summary?.content?.[0]?.text || "", /^\[Filament compacted turns 1–2 into the summary below\./, "the turn goes on the summary");
+    assert.deepEqual([said?.content?.[0]?.text, more], ["slow turn", []], "and on nothing it stands for");
   });
 });

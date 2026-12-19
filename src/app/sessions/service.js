@@ -489,6 +489,14 @@ const ownTasksOf = (list) =>
   }));
 
 /**
+ * Whether what the person typed is a command Filament answers itself, which reaches no model (HarnessV3-Launch LD-D6):
+ * `own` its chat command (commands/recognize.js), `/status`, `/cost` and `/help`, and in a coding agent's session
+ * (`up`) Filament's agent commands (`/compact`, `/sessions`…, commands/acp.js).
+ * @param {string} typed @param {any} own @param {string | null | undefined} up
+ */
+const answeredHere = (typed, own, up) => !!own || !!parseStatusCommand(typed.trim()) || (!!up && !!parseAgentCommand(typed.trim()));
+
+/**
  * A memory call whose coded refusal becomes the row's answer: `not-found` → 404, `invalid` → 400. Anything uncoded —
  * a missing archive, a bug — goes on as it was, to the admin edge.
  * @template T @param {() => T} fn @returns {T}
@@ -4210,11 +4218,25 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const alone = by === "wake" || by === "goal" || by === "resume" || by === "unanswered" || by === "switch" ? notByItself(chain) : null;
     if (waking && alone) throw refusal(409, `${archivedSaid(alone)}, and Filament starts no turn in it by itself: its next turn carries what came`, { wake: "archived" });
     if (waking && (held || own)) throw refusal(409, WAKE_HELD, { wake: "held" });
+    /**
+     * Filament's own turn refused while room is made for the chat (`roomNow`), in its kind's words — a wake, a goal's
+     * round, a watcher's wake or guidance, the card's no —; null for any other turn. Asked as the turn starts, and again
+     * once its lock is taken: a compaction claimed meanwhile holds it back as well, where the person's message waits for
+     * it (the review of t220).
+     */
+    const roomRefusal = () => {
+      if (by === "wake" || by === "goal") return roomNow(chain.id, roomMine) ? refusal(409, WAKE_ROOM, { wake: "room" }) : null;
+      if ((by === "watch" || by === "guide") && !held && !own && roomNow(chain.id, roomMine))
+        return by === "watch" ? refusal(409, "room is being made for this chat: the watcher's turn goes once it is made", { watch: "room" })
+          : refusal(409, "room is being made for this chat: the watcher's guidance goes once it is made", { guide: "room" });
+      return by === "unanswered" && roomNow(chain.id) ? refusal(409, WAKE_ROOM, { unanswered: "room" }) : null;
+    };
+    const roomRefused = roomRefusal();
     // Nor while room is made for the chat, nor before the person's message it was made for has gone (the owner's of
     // 11-09: a letter's wake ran on the session being compacted away, its cold context read whole, ahead of that
     // message). Final for the waker: that message's turn carries what came, and the room's end asks again where none
     // follows (`roomFor`).
-    if (waking && roomNow(chain.id, roomMine)) throw refusal(409, WAKE_ROOM, { wake: "room" });
+    if (waking && roomRefused) throw roomRefused;
     if (waking && pausedNow(chain)) throw refusal(409, "a question waits for an answer: the answer's turn hears the command's end", { wake: "asking" });
     if (waking && stoppedSince(chain)) throw refusal(409, "the chat was stopped: the next message carries the command's end", { wake: "stopped" });
     // A chat with no turn yet has no work of its agent's to go on with: its first message carries the report.
@@ -4230,7 +4252,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     if (goaling && alone) throw refusal(409, `${archivedSaid(alone)}, and Filament starts no turn in it by itself: the goal's round stays owed`, { wake: "archived" });
     if (goaling && (held || own)) throw refusal(409, WAKE_HELD, { wake: "held" });
     // The round stays owed: the room's end asks for it again (`roomFor`).
-    if (goaling && roomNow(chain.id, roomMine)) throw refusal(409, WAKE_ROOM, { wake: "room" });
+    if (goaling && roomRefused) throw roomRefused;
     if (goaling && pausedNow(chain)) throw (goalOwed.delete(chain.id), refusal(409, "a question waits for an answer: its turn decides the goal's next round", { wake: "asking" }));
     if (goaling && stoppedSince(chain)) throw (holdGoal(chain.id, "stopped"), refusal(409, "the chat was stopped: the goal waits for /goal go", { wake: "stopped" }));
     const goalNow = goaling ? memory.goalFor?.(chain.id) : null;
@@ -4313,7 +4335,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     // keeps what it heard, and sends it as the chat lets go.
     const watching = by === "watch";
     if (watching && !isWatchWake({ content: input?.content })) throw refusal(400, "a watcher's wake turn carries a watcher's wake");
-    if (watching && !held && !own && roomNow(chain.id, roomMine)) throw refusal(409, "room is being made for this chat: the watcher's turn goes once it is made", { watch: "room" });
+    if (watching && roomRefused) throw roomRefused;
     if (watching && !held && !own && pausedNow(chain)) throw refusal(409, "a question waits for the person's answer: the watcher's turn goes once the answer's turn ends", { watch: "asking" });
     if (watching && !held && !own && stoppedSince(chain)) throw refusal(409, "the chat was stopped: the watcher's turn goes after the person's next message", { watch: "stopped" });
     // A watcher's guidance to the chat it watches, which is at rest (app/watchers/guidance.js): Filament's block and the
@@ -4322,7 +4344,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     // chat's own work.
     const guiding = by === "guide";
     if (guiding && !isGuidance({ content: input?.content })) throw refusal(400, "a watcher's guidance turn carries a watcher's guidance");
-    if (guiding && !held && !own && roomNow(chain.id, roomMine)) throw refusal(409, "room is being made for this chat: the watcher's guidance goes once it is made", { guide: "room" });
+    if (guiding && roomRefused) throw roomRefused;
     if (guiding && !held && !own && pausedNow(chain)) throw refusal(409, "a question waits for the person's answer: the watcher's guidance goes once the answer's turn ends", { guide: "asking" });
     if (guiding && !held && !own && stoppedSince(chain)) throw refusal(409, "the chat was stopped: the watcher's guidance goes after the person's next message", { guide: "stopped" });
     // A routine's run and a Space ask's run are Filament's first message to a chat it made for each (app/routines.js,
@@ -4340,7 +4362,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     if (lapsing && alone) throw refusal(409, `${archivedSaid(alone)}, and Filament starts no turn in it by itself: its card waits for your answer`, { unanswered: "archived" });
     if (lapsing && stoppedSince(chain)) throw refusal(409, "the chat was stopped: its card waits for your answer", { unanswered: "stopped" });
     if (lapsing && (held || own)) throw refusal(409, "a turn holds the chat: it answers the card", { unanswered: "held" });
-    if (lapsing && roomNow(chain.id)) throw refusal(409, WAKE_ROOM, { unanswered: "room" });
+    if (lapsing && roomRefused) throw roomRefused;
     if (lapsing && lapsedCard?.kind !== "permission") throw refusal(409, "no permission card of Filament's loop waits in this chat", { unanswered: "answered" });
     // Filament's own turn going on with one a restart cut off (TG2-D83): Filament's words, not the client's.
     const resuming = by === "resume";
@@ -4507,7 +4529,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     // Compact and send holds it as the person's does: what a wake waited with goes in its turn. No turn of Filament's
     // own is that message (a sync's or a team's result took it once, and a wake could run ahead of the person's).
     // So has the turn a move goes on in: the handoff written first was made for it (`moveOn`).
-    if (who.person || owedMove || carryFirst?.made || roomMine) roomTaken(chain.id);
+    const takesRoom = !!(who.person || owedMove || carryFirst?.made || roomMine);
+    if (takesRoom) roomTaken(chain.id);
     // A message of the person's own — a command they typed and an answer to what waits among them: not Filament's own
     // turns (core/turn-by.js), one nobody is there for (`unattended`), nor another machine's agents' (`commands: false`).
     // One rule for what reads it: when they last wrote, so a start wakes no chat they left over a day ago
@@ -4537,6 +4560,9 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     /** @type {import("./account-recovery.js").Continuation | null} */
     let follow = null;
     try {
+      // A compaction claimed while this turn came to its lock: Filament's own turn is refused as it would have been then.
+      const roomSince = roomRefusal();
+      if (roomSince) throw roomSince;
       if (typeof copy === "string" && copy && copyLease) {
         const lease = copyLease;
         renew = setInterval(() => void lease.start(copy, chain.id, typeof copyMeta?.agentDevice !== "string"), COPY_RENEW_MS);
@@ -4555,14 +4581,26 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       stretchStep(chain.id, "begun", () => stretches.began(chain.id, { woken: who.woken }));
       // Any turn drops the idle wake (idle-wake.js); its back-off goes on only where Filament's check-in alone woke it.
       idleStep(chain.id, () => idleWake?.began(chain.id, { idle: shellsCame === "idle" }));
-      // The agent compacting its own session on request (HarnessV3-ACP AC5-5): this turn goes to that session, and
-      // waits for it — said while it does, as a compaction at the line is. Its stop reaches it there too.
-      const owned = owning.get(chain.id);
-      if (owned) {
-        if (sessionTurns && lock) sessionTurns.setPhase(chain.key, lock, { kind: "compacting", method: "own", since: now() });
-        await Promise.race([owned, new Promise((r) => live.cancel.signal.addEventListener("abort", r, { once: true }))]);
-        if (sessionTurns && lock) sessionTurns.setPhase(chain.key, lock, null);
+      // Room being made for the chat outside a turn — a summary or a fold on request (Compact, /autofit, a switch's
+      // handoff), or the agent compacting its own session (HarnessV3-ACP AC5-5), whose session this turn goes to —: the
+      // turn waits for it, said while it does as a compaction at the line is, and goes on what it leaves (the P0
+      // handoff's t220: it went at once on the history being compacted away, and the summary paid for was thrown away).
+      // Its stop ends the wait; the compaction goes on. A command Filament answers itself reaches no model: it is
+      // answered at once.
+      const typedFirst = commands ? personTextAt({ messages: [{ role: "user", content }] }, 0) : "";
+      const answersItself = !!typedFirst && answeredHere(typedFirst, chatCommandOf(typedFirst, { memory, situated: memory.isOpen() }), agentSessionOf(cfg, inner));
+      for (let room = answersItself ? null : roomMaking(chain.id); room; room = roomMaking(chain.id)) {
+        roomWaits.add(live);
+        try {
+          if (sessionTurns && lock) sessionTurns.setPhase(chain.key, lock, { kind: "compacting", method: room.method, since: now() });
+          await Promise.race([room.ended, new Promise((r) => live.cancel.signal.addEventListener("abort", r, { once: true }))]);
+        } finally {
+          roomWaits.delete(live);
+          if (sessionTurns && lock) sessionTurns.setPhase(chain.key, lock, null);
+        }
         if (live.cancel.signal.aborted) throw refusal(409, "the turn was stopped from the harness before it was sent to the model");
+        // The room made with this message to follow is taken by it (`roomTaken`), as at its lock.
+        if (takesRoom) roomTaken(chain.id);
       }
       const copying = copies?.running(chain.id) || null;
       if (copying) await waitForCopy(chain, lock, live, copying);
@@ -4620,7 +4658,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       let agentUp = agentSessionOf(cfg, inner);
       // A coding agent's session also has Filament's agent commands (`/compact`, `/sessions`…, commands/acp.js): none
       // reaches the agent's model as a message.
-      const typedCommand = !!own || !!parseStatusCommand(typed.trim()) || (!!agentUp && !!parseAgentCommand(typed.trim()));
+      const typedCommand = answeredHere(typed, own, agentUp);
       // Resolve the account while this chat holds the turn, before measuring
       // history or asking about migration. Only this chat can opt itself in.
       const ordered = orderFor(cfg, settings.layers.session, inner);
@@ -9247,6 +9285,9 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const stopper = compactionStop(chain, within);
     const stop = stopper.signal;
     try {
+      // A turn that took the session while the room was weighed goes on the history as it stands, with no claim to wait
+      // for: refused before anything is paid for. Any sent from here on waits for it (`turnOnce`).
+      if (heldByOther(chain, within)) throw refusal(409, "a turn is running in this session; compact when it ends");
       /** Why the agent could not make room its way, when that was the way: Filament made room on its copy instead. */
       let agentFailed = null;
       /** @type {Awaited<ReturnType<typeof compactor.run>> | Awaited<ReturnType<typeof compactor.own>> | null} */
@@ -9281,7 +9322,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
             chain, doc: eff, turns: adaptForCompose(completed, eff, chain, compactions, { loop: !agentUp }), compactions, sessionModel: inner, window: at?.window ?? window, measure: w.measure, trigger, method, signal: stop,
             transfer: pass?.transfer,
             guard: () =>
-              heldByOther(chain, within) ? "a turn started while the compaction ran; nothing was written — compact when it ends"
+              headTaken(chain, within) ? "a turn started while the compaction ran; nothing was written — compact when it ends"
                 : askingNow(chain.id) ? "a question was asked while the compaction ran; nothing was written — answer it first, then compact"
                   : pass?.guard() || null,
             root: loopRootOf(chain), job: progress.job, onStep: progress.onStep,
@@ -9871,8 +9912,13 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     else settle(j);
   });
 
-  /** Sessions a compaction summary is being written for right now: one writer per session, whichever door asked. */
-  const compacting = new Set();
+  /**
+   * Sessions a compaction is being written for outside a turn right now — one writer per session, whichever door
+   * asked —, with its end, which a turn sent meanwhile waits for (`turnOnce`). @type {Map<string, Promise<void>>}
+   */
+  const compacting = new Map();
+  /** The turns that wait for the room being made (`turnOnce`): each goes on what the compaction leaves. @type {WeakSet<object>} */
+  const roomWaits = new WeakSet();
   /**
    * Sessions whose room was made for the person's message, which goes once it is (the page's Compact and send, the
    * owner's of 11-09), until that message's turn takes the session (`roomTaken`) — `roomHoldMs` at most, past which its
@@ -9886,6 +9932,15 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * Filament's own it was made for (`mine`). @param {string} chainId @param {boolean} [mine]
    */
   const roomNow = (chainId, mine = false) => compacting.has(chainId) || owning.has(chainId) || (!mine && roomFor.has(chainId));
+  /**
+   * The room being made for a session outside a turn, which a turn sent meanwhile waits for: the agent compacting its
+   * own session, else the compaction's write — a summary, as a fold calls no model and is made at once.
+   * @param {string} chainId
+   */
+  const roomMaking = (chainId) => {
+    const own = owning.get(chainId);
+    return own ? { ended: own, method: "own" } : compacting.has(chainId) ? { ended: compacting.get(chainId), method: "summary" } : null;
+  };
   /** The room's wakes and goal rounds, asked again (`roomMade`, the server's wakers). @param {string} chainId */
   const askAgain = (chainId) => {
     try {
@@ -9915,15 +9970,19 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     roomFor.set(chainId, t);
   };
   /**
-   * Claim the session's one compaction write; the returned function releases it. `sending`: the person's message goes
-   * once the room is made (`roomEnded`). @param {any} chain @param {{ sending?: boolean }} [o]
+   * Claim the session's one compaction write; the returned function releases it, and ends the wait of a turn sent
+   * meanwhile. `sending`: the person's message goes once the room is made (`roomEnded`).
+   * @param {any} chain @param {{ sending?: boolean }} [o]
    */
   const claimCompaction = (chain, { sending = false } = {}) => {
     if (compacting.has(chain.id)) throw refusal(409, "a compaction is already being written for this session; wait for it");
-    compacting.add(chain.id);
+    /** @type {() => void} */
+    let ended = () => {};
+    compacting.set(chain.id, new Promise((done) => (ended = done)));
     return () => {
       compacting.delete(chain.id);
       roomEnded(chain.id, sending);
+      ended();
     };
   };
   /**
@@ -9957,6 +10016,14 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
   const heldByOther = (chain, within = null) => {
     const own = liveTurns.get(chain.id);
     return !!(sessionTurns?.holder(chain.key) || own) && !(own && within && own.res === within);
+  };
+  /**
+   * Whether a turn that started while a compaction was written owns the history's head, so the compaction writes
+   * nothing: not one that waits for it to end (`roomWaits`), which goes on what it leaves. @param {any} chain @param {any} [within]
+   */
+  const headTaken = (chain, within = null) => {
+    const own = liveTurns.get(chain.id);
+    return heldByOther(chain, within) && !(own && roomWaits.has(own));
   };
 
   /**
@@ -10105,7 +10172,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         after = await weigh(upTo, text, back);
       }
       if (stop.signal.aborted) throw refusal(409, "stopped before anything was written");
-      if (heldByOther(chain, within)) throw refusal(409, "a turn started while /autofit summarized; nothing was written — run it again when the turn ends");
+      if (headTaken(chain, within)) throw refusal(409, "a turn started while /autofit summarized; nothing was written — run it again when the turn ends");
       if (askingNow(chain.id)) throw refusal(409, "a question was asked while /autofit summarized; nothing was written — answer it first, then run it again");
       // How long the fit took to write (HarnessV4_Tasks U3-5): every summary of its cut, and their weighing.
       // The row and the boundary the answer carries say the same: over a pointer, what it left out (`pointed`).

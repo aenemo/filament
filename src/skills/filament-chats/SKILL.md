@@ -236,6 +236,7 @@ run inside the draft.
 - What waited (reports, results, letters) rides the next message oldest first, in half the room under the line;
   the rest waits, across a restart too, for the turn after. Each goes once.
 - **Compact now…** or `/compaction` opens the card. **Show summary** opens the result. **Undo** until next send.
+  A message sent while it writes waits, then goes on the summary.
 - Sub-agents compact at 85%. Handoff shows what fits. After a limit, **Summary by** can use the last
   model or a side model (`context.compaction.model`, else memory's).
 - In two windows the first writes. Type, send or press a control to take over. View-only devices can't act.

@@ -24,6 +24,7 @@ import { until } from "./helpers/wait.js";
 import { HOUSE_ONLY_HEADERS } from "../src/services/house.js";
 import { EventEmitter } from "node:events";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { wakeWords } from "../src/core/routines.js";
 
 const dir = mkdtempSync(join(tmpdir(), "filament-sessions-"));
 const folder = mkdtempSync(join(dir, "project-"));
@@ -1448,6 +1449,81 @@ describe("native sessions: the service", () => {
     assert.deepEqual(asked, [id], "it waits for the message");
     await until(() => (asked.length === 2 ? true : null), "asked again past the wait", { timeoutMs: 5000 });
     assert.equal((await s4.turn(id, { goal: true }, fakeReq(), new FakeRes()).catch((e) => e)).extra?.wake, "told", "and nothing holds a round any more");
+  });
+
+  // (fails before: yes — the review of t220: the message took the room at its lock, while the summary was still being
+  // written; the room's end then held the wakes back once more, and asked them again past that wait)
+  test("the person's message sent while room is made for it waits for it, then takes the room: nothing is asked again", async () => {
+    /** @type {string[]} */
+    const asked = [];
+    const turns = new SessionTurns();
+    const s5 = createSessions({ ...deps(fakePipeline()), sessionTurns: turns, roomMade: (chainId) => asked.push(chainId), roomHoldMs: 150 });
+    const { id } = s5.create({ cwd: folder, model: "agent/m" });
+    const say = (/** @type {string} */ content) => s5.turn(id, { content }, fakeReq(), new FakeRes());
+    await say("turn 1");
+    await say("turn 2");
+    const key = archive.getChain(id).key;
+    const was = memory.callModel;
+    const writing = deferred();
+    const go = deferred();
+    memory.callModel = async (a) => {
+      writing.resolve(a);
+      await go.promise;
+      return was(a);
+    };
+    try {
+      const made = s5.compact(id, { sending: true });
+      await writing.promise;
+      const sent = say("the message");
+      await until(() => (turns.holder(key)?.phase?.kind === "compacting" ? true : null), "the message waiting for the room");
+      go.resolve(undefined);
+      assert.equal((await made).ok, true);
+      await sent;
+    } finally {
+      memory.callModel = was;
+    }
+    await new Promise((r) => setTimeout(r, 300));
+    assert.deepEqual(asked, [], "the message came: nothing is asked again");
+    await assert.rejects(s5.turn(id, { wake: true }, fakeReq(), new FakeRes()), (/** @type {any} */ e) => e.extra?.wake === "told", "no room holds a wake back");
+  });
+
+  // (fails before: yes — the review of t220: a watcher's turn that found no room as it started, and came to its lock as a
+  // summary was claimed, waited for it as the person's message does, and then ran ahead of the person's)
+  test("a watcher's turn that comes to its lock while room is being made is refused as it would have been as it started", async () => {
+    const turns = new SessionTurns();
+    /** @type {(() => Promise<any>) | null} */
+    let meanwhile = null;
+    const pipe = fakePipeline();
+    const s6 = createSessions({ ...deps(pipe), sessionTurns: turns, threadReady: async () => (await meanwhile?.(), { ok: true }) });
+    const { id } = s6.create({ cwd: folder, model: "agent/m" });
+    await s6.turn(id, { content: "turn 1" }, fakeReq(), new FakeRes());
+    await s6.turn(id, { content: "turn 2" }, fakeReq(), new FakeRes());
+    const was = memory.callModel;
+    const writing = deferred();
+    const go = deferred();
+    memory.callModel = async (a) => {
+      writing.resolve(a);
+      await go.promise;
+      return was(a);
+    };
+    /** @type {Promise<any> | null} */
+    let made = null;
+    // Room claimed after the watcher's turn found none, before it takes its lock.
+    meanwhile = async () => {
+      meanwhile = null;
+      made = s6.compact(id, { sending: true });
+      await writing.promise;
+    };
+    try {
+      const before = pipe.calls.length;
+      const watched = wakeWords({ id: "r9", title: "Supervisor", task: "Read its turn; say where it drifted." }, { project: "P", when: "a turn of this chat ends", by: "you" });
+      await assert.rejects(s6.turn(id, { watch: true, content: [{ type: "text", text: watched }] }, fakeReq(), new FakeRes()), (/** @type {any} */ e) => e.status === 409 && e.extra?.watch === "room");
+      assert.equal(pipe.calls.length, before, "nothing of it was sent");
+      go.resolve(undefined);
+      assert.equal((await made)?.ok, true, "the room is made");
+    } finally {
+      memory.callModel = was;
+    }
   });
 
   // (fails before: yes — HarnessV4_Tasks U3-5, UX-8: the row kept how long a compaction took only where a coding agent

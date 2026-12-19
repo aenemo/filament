@@ -9419,6 +9419,10 @@ without any.
 **While a compaction runs**, a row under the last turn says so, whichever way it started (the line, Compact now,
 `/autofit`): who writes the summary, how much is written, how long it has run and how long since the last byte.
 **Stop** on the row stops the write, and nothing is compacted; a compaction written inside a turn stops with its turn.
+A message you send while one is written outside a turn (Compact now, `/autofit`, a switch's handoff) waits for it,
+said as *compacting first*, then goes on what it leaves: the summary is kept, and paid for once. Stop on that message
+ends its wait: a summary of Compact now or `/autofit` still lands, while a move's handoff is dropped, as Stop drops the
+move. A command Filament answers itself (`/status`, `/cost`, `/help`) is answered at once.
 
 **When it lands**, its row stays in the transcript: "⌁ turns 1–4 compacted into one summary · 380k → 41k · 1m 12s ·
 claude-opus-5-5 · cost $0.0421". That is the request before and after, the time it took, who wrote the summary and
