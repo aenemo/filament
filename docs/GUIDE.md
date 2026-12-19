@@ -9444,7 +9444,10 @@ Then and Back after a break; under How it makes room, its way; and under Advance
   tools in every chat: it reads that chat's own record whole, a turn's tool output among it, never memory.
 - **A switch asks first, where you let it.** With **Settings › Experimental › Ask before a handoff** off (the
   default), Filament answers the switch's card as it recommends, the cheapest way first, and your message goes: back
-  on an agent whose session is still up, the turns it missed; else, where the turns since the newest summary weigh no
+  on an agent whose session is still up, the turns it missed, Whole, where they weigh no more than the instant line and
+  fit its line with what the session holds — on another of its models, what it holds with them within the instant line
+  too (past any, the session is let go and a new one starts by this order);
+  else, where the turns since the newest summary weigh no
   more than the instant line whole (20K by default), the chat as it stands (into a coding agent, where you chose no
   form under **Carry earlier turns as**), which costs less than any summary and leaves nothing out; else a summary by the side that answered last from its warm cache (never one whose provider just
   ran out); else the instant fold within its line, no model call; else the side model's summary; else the fold past
@@ -9461,7 +9464,8 @@ Then and Back after a break; under How it makes room, its way; and under Advance
   happens now: the new side starts a new session of the chat and Filament hands it its own copy — the newest
   compaction's summary and the turns since, or every turn — while the agent's thinking stays behind and nothing is
   cached there yet. Back on an agent whose session of the chat is still up, the card says it goes on in it and is handed
-  the turns it missed — unless the copy took a summary that session never saw since (the other side's agent compacted
+  the turns it missed, Whole unless you chose a form — where they weigh no more than the instant line and fit its line
+  with what it holds, else it starts a new session as any switch does; and unless the copy took a summary that session never saw since (the other side's agent compacted
   its own context, or Filament summarized the copy): its session then holds what that summary stands for, and a new one
   starts from the summary instead, the card's forms weighed as for any new session. The card lists the forms, fullest first, each with what it weighs in the new window (the
   agent's own prompt and tools counted) and, past the line, that room is made first. On an account switch, as on a
@@ -9482,7 +9486,9 @@ Then and Back after a break; under How it makes room, its way; and under Advance
   (else compacts its own context) on the model it ran on; else the instant fold, the side model's summary, or the fold
   past its line. Your message then starts a fresh session on the new model from that compaction. Within the line the
   session goes on as it stands. With **Ask before a handoff** on, a card asks first and names both models; *Send as it
-  is* goes on in the session.
+  is* goes on in the session. A turn nobody is there for — a wake, a goal's round — makes the same room before it goes,
+  whatever the switch says; Stop while that room is made and a wake waits for your next message, a goal's round for
+  `/goal go`.
 - **What happens to Filament's copy.** Filament saves every turn. When the agent shares its own summary,
   Filament reuses it without a second model call. If the agent shares none (Codex, Cursor), Filament's copy starts
   where it compacted all the same, with a line in the summary's place that says the turns before it are not in the

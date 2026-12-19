@@ -876,11 +876,12 @@ describe("through the app: a switch into an agent", () => {
     assert.equal(body.error, `You switched accounts: ${q.to.name} takes over from ag, on the same model (fake-big). It starts a new session of this chat now, and Filament hands it the conversation from its own copy: every turn so far, in the form you choose below. The agent's thinking stays behind, and nothing of the chat is cached on this account yet. ag can write a summary of it first, from its cache while it is still warm, for ${q.to.name} to start from.`);
     // Send as it is goes with the form the question suggests, as for any switch: Whole, the chat within the instant line.
     assert.deepEqual(await notesOf(await post({ content: "three", sendAsIs: true })), [`compose: agent: you switched to ${q.to.name} from ag, another account of the same agent, so this turn starts a fresh agent session from Filament's copy of the chat, earlier turns carried as Whole (a switch carries a chat within the instant line whole)`]);
-    // Back on the first account: its session of the chat is still up, so it goes on in it, handed what it missed.
+    // Back on the first account: its session of the chat is still up, so it goes on in it, handed what it missed —
+    // Whole, as it is within the instant line (the owner's of 12-19).
     const back = await post({ content: "four", settingsPatch: { model: { name: "ag/fake-big" } } });
     const asked = JSON.parse(await back.text());
     assert.equal(back.status, 409, JSON.stringify(asked));
-    assert.deepEqual([asked.switchQuestion.account, asked.switchQuestion.resumes, asked.switchQuestion.suggested], [true, true, "fold"]);
+    assert.deepEqual([asked.switchQuestion.account, asked.switchQuestion.resumes, asked.switchQuestion.suggested], [true, true, "plain"]);
     assert.match(asked.error, /^You switched accounts: ag takes over from .+, on the same model \(fake-big\)\. ag still has its own session of this chat from before: it goes on in it now, and Filament hands it the turns it missed from its own copy, in the form you choose below/);
     const opened = calls().filter((c) => c.method === "session/new").length;
     assert.deepEqual(await notesOf(await post({ content: "four", carry: "words" })), [`compose: agent: you switched to ag from ${q.to.name}, another account of the same agent, and ag's own session of this chat is still up: it goes on in it, handed the turns it missed from Filament's copy as Words (chosen on the switch's card)`]);
