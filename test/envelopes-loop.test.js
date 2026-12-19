@@ -506,7 +506,7 @@ test("the main agent's envelope dismisses lines of what is still open by their i
 // (fails before: yes for its sub-agent's part — the owner's of 11-04: a sub-agent had no envelope tool, so it wrote the
 // agent that launched it no letter, and a fork's was refused)
 test("the envelope tool: after wait for a session's agent; a sub-agent and a fork keep it to write the agent that launched them; nothing sealed says so", async () => {
-  assert.equal(PROMPT_VERSION, 144);
+  assert.equal(PROMPT_VERSION, 145);
   assert.match(TOOL_TEXT.envelope, /^Your mailbox: open the results other agents sent you, and write letters\. Unless the chat takes results whole, one that lands while you work shows as one line/);
   const names = toolSetFor({ delegateRead: false }).map((t) => t.name);
   assert.equal(names.indexOf(ENVELOPE), names.indexOf("wait") + 1);

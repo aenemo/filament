@@ -17,6 +17,24 @@ import { SWITCH_KNOBS, codexSpeedWords } from "../app/sessions/switch-runs-on.js
 export const SET_USAGE = "set <setting> <value> | set <setting> --unset — with --chat <id>, --project <folder | name | id> or --defaults; with --chat, --now [--carry <form> [--side-model <model>]] switches a turn running there at its next step";
 export const SHOW_USAGE = "settings show --chat <id> | --project <folder | name | id> | --defaults [<setting or prefix>] [--all]";
 
+/** Where a variable passed to commands has its value, as `GET /api/env-pass` names it (tools/passed-env.js `PassedFrom`). */
+const ENV_FROM = Object.freeze({
+  sealed: "pasted in Filament, sealed",
+  filament: "Filament's own environment",
+  user: "your user variables",
+  system: "the system's variables",
+  launchd: "launchd's environment",
+});
+/**
+ * `filament settings env`: each variable passed to commands and where its value comes from, never a value; a list with
+ * none says how to add one. @param {unknown} names @returns {string[]}
+ */
+export function envPassLines(names) {
+  const list = Array.isArray(names) ? names : [];
+  if (!list.length) return ["No variable is passed to commands beside what Filament passes by itself: add one in Settings › Agent loop › Variables passed to commands."];
+  return list.map((n) => `${n?.name}: ${ENV_FROM[/** @type {keyof typeof ENV_FROM} */ (n?.from)] || (n?.pastes === false ? "not set — set it in your environment" : "not set — paste a value in Settings › Agent loop › Variables passed to commands, or set it in your environment")}`);
+}
+
 /** A chat's own words for its commands, as the command line says them. @param {string} s */
 export const cliWords = (s) =>
   String(s)

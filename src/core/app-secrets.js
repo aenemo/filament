@@ -17,6 +17,16 @@ export const SECRET_VALUE_MAX = 8192;
  */
 const RESERVED = /^(PATH|PATHEXT|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|PROGRAMDATA|TEMP|TMP|SHELL|NODE_OPTIONS|FILAMENT_[A-Z0-9_]*)$/;
 
+/**
+ * The names whose value has a program load, run or hand off to what it names: a shell's startup file, a loader's or an
+ * interpreter's preload and search path, a runtime's options and hooks, a pager, an editor, git's and ssh's programs
+ * and config, Electron's switches. No value pasted for commands takes one (`pastedNameRefusal`), nor reaches a coding
+ * agent's process from there (agent-process.js `agentEnv`), so what a command that only reads would run never moves
+ * under the judge that read it (agent-permits.js).
+ */
+export const RUNS_CODE =
+  /^(BASH_ENV|ENV|PROMPT_COMMAND|SHELLOPTS|BASHOPTS|PS4|LD_[A-Z0-9_]+|DYLD_[A-Z0-9_]+|PYTHONPATH|PYTHONHOME|PYTHONSTARTUP|PERL5OPT|PERL5LIB|PERLLIB|RUBYOPT|RUBYLIB|NODE_PATH|JAVA_TOOL_OPTIONS|JDK_JAVA_OPTIONS|DOTNET_STARTUP_HOOKS|COR_[A-Z0-9_]+|CORECLR_[A-Z0-9_]+|COMPLUS_[A-Z0-9_]+|PSMODULEPATH|PAGER|GIT_PAGER|MANPAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL|GIT_EDITOR|GIT_SSH|GIT_SSH_COMMAND|GIT_ASKPASS|SSH_ASKPASS|GIT_EXTERNAL_DIFF|GIT_EXEC_PATH|GIT_CONFIG|GIT_CONFIG_[A-Z0-9_]+|ELECTRON_[A-Z0-9_]+)$/;
+
 /** How a hidden value reads in what a command said. @param {string} name */
 export const hiddenWords = (name) => `[${name} hidden]`;
 
@@ -28,6 +38,18 @@ export const hiddenWords = (name) => `[${name} hidden]`;
 export function secretNameRefusal(name) {
   if (!SECRET_NAME.test(name)) return `secrets names ${JSON.stringify(name.slice(0, 64))}: a secret's name is its environment variable's, in capitals, digits and _ (GITHUB_TOKEN)`;
   if (RESERVED.test(name)) return `secrets names ${name}, which its commands need from Filament's own environment: name it otherwise`;
+  return null;
+}
+
+/**
+ * Why a variable passed to commands takes no value pasted for it (the secret card's `command`, Settings), or null: its
+ * name is an environment variable's, in capitals, and none a command needs from Filament's own environment, which a
+ * value pasted for it would stand in for. @param {string} name
+ */
+export function pastedNameRefusal(name) {
+  if (!SECRET_NAME.test(name)) return `${JSON.stringify(name.slice(0, 64))} is no variable's name for a pasted value: capitals, digits and _ (OPENAI_API_KEY)`;
+  if (RESERVED.test(name)) return `${name} is what commands need from Filament's own environment: a value pasted for it would stand in for that`;
+  if (RUNS_CODE.test(name)) return `${name} has programs run what its value names, which is no secret: set it in your environment instead`;
   return null;
 }
 

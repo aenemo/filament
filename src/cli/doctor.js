@@ -17,6 +17,8 @@ import { detectHousekeeping } from "../app/housekeeping.js";
 import { loadCursorSdk, findSdkDir, SDK_INSTALL_HINT, SDK_KEY_URL } from "../adapters/agents/cursor-sdk.js";
 import { CodexBridge } from "../adapters/agents/codex/bridge.js";
 import { ownerHeaders } from "../services/owner.js";
+import { createCommandSecrets } from "../services/app-secrets.js";
+import { passedOf, personEnvFresh } from "../adapters/tools/passed-env.js";
 
 /** @typedef {{ level: string, what: string, detail: string, fix?: string }} DoctorItem */
 /** @typedef {{ title: string, items: DoctorItem[] }} DoctorSection */
@@ -76,6 +78,16 @@ export async function runDoctor({ dataDir, turn = false, agentFilter = null, log
   if (running && ownerless) srv.items.push(ownerless.count ? warn(`${ownerless.count} call${ownerless.count === 1 ? "" : "s"} from this computer came to Filament without its owner key since it started`, (ownerless.programs || []).slice(0, 5).map((p) => `${p.agent} (${p.count})`).join(", "), `${ownerless.refused ? "refused" : "answered all the same"}: a browser here pairs with \`filament open\`; a program here that calls Filament's API sends the key from owner.key in the data folder as x-filament-owner, or uses the \`filament\` command line`) : ok("every call from this computer carried Filament's owner key or a pairing"));
   if (running) { // the first model list after a start asks every agent for its models, so allow it time
     try { const r = await fetch(`${base}/v1/models`, { headers: { authorization: `Bearer ${config.server.inboundKeys?.[0] || ""}` }, signal: AbortSignal.timeout(90000) }); const j = await r.json(); const n = (j.data || []).length; srv.items.push(r.ok ? ok(`model list works (${n} names)`) : fail(`model list failed (HTTP ${r.status})`, JSON.stringify(j).slice(0, 200), "check the inbound key")); } catch (/** @type {any} */ e) { srv.items.push(fail("model list failed", e.message)); }
+  }
+  // A variable passed to commands with no value anywhere passes nothing, and says nothing (tools/passed-env.js): the
+  // running Filament says where each comes from; with none, the values pasted are read from the data folder.
+  const passNames = Array.isArray(config.agentLoop?.envPass) ? config.agentLoop.envPass.map(String) : [];
+  if (passNames.length) {
+    let passed = null;
+    if (running) try { const r = await fetch(`${base}/api/env-pass`, { headers: { "x-filament-ui": "1", ...ownerHeaders(dataDir, base) }, signal: AbortSignal.timeout(10000) }); if (r.ok) passed = (await r.json()).names; } catch { /* read here, below */ }
+    if (!Array.isArray(passed)) { await personEnvFresh({ names: passNames }); passed = passedOf({ names: passNames, sealed: createCommandSecrets({ dataDir }).values() }); }
+    const none = passed.filter((p) => !p.from).map((p) => p.name);
+    cfgSec.items.push(none.length ? warn(`Variables passed to commands: ${none.join(", ")} ${none.length === 1 ? "has" : "have"} no value`, "commands get nothing for it", "paste a value in Settings › Agent loop › Variables passed to commands, or set it in your environment") : ok(`Variables passed to commands: each has a value (${passNames.length})`));
   }
 
   // ---- agents

@@ -438,7 +438,7 @@ test("its box says the step it is on, and its card lists them, each with its mar
 });
 
 test("the agents' words: on every engine, a checklist kept while a task of the graph runs is that task's steps, named in task or by naming none of the graph's", () => {
-  assert.equal(PROMPT_VERSION, 144);
+  assert.equal(PROMPT_VERSION, 145);
   assert.match(CODER_GRAPH_TEXT, /its items are tasks of yours on this graph, p1, p2, … in the order you first gave them[^]*While a task you added with the tasks tool runs \(start it first\), a checklist that names it in task, or names none of the graph's tasks, is that task's steps instead: Filament says them on its box, and makes no task of them, so list only that task's steps there\./);
   assert.match(PROMPT.graph, /doing starts it, done ends it\. While a task you added with the tasks tool runs \(start it first\), a checklist that names it in task, or names none of the graph's tasks, is that task's steps instead: Filament says them on its box, and makes no task of them\./);
   // The field both doors take, the loop's plan and a coding agent's checklist.

@@ -37,10 +37,11 @@ import { unansweredText, unansweredWhy, waitedWords } from "../../core/card-wait
  *   itself, as its refusal (a pre-tool hook holds the ask, k2), so nobody need tell it them after — till the hook hands
  *   the card on (`cardHandedOver`)
  * @typedef {{
- *   for: "provider" | "agent" | "app", id: string, name: string | null, label: string, host: string | null,
+ *   for: "provider" | "agent" | "app" | "command", id: string, name: string | null, label: string, host: string | null,
  *   note: string | null, replaces: boolean, why: string,
  * }} SecretAsk  a secret an agent asks the person for (app/secret-asks.js), as Filament found where it goes: a provider's
- *   key, a coding agent's sign-in key or an app's secret (`id` the upstream's or the app's, `name` the app's secret);
+ *   key, a coding agent's sign-in key, an app's secret or a variable for commands (`id` the upstream's, the app's or the
+ *   variable's, `name` the app's secret);
  *   `label` and `host` (where a provider's key is sent) in Filament's words, never the agent's; `note`: what else the
  *   person should know of the place; `replaces`: one is kept there now; `why`: the agent's own words, said as its
  * @typedef {{

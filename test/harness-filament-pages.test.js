@@ -11,7 +11,7 @@ import { defaultConfig } from "../src/config.js";
 import { keyWords } from "../src/ui/lib/format.js";
 import { walkGroup } from "../src/ui/harness/lib/config-rows.js";
 import { reachWords, spanWords } from "../src/ui/lib/log-reach.js";
-import { renderAgentLoop } from "../src/ui/harness/settings/agent-loop.js";
+import { ENV_ONLY_TITLE, FROM_WORDS, NOT_SET_WORDS, renderAgentLoop } from "../src/ui/harness/settings/agent-loop.js";
 import { AGENT_LOOP_ELSEWHERE } from "../src/ui/lib/agent-loop-rows.js";
 import { WORKSPACE_SEG } from "../src/ui/harness/conversation/start-board.js";
 import { renderConnect, rotateWords, SETUPS } from "../src/ui/harness/settings/connect.js";
@@ -297,6 +297,74 @@ describe("Agent loop: drawn by hand", () => {
     assert.deepEqual(p.toasts, [[`Not changed: ${words}`, "err"]]);
     assert.equal(tags(row(), "input")[0].value, "FILAMENT_HOME", "in the page drawn again after the refusal");
     assert.deepEqual(all(row(), "nset-path"), []);
+  });
+
+  // (fails before: yes — a name said nothing of its value, and no value could be given but outside Filament)
+  test("Variables passed to commands: where each value comes from; a value pasted in a field that hides it, kept or forgotten", async () => {
+    /** @type {Record<string, any>} */
+    const from = { OPENAI_API_KEY: { from: "sealed", at: 5, pastes: true }, HTTPS_PROXY: { from: "user", at: null, pastes: true }, MY_LICENCE: { from: null, at: null, pastes: true }, my_dir: { from: null, at: null, pastes: false } };
+    const answer = () => ({ names: Object.entries(from).map(([name, v]) => ({ name, ...v })) });
+    const p = await open(renderAgentLoop, {
+      cfg: (c) => { c.agentLoop.envPass = Object.keys(from); },
+      gets: (path, init) => {
+        if (path === "/env-pass") return answer();
+        if (path === "/env-pass/MY_LICENCE" && init.method === "PUT") {
+          if (init.body.value === "ab") throw refusal(400, { error: "a value is 4 characters or more" });
+          from.MY_LICENCE = { from: "sealed", at: 9 };
+          return { ok: true, ...answer() };
+        }
+        if (path === "/env-pass/OPENAI_API_KEY" && init.method === "DELETE") {
+          from.OPENAI_API_KEY = { from: null, at: null };
+          return { ok: true, ...answer() };
+        }
+        return undefined;
+      },
+    });
+    const row = () => rowOf(p.body, "Variables passed to commands");
+    const chips = () => all(row(), "nset-src").map((n) => [textOf(n), n.attrs.class, n.attrs.title]);
+    assert.deepEqual(chips(), [
+      ["Pasted", "nset-src is-here", FROM_WORDS.sealed[1]],
+      ["Your variables", "nset-src", FROM_WORDS.user[1]],
+      ["Not set", "nset-src is-none", NOT_SET_WORDS[1]],
+      ["Not set", "nset-src is-none", ENV_ONLY_TITLE],
+    ]);
+    assert.deepEqual(buttonsOf(row()).filter((b) => textOf(b) === "Set value…").map((b) => b.attrs.class), ["ghost sm", "ghost sm", "ghost sm", "ghost sm hidden"], "Set value… where the server says a value may be pasted");
+    assert.deepEqual(buttonsOf(row()).filter((b) => textOf(b) === "Forget value").map((b) => b.attrs.class), ["ghost sm", "ghost sm hidden", "ghost sm hidden", "ghost sm hidden"], "Forget value where a value was pasted alone");
+    const item = all(row(), "nset-item")[2];
+    button(item, "Set value…").dispatch("click");
+    const field = tags(item, "input")[0];
+    assert.deepEqual([field.attrs.type, field.attrs["aria-label"], field.focused], ["password", "MY_LICENCE's value", true]);
+    field.value = "ab";
+    button(item, "Keep").dispatch("click");
+    await settle();
+    assert.equal(tags(item, "input")[0], field, "a value refused leaves its field up to put right");
+    field.value = "licence-0123";
+    field.onkeydown({ key: "Enter", preventDefault() {} });
+    await settle();
+    assert.deepEqual(tags(item, "input"), [], "kept, the row is itself again");
+    assert.equal(chips()[2][0], "Pasted");
+    button(row(), "Set value…").dispatch("click");
+    tags(all(row(), "nset-item")[0], "input")[0].onkeydown({ key: "Escape", preventDefault() {} });
+    assert.deepEqual(tags(all(row(), "nset-item")[0], "input"), [], "Escape puts the field away, nothing sent");
+    buttonsOf(all(row(), "nset-item")[0]).find((b) => textOf(b) === "Forget value").dispatch("click");
+    await settle();
+    assert.deepEqual(chips()[0].slice(0, 2), ["Not set", "nset-src is-none"]);
+    assert.deepEqual(p.calls.filter(([, path]) => path.startsWith("/env-pass/")), [
+      ["PUT", "/env-pass/MY_LICENCE", { value: "ab" }],
+      ["PUT", "/env-pass/MY_LICENCE", { value: "licence-0123" }],
+      ["DELETE", "/env-pass/OPENAI_API_KEY", undefined],
+    ]);
+    assert.deepEqual(p.toasts, [
+      ["Not kept: a value is 4 characters or more", "err"],
+      ["MY_LICENCE: kept sealed, every command from the next one gets it", undefined],
+      ["OPENAI_API_KEY: the pasted value is forgotten", undefined],
+    ]);
+    assert.deepEqual(p.writes(), [], "no value rides the configuration");
+  });
+
+  test("Variables passed to commands: a read of where values come from that fails draws no chips", async () => {
+    const p = await open(renderAgentLoop, { cfg: (c) => { c.agentLoop.envPass = ["HTTPS_PROXY"]; } });
+    assert.deepEqual(all(rowOf(p.body, "Variables passed to commands"), "nset-src").map((n) => n.attrs.class), ["nset-src hidden"]);
   });
 
   // (fails before: yes — Reader model was a field of free text for a route's name; the owner's of 11-09)

@@ -9,15 +9,15 @@
 
 export const SECRET = "secret";
 /** A call where the agent has no card to ask on: a sub-agent's, a fork's, or the chat's switch off. */
-export const SECRET_OFF = "Not asked: only a chat's own agent asks the person for a secret, on its chat's card. Tell the person what you need and where it goes; they can set it themselves (Settings › Providers, Settings › Coding agents, or the app's Secrets…).";
+export const SECRET_OFF = "Not asked: only a chat's own agent asks the person for a secret, on its chat's card. Tell the person what you need and where it goes; they can set it themselves (Settings › Providers, Settings › Coding agents, the app's Secrets…, or Settings › Agent loop › Variables passed to commands).";
 /** What a coding agent's call answers where the chat's switch is off (its Tools card): its session keeps the tool listed. */
 export const SECRET_SWITCHED_OFF = "Not asked: this chat's switch for asking for secrets is off (its Tools card). Tell the person what you need and where it goes; they can set it themselves.";
 /** The places a secret may go. */
-export const SECRET_PLACES = Object.freeze(["provider", "agent", "app"]);
+export const SECRET_PLACES = Object.freeze(["provider", "agent", "app", "command"]);
 
 const FIELDS = Object.freeze({
-  for: Object.freeze({ type: "string", enum: SECRET_PLACES, description: "Where it goes: provider, an API key of a provider in Settings › Providers; agent, a coding agent's sign-in key; app, a secret one of the Space's apps names." }),
-  id: Object.freeze({ type: "string", description: "Which one: the provider's id or the coding agent's (as Filament lists them), or the app's name." }),
+  for: Object.freeze({ type: "string", enum: SECRET_PLACES, description: "Where it goes: provider, an API key of a provider in Settings › Providers; agent, a coding agent's sign-in key; app, a secret one of the Space's apps names; command, a variable the commands Filament runs get in their environment." }),
+  id: Object.freeze({ type: "string", description: "Which one: the provider's id or the coding agent's (as Filament lists them), the app's name, or command's variable (OPENAI_API_KEY)." }),
   name: Object.freeze({ type: "string", description: "app: the secret's name, as the app names it. agent: the sign-in way, where it has more than one key way." }),
   why: Object.freeze({ type: "string", description: "What it is for, in a sentence the person reads on the card." }),
 });
@@ -25,7 +25,7 @@ const FIELDS = Object.freeze({
 export const SECRET_TOOL = Object.freeze({
   name: SECRET,
   description:
-    "Ask the person for a secret (an API key, a token, an app's secret) on a card that keeps it where it belongs, so that you and every model never see it. Filament says on the card where it goes, and you hear only whether it was kept and works. Never ask for a secret in chat, nor have one put in a file or a command: ask with this. One card at a time. After the person's Not now, don't ask for that one again this turn.",
+    "Ask the person for a secret (an API key, a token, an app's secret, a variable a command needs) on a card that keeps it where it belongs, so that you and every model never see it. Filament says on the card where it goes, and you hear only whether it was kept and works. Never ask for a secret in chat, nor have one put in a file or a command: ask with this. One card at a time. After the person's Not now, don't ask for that one again this turn.",
   input_schema: Object.freeze({ type: "object", required: ["for", "id", "why"], properties: FIELDS }),
 });
 
@@ -48,7 +48,7 @@ const WHY_CHARS = 500;
 const NAME_CHARS = 200;
 
 /**
- * @typedef {{ for: "provider" | "agent" | "app", id: string, name: string | null, why: string }} SecretWant
+ * @typedef {{ for: "provider" | "agent" | "app" | "command", id: string, name: string | null, why: string }} SecretWant
  *   what a call asks for, read: where, which one, the app's secret or the agent's way, and why
  */
 
@@ -60,7 +60,7 @@ export function secretWantOf(input) {
   const place = String(input?.for ?? "").trim();
   if (!SECRET_PLACES.includes(place)) return { ok: false, error: `for is where the secret goes: ${SECRET_PLACES.join(", ")}` };
   const id = String(input?.id ?? "").trim().slice(0, NAME_CHARS);
-  if (!id) return { ok: false, error: `id is required: ${place === "app" ? "the app's name" : `the ${place === "provider" ? "provider's" : "coding agent's"} id, as Filament lists it`}` };
+  if (!id) return { ok: false, error: `id is required: ${place === "app" ? "the app's name" : place === "command" ? "the variable's name" : `the ${place === "provider" ? "provider's" : "coding agent's"} id, as Filament lists it`}` };
   const name = String(input?.name ?? "").trim().slice(0, NAME_CHARS);
   const why = String(input?.why ?? "").replace(/\s+/g, " ").trim().slice(0, WHY_CHARS);
   if (!why) return { ok: false, error: "why is required: what it is for, in a sentence the person reads on the card" };

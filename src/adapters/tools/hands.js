@@ -37,10 +37,12 @@ const GREP_MAX_LINE = 500;
 const GREP_MAX_MATCHES = 100;
 const MAX_FILE_BYTES = 10 * 1024 * 1024; // read/edit refuse bigger files before loading them: the proxy must not OOM on a model's whim
 
+import { envPassNow, passedOf, personEnv, personEnvFresh, sealedHider, sealedNow } from "./passed-env.js";
 import { HandError, filamentBelow, keptBelow, keptFolders, keptPastBelow, openInside, resolveInside, writeInside } from "./fs-fence.js";
 import { busy, inFileTurn } from "./file-turn.js";
 import { globToRegExp } from "../../core/path-glob.js";
 import { keptOut } from "../../core/read-rules.js";
+import { redactsNow } from "../../core/redact.js";
 import { headBytes, tailBytes, headChars } from "../../core/text.js";
 import { fewAtOnce } from "../../core/at-once.js";
 import { LINE_MAX, createLineReader } from "../../core/lines.js";
@@ -53,7 +55,7 @@ export { HandError, resolveInside };
  * background_command (app/agent/commands.js), so with no em dash: a coding agent's tool texts have none (the owner's
  * tool plan of 11-08).
  */
-export const ENV_WORDS = "The command runs with a filtered copy of the environment (what a build needs, no secrets): if it fails for a variable that is missing (a proxy with a password, a licence path, an SDK's home), name the variable and tell the person to add it under Settings › Agent loop › Variables passed to commands.";
+export const ENV_WORDS = "The command runs with a filtered copy of the environment (what a build needs, no secrets): if it fails for a variable that is missing, ask the person for a secret's value (an API key, a token, a proxy with a password) with the secret tool (for command, the variable's name as id) where you have it; for any other (a licence path, an SDK's home), or without that tool, name the variable and tell the person to add it under Settings › Agent loop › Variables passed to commands.";
 
 /**
  * What the bash tool's description says of its shell (shell.js `SHELL`; the loop's Environment section names the same
@@ -1290,39 +1292,19 @@ const holdsPassword = (k, v) => {
   const s = String(v ?? "");
   return WITH_PASSWORD.test(s) || (PROXIES.includes(k.toUpperCase()) && !s.includes("://") && WITH_PASSWORD.test(`http://${s}`));
 };
-/** Where the names the person passes to commands are read from; from nowhere, until `envPassFrom` says. @type {() => unknown} */
-let envPassOf = () => [];
-/**
- * The names the person passes to commands whatever they read like (`agentLoop.envPass`) are read from `fn`, at each
- * `safeEnv`: the setting holds live, a name written into it reaches the next command started. The composition root
- * says where (server.js); the hands import nothing above them. Answers how to take that back.
- * @param {() => unknown} fn @returns {() => void}
- */
-export const envPassFrom = (fn) => {
-  envPassOf = fn;
-  return () => {
-    if (envPassOf === fn) envPassOf = () => [];
-  };
-};
-/** The names read now: a list's strings, none where the read fails or gives no list. @returns {string[]} */
-const envPassNow = () => {
-  try {
-    const list = envPassOf();
-    return Array.isArray(list) ? list.filter((n) => typeof n === "string") : [];
-  } catch {
-    return [];
-  }
-};
+export { envPassFrom } from "./passed-env.js";
 /**
  * The environment a hand's command is given (the rule is above `SECRETISH`): of `env`, Filament's own by default,
- * what its name or its family lets through and whose value holds no password, and what the person named (`pass`).
- * @param {{ env?: Record<string, string | undefined>, pass?: readonly string[], platform?: string }} [o]
+ * what its name or its family lets through and whose value holds no password, and what the person named (`pass`),
+ * each with its value as passed-env.js finds it: sealed in Filament, `env`'s, or the person's own environment now.
+ * @param {{ env?: Record<string, string | undefined>, pass?: readonly string[], platform?: string, sealed?: Record<string, string>, person?: import("./passed-env.js").PersonEnv }} [o]
  * @returns {Record<string, string | undefined>}
  */
-export function safeEnv({ env = process.env, pass = envPassNow(), platform = process.platform } = {}) {
+export function safeEnv({ env = process.env, pass = envPassNow(), platform = process.platform, sealed = sealedNow(), person = personEnv } = {}) {
   const win = platform === "win32";
   const fold = (/** @type {string} */ k) => (win ? k.toUpperCase() : k);
-  const named = new Set(pass.map(fold));
+  const passed = passedOf({ env, names: pass, sealed, platform, person });
+  const named = new Set(passed.map((p) => fold(p.name)));
   /** @type {Record<string, string | undefined>} */
   const out = {};
   for (const [k, v] of Object.entries(env)) {
@@ -1330,17 +1312,15 @@ export function safeEnv({ env = process.env, pass = envPassNow(), platform = pro
     if (SHELL_TAG.test(k)) out[k] = v;
     // Filament's own never go through, named by the person or not.
     if (fold(k).startsWith("FILAMENT_")) continue;
-    // What the person named goes through whatever it reads like or holds: that is what naming it says.
-    if (named.has(fold(k))) {
-      out[k] = v;
-      continue;
-    }
+    // What the person named goes through whatever it reads like or holds: that is what naming it says (below).
+    if (named.has(fold(k))) continue;
     // Git's own variables go through, but for its config's (GIT_CONFIG_ENV, above): GIT_SSH_COMMAND and the like come
     // from the person's environment, and push and fetch need them. A family's name that reads like a secret stays out;
     // a name the list vouches for is not read for that.
     const family = /^LC_/.test(k) || /^npm_config_/i.test(k) || (/^GIT_/i.test(k) && !GIT_CONFIG_ENV.test(k));
     if ((kept(k, win) || (family && !SECRETISH.test(k))) && !holdsPassword(k, v)) out[k] = v;
   }
+  for (const p of passed) if (p.value != null) out[p.name] = p.value;
   return out;
 }
 const SPILL_MAX_BYTES = 5 * 1024 * 1024; // bound the disk too: a runaway command must not fill the drive
@@ -1595,7 +1575,7 @@ const runCommand = (shell, input, root, opts = {}) =>
       const ceiling = timedOut ? { inMs: Math.max(0, ceilingMs - (Date.now() - started)), words: spanWords(ceilingMs) } : null;
       const { id, s } = keepShell(proc, stop, { command: String(input.command ?? ""), cwd: resolve(root), owner: opts.owner || NO_OWNER, dec, out, produced: chars, ceiling });
       // What the answer shows is read, as a bash_background start's is: the next bash_output reads what follows it.
-      const end = settledEnd(s, !!opts.redact);
+      const end = settledEnd(s, redactsNow(opts.redact));
       const so = outputBetween(s, 0, end, opts.redact);
       s.read = end;
       opts.onMoved?.({ id, timedOut });
@@ -2648,7 +2628,7 @@ const outputBetween = (s, from, to, redact) => {
   const dropped = s.produced - s.out.length;
   const a = Math.max(0, from - dropped);
   const b = Math.max(a, to - dropped);
-  if (!redact) return s.out.slice(a, b);
+  if (!redactsNow(redact)) return s.out.slice(a, b);
   const whole = redact(s.out);
   return whole.slice(sharedHead(redact(s.out.slice(0, a)), whole), sharedHead(redact(s.out.slice(0, b)), whole));
 };
@@ -2679,7 +2659,7 @@ const opBashBackground = async (input, root, opts = {}) => {
   await endCame(s);
   const running = isRunning(s);
   // What the start text shows is read: the model's next bash_output must return only what lands after this.
-  const end = settledEnd(s, running && !!opts.redact);
+  const end = settledEnd(s, running && redactsNow(opts.redact));
   const out = outputBetween(s, 0, end, opts.redact);
   const budget = contentBudget(opts.maxBytes);
   const early = out ? newestOutput(out, budget) : "";
@@ -2989,7 +2969,7 @@ const opBashOutput = async (input, opts = {}) => {
   if (live) s.onOutput = opts.onOutput || null; // the wait streams into the chat as it lands
   const watch = re ? watchLines(s, re, opts.redact) : null;
   if (watch) s.watchers.add(watch.feed);
-  const endNow = () => settledEnd(s, isRunning(s) && !!opts.redact);
+  const endNow = () => settledEnd(s, isRunning(s) && redactsNow(opts.redact));
   const unread = () => endNow() - s.read;
   // What ends the wait: the next output, or with `until` the line it names or a pattern too slow to watch with; the
   // exit, the time, and the turn's stop.
@@ -3011,7 +2991,7 @@ const opBashOutput = async (input, opts = {}) => {
     if (watch) s.watchers.delete(watch.feed);
   }
   const running = isRunning(s);
-  const end = Math.max(s.read, settledEnd(s, running && !!opts.redact));
+  const end = Math.max(s.read, settledEnd(s, running && redactsNow(opts.redact)));
   const fresh = outputBetween(s, s.read, end, opts.redact);
   s.read = end;
   if (!running && s.endedAt != null) sawExit(s, String(input.id), opts.owner);
@@ -3513,7 +3493,41 @@ const opGlob = async (input, root, opts = {}) => {
  *   that a command went on in the background, by the developer's press or its timeout
  */
 export async function runHand(name, input, { root, noRg = false, spillTtlMs = 0, grepTimeoutMs = GREP_TIMEOUT_MS, onOutput = null, signal = null, maxBytes = MAX_BYTES, redact = null, fenced = true, reads = [], theirs = false, past = false, owner = null, shell = null, powershell = null, seen = null, pdftotext = undefined, fullPaths = false, movable = null, readRules = null, ceilingMs = TIMED_OUT_CEILING_MS, onMoved = null, remote = null, fetchLfs = null, env = null } = /** @type {any} */ ({})) {
-  const opts = { noRg, spillTtlMs, grepTimeoutMs, onOutput, signal, maxBytes, redact, fenced, reads, theirs, past, owner, shell, seen, pdftotext, fullPaths, movable, readRules, ceilingMs, onMoved, remote, fetchLfs, env }; // injected, not a module-level test flag
+  // A command starts with the person's variables as they stand now (passed-env.js): one set a moment ago reaches it.
+  if (STARTS_COMMAND.has(name)) await personEnvFresh();
+  const sealed = sealedRedaction(redact, onOutput);
+  const opts = { noRg, spillTtlMs, grepTimeoutMs, onOutput: sealed.onOutput, signal, maxBytes, redact: sealed.redact, fenced, reads, theirs, past, owner, shell, seen, pdftotext, fullPaths, movable, readRules, ceilingMs, onMoved, remote, fetchLfs, env }; // injected, not a module-level test flag
+  try {
+    return await handOf(name, input, root, powershell, opts);
+  } finally {
+    sealed.end();
+  }
+}
+
+/** The hands that start a command. */
+const STARTS_COMMAND = new Set(["bash", "powershell", "bash_background"]);
+
+/**
+ * A value the person sealed for commands (passed-env.js) hidden in what a hand says — a command's output, a file read,
+ * a search's matches — before the session's own redaction, as it is now: one kept while the turn runs is hidden from
+ * its next call on. `onOutput`'s live text too, a value split between two of its pieces held back until the next says
+ * whether it is one. `end`: the piece held back, said once the hand is done.
+ * @param {((text: string) => string) | null} redact @param {((text: string) => void) | null} onOutput
+ */
+function sealedRedaction(redact, onOutput) {
+  const hide = sealedHider();
+  if (!hide.any) return { redact, onOutput, end: () => {} };
+  const live = onOutput ? hide.stream(onOutput) : null;
+  return {
+    redact: redact ? (/** @type {string} */ t) => redact(hide.text(t)) : hide.text,
+    onOutput: live ? (/** @type {string} */ t) => live.push(t) : null,
+    end: () => live?.end(),
+  };
+}
+
+/** One hand, its options read (`runHand`). @param {string} name @param {any} input @param {string} root @param {import("./shell.js").PowerShell | null} powershell @param {any} opts */
+async function handOf(name, input, root, powershell, opts) {
+  const shell = opts.shell;
   switch (name) {
     case "read":
       return opRead(input, root, opts);
@@ -3552,7 +3566,7 @@ export async function runHand(name, input, { root, noRg = false, spillTtlMs = 0,
  */
 export async function runOwnCommand(command, { root, signal = null, redact = null }) {
   try {
-    return await runCommand(SHELL, { command }, root, { signal, redact, untimed: true, bare: true });
+    return await runCommand(SHELL, { command }, root, { signal, redact: sealedRedaction(redact, null).redact, untimed: true, bare: true });
   } catch (/** @type {any} */ e) {
     return { exit: null, output: String(e?.message || e), stopped: false };
   }

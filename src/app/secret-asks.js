@@ -2,17 +2,20 @@
 // Where a secret an agent asks for goes (t-secret-card, agent/secret-tool.js), found by Filament before the card goes
 // up, and what keeps it there: a provider's API key, tested before it is kept (a key the provider refuses is not kept);
 // a coding agent's sign-in key, kept as its account's sign-in keeps one and checked as that checks it; an app's secret,
-// sealed as its Secrets… sheet seals one. The card says the place in Filament's words — a provider's by the host the
-// key goes to, and an address the catalogue does not know says so — never in the agent's. What the person types goes to
-// the keeper alone (services/runs.js `keep`), and the agent hears only how it went, in words of Filament's own, never a
-// value nor an error's text, which could hold one. A chat asks one card at a time, and a place the person said Not now
-// to is not asked again in the same turn. Another machine's agents' chats ask none: what Filament keeps is the person's.
+// sealed as its Secrets… sheet seals one; a variable a command needs, sealed the same way and passed to commands. The
+// card says the place in Filament's words — a provider's by the host the key goes to, and an address the catalogue does
+// not know says so — never in the agent's. What the person types goes to the keeper alone (services/runs.js `keep`), and
+// the agent hears only how it went, in words of Filament's own, never a value nor an error's text, which could hold one.
+// A chat asks one card at a time, and a place the person said Not now to is not asked again in the same turn. Another
+// machine's agents' chats ask none: what Filament keeps is the person's.
 import { fromSecretAsk } from "../adapters/agents/asks.js";
 import { catalogueOrigin } from "../core/providers.js";
 import { ownModelsUrl, upstreamBaseUrl } from "../core/routing.js";
 import { isAgentUpstream } from "../core/schema.js";
 import { agentTitle } from "../core/catalogues.js";
 import { secretWantOf } from "./agent/secret-tool.js";
+import { pastedNameRefusal } from "../core/app-secrets.js";
+import { AGENT_OWN_VAR } from "../adapters/agents/agent-process.js";
 
 /**
  * @typedef {import("../adapters/agents/asks.js").AskForm} AskForm
@@ -75,12 +78,14 @@ const reachOf = (u) => JSON.stringify([u.type, upstreamBaseUrl(u), ownModelsUrl(
  *   test: (u: any) => Promise<{ ok: boolean, status: number }>,
  *   logins: { signIn: (id: string, o: { way: string, key: string }) => Promise<any>, cancelSignIn: (id: string) => Promise<boolean>, endOf: (id: string, since: number, ms: number) => Promise<{ outcome: string } | null>, keyWays: (id: string) => Promise<{ way: string, name: string, label: string, variable: string | null }[]> } | null,
  *   apps?: { projectOf: (chain: string) => string | null } & Pick<import("../services/dashboard-runner.js").DashboardRunner, "secretsOf" | "setSecret"> | null,
+ *   commands?: import("../services/app-secrets.js").CommandSecrets | null,
  *   signInWaitMs?: number,
  * }} deps  `test`: a provider's connection test of the upstream as given (upstream-test.js); `logins`: the coding agents'
  *   sign-ins (agent-logins.js); `apps`: the Space apps' secrets, and the project whose Space a chat's agent is offered
- *   (agent/space.js `spaceProjectOf`) — apart from the space tool, which has no way to them
+ *   (agent/space.js `spaceProjectOf`) — apart from the space tool, which has no way to them; `commands`: the values
+ *   pasted for the variables passed to commands (`agentLoop.envPass`)
  */
-export function createSecretAsks({ config, providers, test, logins, apps = null, signInWaitMs = SIGN_IN_WAIT_MS }) {
+export function createSecretAsks({ config, providers, test, logins, apps = null, commands = null, signInWaitMs = SIGN_IN_WAIT_MS }) {
   /** Most inactive chats kept in the per-chat secret-ask state map. */
   const CHATS_MAX = 512;
   /** Each chat's card open now, and the places the person said Not now to in a turn. @type {Map<string, { open: boolean, turn: string | null, declined: Set<string> }>} */
@@ -267,6 +272,49 @@ export function createSecretAsks({ config, providers, test, logins, apps = null,
     };
   };
 
+  /**
+   * A variable a command needs (tools/passed-env.js): its value sealed as an app's secret is (services/app-secrets.js
+   * `createCommandSecrets`), its name added to Variables passed to commands. Every command Filament runs on this computer
+   * gets it from its next on, and it is hidden where one prints it; a coding agent's own shell once its process starts
+   * again, unless the agent signs in or routes by that name (agent-process.js `AGENT_OWN_VAR`), and what that shell prints
+   * may reach the agent unhidden. A secret only: its value is hidden wherever it appears, in every chat.
+   * @param {SecretWant} w @returns {{ ok: true, secret: Omit<SecretAsk, "why">, keep: SecretKeeper } | { ok: false, error: string }}
+   */
+  const command = (w) => {
+    const store = commands;
+    if (!store) return { ok: false, error: "Not asked: this Filament keeps no values for the variables passed to commands." };
+    const refused = pastedNameRefusal(w.id);
+    if (refused) return { ok: false, error: `Not asked: ${refused}.` };
+    const name = w.id;
+    const own = AGENT_OWN_VAR.test(name);
+    /** @type {SecretKeeper} */
+    const keep = async (value, signal) => {
+      if (signal.aborted) return { kept: false, said: WAIT_ENDED };
+      /** @type {{ ok: true, at: number } | { ok: false, error: string }} */
+      let got;
+      try {
+        got = store.set(name, value);
+      } catch {
+        return { kept: false, said: "Filament could not write it to its data folder: nothing was kept. Type it again, or press Not now" };
+      }
+      if (!got.ok) return { kept: false, said: `${got.error}. Type it again, or press Not now` };
+      return { kept: true, works: null, said: own ? "Filament's commands get it from their next one; no coding agent's own process does, as coding agents sign in by such a name" : "Filament's commands get it from their next one, and a coding agent's own shell once its process starts again" };
+    };
+    return {
+      ok: true,
+      secret: {
+        for: "command",
+        id: name,
+        name: null,
+        label: `${name}, for commands`,
+        host: null,
+        note: `Paste a secret only: every command Filament runs on this computer gets it, and it is hidden wherever it appears, in every chat (a command written to show it another way could). ${own ? "No coding agent's own process gets it: coding agents sign in by such a name." : "A coding agent's own shell gets it too once its process starts again, and what that shell prints may reach the agent unhidden."}`,
+        replaces: Object.hasOwn(store.list(), name),
+      },
+      keep,
+    };
+  };
+
   return {
     /**
      * A card for the secret a call asks for, where its chat may ask one: refused in words where it is another machine's
@@ -292,7 +340,7 @@ export function createSecretAsks({ config, providers, test, logins, apps = null,
       /** @type {{ ok: true, secret: Omit<SecretAsk, "why">, keep: SecretKeeper } | { ok: false, error: string }} */
       let p;
       try {
-        p = v.want.for === "provider" ? provider(v.want) : v.want.for === "agent" ? await agent(v.want, at) : app(v.want, at);
+        p = v.want.for === "provider" ? provider(v.want) : v.want.for === "agent" ? await agent(v.want, at) : v.want.for === "command" ? command(v.want) : app(v.want, at);
       } catch (e) {
         chat.open = false;
         throw e;

@@ -22,6 +22,8 @@ import { createRouter } from "../src/http/router.js";
 import { SHELL, STOP_MS } from "../src/adapters/tools/shell.js";
 import { folderKeyOf } from "../src/services/copies.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { envPassFrom, sealedFrom, sealedHider } from "../src/adapters/tools/passed-env.js";
+import { hiddenFrom } from "../src/core/redact.js";
 
 const JSON_TYPE = { "content-type": "application/json" };
 
@@ -988,4 +990,40 @@ test("the shutdown stops a command that runs on in its grace, its stream gone: n
   const down = (await json("GET", `/exec/${c.id()}`)).body;
   assert.deepEqual([down.state, down.ended, down.reason], ["ended", "closed", "Filament here shut down while it ran on with its stream gone"]);
   assert.equal(a.sseClients.size, 0, "nothing of it is held once it ended");
+});
+
+// (fails before: yes — with no pattern of its own this machine's exec built its redaction as none while nothing was
+// pasted, so a value pasted while a command ran went out bare; and another machine's agents' commands got the values
+// pasted here for this machine's own)
+test("a value pasted for commands: hidden from the piece after it is pasted, nothing held back before; another machine's agents' commands never get it", async () => {
+  const KEY = "sk-shimtest-exec-0123456789abcdef";
+  /** @type {Record<string, string>} */
+  let values = {};
+  const stopNames = envPassFrom(() => ["SHIMTEST_PASTED"]);
+  const stopSealed = sealedFrom(() => values);
+  const stopHiding = hiddenFrom(() => sealedHider());
+  try {
+    const { call, json } = rows({ agentLoop: { permissions: "auto", roots: [tmpdir()] } });
+    const res = standIn();
+    const c = call("POST", "/exec", { res, body: { cwd: root, command: `node -e "process.stdout.write('first'); setTimeout(() => process.stdout.write(' ${KEY} end' + String.fromCharCode(10)), 1500)"` } });
+    const out = () => res.events().filter((e) => e.type === "output").map((e) => e.text);
+    assert.ok(await waitFor(() => out().length > 0, 10_000), "its first piece went out before the command ended");
+    assert.deepEqual(out(), ["first"], "with nothing to hide, a piece goes out as it comes");
+    values = { SHIMTEST_PASTED: KEY };
+    await c.done;
+    assert.equal(out().join(""), `first [SHIMTEST_PASTED hidden] end\n`);
+    const print = `node -e "process.stdout.write(String(process.env.SHIMTEST_PASTED))"`;
+    const text = (/** @type {any} */ b) => (b.output || []).map((/** @type {any} */ p) => p.text).join("");
+    const mine = await json("POST", "/exec?stream=0", { body: { cwd: root, command: print } });
+    assert.equal(text(mine.body), "[SHIMTEST_PASTED hidden]", "this machine's own command runs with it");
+    const theirs = call("POST", "/exec", { who: agentsOf("phone"), body: { cwd: root, command: print } });
+    assert.ok(await waitFor(() => theirs.res.events().some((e) => e.type === "ask"), 10_000));
+    await json("POST", `/exec/${theirs.id()}/answer`, { body: { allow: true } });
+    await theirs.done;
+    assert.equal(theirs.res.events().filter((e) => e.type === "output").map((e) => e.text).join(""), "undefined");
+  } finally {
+    stopHiding();
+    stopSealed();
+    stopNames();
+  }
 });

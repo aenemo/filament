@@ -13,8 +13,10 @@ description: Load it when the person asks what an agent can do in Filament, why 
    `mcp__filament__<tool>`): the graph, the checklist, memory, `agent`, `background_command`, `come_back`, `skill`,
    `space`, `artifact`, `show_visual`, `browser`, `lsp`, `secret`, and the rest, loaded up front in Claude Code and
    Codex; where its chat has servers, the `mcp` door too.
-3. Commands get a filtered environment: a missing variable is added by name in Settings › Agent loop › **Variables
-   passed to commands** (`agentLoop.envPass`), never pasted into a command.
+3. Commands get a filtered environment: a missing secret is asked for on the `secret` card (`for: "command"`, its
+   name as `id`), any other variable added by name in Settings › Agent loop › **Variables passed to commands** (`agentLoop.envPass`),
+   never pasted into a command. Its value: the one pasted (sealed, hidden in output), else Filament's environment's,
+   else the person's own as it stands now.
 4. A long command goes to the background; its end is told to the agent once. Wait on it, don't poll it.
 5. `come_back` (60 s to a day) brings the agent back to its chat with a note, through restarts.
 6. Connectors: Filament's loop reaches an on-demand server's tools through one `mcp` tool (find, load, call); a
@@ -47,7 +49,7 @@ or `filament tool-guide artifact dashboard`. Machine options require a paired ma
 | `web_fetch` / `web_search` | `url` (24 KB, no private addresses) / `query` or `queries` |
 | `delegate_read` | `paths`, `question`: a cheaper model reads for it |
 | `mcp`, `mcp_resources` | connectors: find, load, call (a coding agent's door also `wait`, `call: "c:…"`); resources: list, read |
-| `secret` | `for` (provider, agent, app), `id`, `name`, `why`: a card for a key no model sees; a coding agent's also `ask` to keep waiting |
+| `secret` | `for` (provider, agent, app, command), `id`, `name`, `why`: a card for a key no model sees; command seals a variable's value for commands; a coding agent's also `ask` to keep waiting |
 | `skill` | `name`, `action` (load, list, read, find) |
 
 Then Filament's own: `plan` (the checklist), `tasks`, `agent`, `wait`, `envelope`, `thread`, `flow`, `space`,
@@ -224,7 +226,7 @@ from its next compaction, so nothing is put back after it.
 
 ## Common questions
 
-- **"My build can't see NPM_TOKEN or a proxy"**: add its name to Variables passed to commands.
+- **"My build can't see NPM_TOKEN or a proxy"**: ask for it with `secret` (`for: "command"`), or add its name to Variables passed to commands; its row says where its value comes from, and `filament doctor` names one with none.
 - **"Why did my tests go to the background?"**: past the timeout; the end is told when it comes.
 - **"Stop a command"**: Commands › **Stop**, or `bash_kill` / `background_command {id, stop: true}`.
 - **"The agent doesn't see a connector's tools"**: in Filament's loop they load on demand (**Always loaded** sends

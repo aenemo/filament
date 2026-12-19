@@ -12,6 +12,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { ClientToolset } from "../client-bridge.js";
 import { terminalLine } from "../../tools/shell.js";
+import { personEnvFresh } from "../../tools/passed-env.js";
 import { fromAgentPlan, fromCursorPlan, fromCursorQuestion, fromElicitation, fromGrokPlan, fromGrokQuestion, grokPlanExitOf, handOverCard, toCursorPlan, toCursorQuestion, toElicitation, toGrokPlan, toGrokQuestion, toPermission } from "../asks.js";
 import { claudeCall } from "../../../core/plugin-hooks.js";
 import { CLAUDE_HOOK_EVENTS, CLAUDE_READS, LiveTurn, TurnBridge, WEIGH_READ_REFUSED, WEIGH_REFUSAL, WRITING_REFUSAL, alwaysOf, askedWhat, askingPolicy, describeToolCall, choosePermission, hookAddress, isPolicy, loopCalls, mcpAddress, noteUnanswerable, optionFor, policyRefused, preToolDecision } from "../turn-bridge.js";
@@ -5909,6 +5910,8 @@ export class AcpBridge extends TurnBridge {
           const args = Array.isArray(params.args) ? params.args.map(String) : [];
           const line = args.length ? terminalLine(String(params.command), args) : String(params.command);
           await this.permitLocal(turn, upstream, "execute", line, { chat: this.#inChat(params.sessionId) });
+          // The variables passed to commands as the person's environment has them now (passed-env.js).
+          await personEnvFresh();
           // An agent that ended while it was asked about starts nothing: its terminals were ended with it (`#endTerminals`),
           // and one started now would be nobody's to end (t-stop-all).
           if (p.ended || p.exited) throw Object.assign(new Error("the agent ended before its command started"), { code: -32000 });

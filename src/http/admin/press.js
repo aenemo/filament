@@ -203,6 +203,9 @@ export const PRESS_TABLE = [
   ["POST /dry-run", READS],
   ["GET /failover", READS],
   ["POST /failover", SETTING],
+  ["GET /env-pass", READS],
+  ["PUT /env-pass/:name", ALWAYS],
+  ["DELETE /env-pass/:name", NARROWS],
   ["GET /migrate/9router", READS],
   ["POST /migrate/9router", SETTING],
   // upstreams.js

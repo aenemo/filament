@@ -7,6 +7,7 @@
 // has bash_background for the same work.
 import { ENV_WORDS, TIMED_OUT_CEILING_MS, endShown, onEndShown, onShellsChange, runningShells, runningShellsOf, shellAtEnd, shellNow, startCommandShell, stopShell, tellLater, watchCommand, watchPattern, watchShown } from "../../adapters/tools/hands.js";
 import { SHELL } from "../../adapters/tools/shell.js";
+import { personEnvFresh } from "../../adapters/tools/passed-env.js";
 import { redactSecrets } from "../../core/redact.js";
 import { headChars, listed } from "../../core/text.js";
 import { TOOL_TEXT } from "./prompt.js";
@@ -496,6 +497,8 @@ export function createBackgroundCommands({ registry = () => null, log = () => {}
           // In the words its model reads where the switch gave them (turn-bridge.js `permitCalls`: Read-only's, TL-17).
           return { text: typeof e?.words === "string" ? e.words : `Not run: ${String(e?.message || e)}.`, isError: true };
         }
+        // The variables passed to commands as the person's environment has them now (passed-env.js).
+        await personEnvFresh();
       }
       /**
        * The lines its watch caught that an answer shows whole — its start's, or its end's, which `endWatch` told them

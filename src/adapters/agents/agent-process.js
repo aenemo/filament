@@ -13,6 +13,8 @@ import { killTree } from "../tools/kill-tree.js";
 import { RUNTIME } from "../../core/runtime.js";
 import { withoutOwnSwitch } from "../tools/own-programs.js";
 import { withEnv } from "../tools/shell.js";
+import { passedOf } from "../tools/passed-env.js";
+import { RUNS_CODE } from "../../core/app-secrets.js";
 import { KNOWN_AGENTS, agentTitle } from "../../core/catalogues.js";
 import { LINE_MAX, createLineReader, overFields } from "../../core/lines.js";
 
@@ -28,6 +30,13 @@ export const AGENT_ENV_SCRUB = Object.freeze(["CLAUDECODE", "CLAUDE_CODE_ENTRYPO
  */
 export const ELECTRON_VAR = /^ELECTRON_/i;
 /**
+ * A name of a coding agent's own vendor, which it may sign in, route its model calls or keep its settings by
+ * (`ANTHROPIC_API_KEY`, `CLAUDE_CONFIG_DIR`, `OPENAI_BASE_URL`, `CODEX_HOME`, `GEMINI_API_KEY`, `XAI_API_KEY`…): a value
+ * passed to commands goes to no agent's process under one, so a key pasted for commands never moves an agent's sign-in
+ * or its bill. Filament's own commands get it all the same.
+ */
+export const AGENT_OWN_VAR = /^(ANTHROPIC|CLAUDE|OPENAI|CODEX|GEMINI|GOOGLE|CURSOR|XAI|GROK|QODER)/i;
+/**
  * How long an agent's requests wait, once it has exited, for its pipes to close: a process it started may hold them
  * open, and nothing more of the agent's own comes then.
  */
@@ -42,13 +51,16 @@ export const PROBE_WAIT_MS = 60_000;
 const stoppedWhile = (name, what) => Object.assign(new Error(`stopped while waiting for ${name}'s answer to ${what}`), { name: "AbortError" });
 /**
  * The environment an agent process is started with: Filament's own, minus the scrub list and the upstream's
- * `envRemove`, plus the upstream's own `env` (which wins, so an explicit setting is never withheld). Windows
- * environment names are case-insensitive, so the match is too there, and the upstream's `PATH` replaces the inherited
- * `Path` (`withEnv`). Returns what was removed, so a turn can say so.
+ * `envRemove`, plus the variables the person passes to commands that Filament's own lacks or that they sealed in it
+ * (tools/passed-env.js: its own shell's commands are commands too) — but for a name of an agent's own vendor
+ * (`AGENT_OWN_VAR`) or one that has a program run what it names (core/app-secrets.js `RUNS_CODE`) — plus the upstream's own `env` (which wins, so an
+ * explicit setting is never withheld). Windows environment names are case-insensitive, so the match is too there, and
+ * the upstream's `PATH` replaces the inherited `Path` (`withEnv`). Returns what was removed, so a turn can say so.
  * @param {Record<string, unknown>} [extra] @param {unknown} [remove]
+ * @param {{ passed?: readonly import("../tools/passed-env.js").Passed[] }} [o]  the names passed and their values (`passedOf`'s)
  * @returns {{ env: Record<string, string>, removed: string[] }}
  */
-export function agentEnv(extra = {}, remove = []) {
+export function agentEnv(extra = {}, remove = [], { passed = passedOf() } = {}) {
   /** @param {unknown} k */
   const fold = (k) => (process.platform === "win32" ? String(k).toUpperCase() : String(k));
   const drop = new Set(
@@ -70,11 +82,14 @@ export function agentEnv(extra = {}, remove = []) {
     env[k] = v;
   }
   /** @type {Record<string, string>} */
+  const given = {};
+  for (const p of passed) if (p.value != null && p.from !== "filament" && !drop.has(fold(p.name)) && !AGENT_OWN_VAR.test(p.name) && !RUNS_CODE.test(fold(p.name))) given[p.name] = p.value;
+  /** @type {Record<string, string>} */
   const own = {};
   for (const [k, v] of Object.entries(extra || {})) if (v != null) own[k] = String(v);
   // Windows' switch that keeps a folder's programs out of a bare name's search is Filament's own where it set it
   // (tools/own-programs.js): an agent's shells find a folder's program as they do when the person starts the agent.
-  return { env: /** @type {Record<string, string>} */ (withEnv(withoutOwnSwitch(env), own)), removed };
+  return { env: /** @type {Record<string, string>} */ (withEnv(withEnv(withoutOwnSwitch(env), given), own)), removed };
 }
 
 /**

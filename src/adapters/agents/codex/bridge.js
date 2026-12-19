@@ -415,7 +415,7 @@ const switchPolicy = (mode) => ({ approvalPolicy: "untrusted", sandbox: mode ===
  * read and literal Git reads), and Codex tells its model only that a refused one was rejected — never why, nor what would run.
  */
 export const READS_ON_WINDOWS =
-  "This session only reads, and Filament judges each command before it runs. In PowerShell use Get-Content, Get-ChildItem, Select-String, Select-Object, Measure-Object, Sort-Object, Get-Item, Test-Path, Resolve-Path and Get-Location on paths inside the working folder. In the repository root, try git status, git diff --stat or git log -5 --oneline with literal arguments. Other programs (rg, node, python) and writes are refused. A refusal reaches you as rejected by the user even when nobody was asked.";
+  "This session only reads, and Filament judges each command before it runs. In PowerShell use Get-Content, Get-ChildItem, Select-String, Select-Object, Measure-Object, Sort-Object, Get-Item, Test-Path, Resolve-Path and Get-Location, on any path but Filament's data folder, credentials folders and secret files outside the working folder. In the repository root, try git status, git diff --stat or git log -5 --oneline with literal arguments. Other programs (rg, node, python) and writes are refused. A refusal reaches you as rejected by the user even when nobody was asked.";
 
 /** A sandbox mode as the policy object a turn takes, and as a thread reports it. @param {string} mode */
 const sandboxPolicy = (mode) =>

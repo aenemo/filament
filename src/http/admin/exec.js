@@ -2,7 +2,8 @@
 // The admin API's exec area (the remote-agents plan's c-exec): one shell command run on this machine for another
 // machine's agent — its bash and bash_background there call it (c-tools) — or for this machine's person. It starts in a
 // folder as a chat's command would (the folder rules, and for another machine's agents the fence of a chat they start:
-// index.js `agentFolderRefusal`), in this machine's shell with the bash hand's environment (hands.js `safeEnv`), and is
+// index.js `agentFolderRefusal`), in this machine's shell with the bash hand's environment (hands.js `safeEnv`) — for
+// another machine's agents without the values pasted here for this machine's own commands —, and is
 // judged as a chat's bash would be with this machine's rules, in the mode it was sent with — the chat's that sent it —
 // else this machine's own — Auto as Edit for another machine's agents, unless their device may run without asking or
 // holds Full control —: refused, run, or held on an ask that the device that
@@ -17,6 +18,7 @@ import { agentsDevice, drives } from "../guards.js";
 import { agentFolderRefusal } from "./remote.js";
 import { SHELL, startCommand } from "../../adapters/tools/shell.js";
 import { TIMED_OUT_CEILING_MS, safeEnv } from "../../adapters/tools/hands.js";
+import { personEnvFresh } from "../../adapters/tools/passed-env.js";
 import { readOnlyCommand } from "../../adapters/tools/read-only-commands.js";
 import { gate, permissionMode, ruled } from "../../app/agent/tools.js";
 import { FILAMENT_FOLDER_WORDS, filamentFolderNamed } from "../../app/agent-permits.js";
@@ -26,7 +28,7 @@ import { folderRefusalOf, folderVerdict, loopConfig, outsideRootsWords } from ".
 import { harnessGlobalLayer, resolveSettings } from "../../services/session-settings.js";
 import { projectFolderOf } from "../../services/project-folder.js";
 import { projectIdOf } from "../../core/project-id.js";
-import { redactSecrets, redactorOf } from "../../core/redact.js";
+import { redactSecrets, redactorOf, redactsNow } from "../../core/redact.js";
 import { durationWords, headChars } from "../../core/text.js";
 import { fullControl, grantEnds, heldGrant } from "../../services/devices.js";
 import { folderKeyOf, inFolder } from "../../services/copies.js";
@@ -158,7 +160,8 @@ const sharedHead = (a, b) => {
  * else the rest of the secret would match nothing once its start was gone. Past eight holds of a line whose mark keeps
  * spanning the end, all that is held goes out redacted whole and is let go, and the rest of that line is held back, said
  * so (`LINE_HELD`): what came after the mark's start would match nothing, and go out bare (the swarm's review of
- * 11-10). `end` sends the rest. No redaction: each piece goes out as it comes.
+ * 11-10). `end` sends the rest. No redaction, or none that takes anything out as a piece comes with nothing held: it goes
+ * out as it comes.
  * @param {((text: string) => string) | null} redact @param {(text: string) => void} send
  */
 const redactedFlow = (redact, send) => {
@@ -191,6 +194,7 @@ const redactedFlow = (redact, send) => {
   return {
     /** @param {string} text */
     add(text) {
+      if (!holding && !raw && !redactsNow(redact)) return send(text);
       if (holding) {
         const brk = text.search(/[\r\n]/);
         if (brk < 0) return;
@@ -221,6 +225,11 @@ export const folderDocument = (a, root) => {
 
 /** Who started or answered an exec, as its record says it. @param {any} who */
 const byOf = (who) => (who?.kind === "device" ? String(who.device.name) : String(who?.kind || "unknown"));
+/**
+ * The environment an exec's command runs in: the bash hand's, without what was pasted for this machine's own commands
+ * (passed-env.js) where another machine's agents' `device` runs it. @param {string | null} device
+ */
+const envOf = (device) => safeEnv(device === null ? {} : { sealed: {} });
 /** Whose commands count together against EXEC_LIVE_PER_CALLER: a device by its id, else the kind of caller. @param {any} who */
 const callerOf = (who) => (who?.kind === "device" ? `device ${who.device.id}` : String(who?.kind || "unknown"));
 
@@ -257,7 +266,7 @@ export function execRoutes(a) {
     if (fenced && filamentFolderNamed({ name: "bash", input }, root)) return { mode, redact: redactorOf(doc?.privacy?.redact), verdict: /** @type {const} */ ("refuse"), text: FOLDER_REFUSED, rule: null };
     // The person's own reads land anywhere, but outside Full access none of the keys and secrets past the folder
     // (fs-fence.js `keptPast`), as their chats' commands do (the owner's of 12-19).
-    const readsOnly = (/** @type {string} */ c) => readOnlyCommand(c, { root, shell: SHELL, env: safeEnv(), agentsDevice: fenced, anywhere: !fenced, past: mode !== "auto" });
+    const readsOnly = (/** @type {string} */ c) => readOnlyCommand(c, { root, shell: SHELL, env: envOf(device), agentsDevice: fenced, anywhere: !fenced, past: mode !== "auto" });
     const g = gate(mode, "bash", input, null, undefined, readsOnly, root);
     return { mode, redact: redactorOf(doc?.privacy?.redact), ...ruled(g, ruleFor(rulesFrom(doc), "bash", input, { root, shell: SHELL.kind }), "bash", input, root, (c) => !!readsOnly(c)?.ok) };
   };
@@ -458,7 +467,7 @@ export function execRoutes(a) {
     /** @type {any} */
     let started;
     try {
-      started = startCommand(SHELL, x.command, { cwd: x.cwd, env: safeEnv() });
+      started = startCommand(SHELL, x.command, { cwd: x.cwd, env: envOf(x.device) });
     } catch (/** @type {any} */ e) {
       return finish(x, { ended: "failed", reason: `could not start the shell: ${e?.message || e}` });
     }
@@ -530,6 +539,8 @@ export function execRoutes(a) {
       guard(async (r) => {
         if (!drives(r.who) && !agentsDevice(r.who)) return sendJson(r.res, 403, { error: "a command runs here for this machine's person, or for another machine's agents with their grant on" });
         const b = await r.json();
+        // The variables passed to commands as the person's environment has them now (passed-env.js), before anything is counted.
+        await personEnvFresh();
         if (!b || typeof b !== "object" || Array.isArray(b)) return sendJson(r.res, 400, { error: "a JSON object is required: { cwd, command, timeoutMs?, mode? }" });
         const more = Object.keys(b).find((k) => !EXEC_FIELDS.includes(k));
         if (more) return sendJson(r.res, 400, { error: `a command takes ${EXEC_FIELDS.join(", ")} alone — this machine's shell and its environment, no stdin: ${more} is more than that` });
@@ -694,6 +705,7 @@ export function execRoutes(a) {
         if (b.choice != null && !choice) return sendJson(r.res, 400, { error: `choice is the id of one of its options: ${PERMIT_OPTIONS.map((o) => o.id).join(", ")}` });
         const allow = typeof b.allow === "boolean" ? b.allow : choice ? choice.id === "allow" : null;
         if (allow === null) return sendJson(r.res, 400, { error: `a permission is answered by its press: allow true or false, or choice ${PERMIT_OPTIONS.map((o) => o.id).join(" | ")} — words alone never allow` });
+        if (allow) await personEnvFresh();
         if (x.state !== "asking" || x.halting) return sendJson(r.res, 409, { error: `exec ${x.id} asks nothing now: it ${x.state === "running" ? "runs" : "has ended"}` });
         const words = String(b.words ?? "").trim();
         const by = byOf(r.who);

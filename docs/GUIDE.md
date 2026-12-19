@@ -2617,6 +2617,7 @@ with `lapsed: true` and `days`. Mutating calls from a browser page must come fro
 | `GET /api/upstreams/<id>/test`, `POST /api/upstreams/test` | Connectivity test for a saved upstream, or for a draft in the body: each `__SECRET__` of a draft — its key, an extra header, a coding agent's environment credential — is the saved upstream's, the one it was read as (`renamedFrom` for one renamed and not yet saved); the models listing sends the upstream's extra headers under its key. While the desktop app runs, a draft that stands for no saved upstream, or that names another program, address or header than the saved one, is tested from the app's window alone (403 elsewhere on this computer). |
 | `POST /api/health/<id>/reset` | Clear an upstream's cooldown and every concurrency cap its models learned from a 429. |
 | `GET /api/failover`, `POST /api/failover` | Whether failover is on, and each route that has backups with the chain it tries; POST turns failover on or off (`{ enabled }`) and answers the same. |
+| `GET /api/env-pass`, `PUT /api/env-pass/<name>`, `DELETE /api/env-pass/<name>` | The variables passed to commands (`agentLoop.envPass`): each `name`, where its value comes from (`from`: `sealed`, `filament`, `user`, `system`, `launchd`, or null for none), when one pasted was (`at`) and whether one may be pasted for it (`pastes`), never a value. PUT seals a pasted value (`{ value }`) and lists its name, your press alone; DELETE forgets it, the name staying listed. Both answer the list as GET does. |
 | `GET /api/model-routes` | Every model in the pickers with its provider, where it goes first and its backups, the routes not drawn on a model, whether failover is on, and the version. |
 | `PUT /api/model-routes` | Set one model's backups: `{ "name", "backups": [{ "upstream", "upstreamModel" }], "base" }`. An empty list takes them off. Refused 409 only when the route that catches that name changed since `base`; 400 for a coding agent, an unknown provider or a repeated entry. |
 | `GET /api/keys`, `POST /api/keys/rotate` | The inbound keys in clear, and rotation: this computer alone (a device and the admin token are refused), with the app's key while the desktop app runs. |
@@ -5418,12 +5419,14 @@ go without it. Where Filament's tools reach Claude Code as a chat's own agent or
 own timers: `CronCreate`, `CronDelete`, `CronList` and `ScheduleWakeup` lived only in its process, which Filament
 stops once it has gone 90 minutes unasked, and on a restart, so a wake it set further out never came.
 
-**A secret the agent needs.** An agent that needs an API key, a token or an app's secret asks for it with `secret`, on
-a card in its chat, never in words: what you type there goes to Filament alone, and no model, chat, run or log sees it.
+**A secret the agent needs.** An agent that needs an API key, a token, an app's secret or a variable a command needs
+asks for it with `secret`, on a card in its chat, never in words: what you type there goes to Filament alone, and no model, chat, run or log sees it.
 Filament finds where it goes before the card goes up, and the card says so in its own words, beside the agent's why: a
 provider's API key (Settings › Providers) names the host it is sent to, and says so where that is no address
 Filament's catalogue knows; a coding agent's sign-in key (Settings › Coding agents) says where it is kept; an app's
-secret in the project's Space is sealed as its **Secrets…** sheet seals one. **Keep** sends it there: a provider's key
+secret in the project's Space is sealed as its **Secrets…** sheet seals one; a variable a command needs (`for:
+"command"`, its name as `id`) is sealed the same way and its name joins **Settings › Agent loop › Variables passed to
+commands**, where you can change or forget it. **Keep** sends it there: a provider's key
 is tested at its provider first, and one it refuses is not kept, the card staying up to type again; a coding agent
 signs in with its key as its account's sign-in does. **Not now** keeps nothing, and the agent may not ask for that one
 again in the same turn. The agent reads only whether it was kept and whether it works. One card a chat at a time. The
@@ -5432,7 +5435,10 @@ switch is on (the Tools card, `secret` in `loop.tools`); a sub-agent and a chat 
 agents go without it, and a coding agent may not ask for its own sign-in, which only you change. The card is answered
 in its chat: the desk's inbox and `filament` on the command line send you there. What it cannot keep from an agent: a
 coding agent's commands read the keys it runs with, as they always do, and an app's commands get its secrets in their
-environment, so an agent that changes the app could make them show one.
+environment, so an agent that changes the app could make them show one. So with a variable pasted for commands: where
+a command Filament runs prints it, it is hidden, but a command written to show it another way could, and what a
+coding agent's own shell prints may reach that agent unhidden. Paste a secret only there: its value is hidden wherever
+it appears, in every chat.
 
 **Seeing what runs.** While an agent's background command runs — `bash_background`, `background_command`, a
 sub-agent's — the chat's status capsule says so ("Working · 1 command"), even after the turn ended, and its popover's
@@ -5738,10 +5744,23 @@ its keys and values, `GIT_CONFIG_PARAMETERS`), a `FILAMENT_*` variable, or anyth
 Filament runs: a background command, a terminal a coding agent asks Filament for, Filament's Bash over MCP, your
 hooks, the MCP servers and language servers on this computer, a dashboard's commands, a script watcher's program. A
 coding agent's own shell is not Filament's: it has the environment its agent was started with. When a build fails for
-a variable that was left out — a proxy or a registry whose address carries a password or a token, a licence file's
-path, an SDK's home Filament does not know — name it in **Settings › Agent loop › Variables passed to commands**
-(`agentLoop.envPass`): names only, never a value, and none of Filament's own. A variable named there is passed
-whatever its name or value says, from the next command on.
+a variable that was left out — an API key, a proxy or a registry whose address carries a password or a token, a
+licence file's path, an SDK's home Filament does not know — name it in **Settings › Agent loop › Variables passed to
+commands** (`agentLoop.envPass`), none of Filament's own. A variable named there is passed whatever its name or value
+says, from the next command on, a coding agent's own shell's too once its process starts again. Its value is, in
+order: the one you pasted for it (**Set value…** on its row, or the agent's secret card), sealed in Filament as an
+app's secrets are and hidden wherever a command Filament runs prints it — a secret only, as it is hidden wherever it
+appears, in every chat —; else Filament's own environment's; else yours as it stands now — on Windows your user variables, then the system's, as a program started
+now gets them; on macOS launchd's (`launchctl setenv`). So a variable you set after Filament started reaches the next
+command with no restart. Each row says where its value comes from, or **Not set**, and `filament doctor` names a
+variable with no value anywhere. A pasted value reaches neither a dashboard's commands (an app's own are its
+secrets) nor the commands another computer's agents run here, and no value reaches a coding agent's process under a
+name a coding agent signs in or routes by (`ANTHROPIC_*`, `CLAUDE_*`, `OPENAI_*`, `CODEX_*`, `GEMINI_*`, `GOOGLE_*`,
+`CURSOR_*`, `XAI_*`, `GROK_*`, `QODER*`), which would move whom it bills. No value is pasted for a lowercase name or
+one whose value programs run (`PAGER`, `GIT_SSH_COMMAND`, `LD_PRELOAD`): its row offers no **Set value…**, and you
+set it in your environment. Taking a name off the list, once saved, forgets the value pasted for it; **Forget value**
+keeps the name. Settings reads and writes them over `GET /api/env-pass`, `PUT /api/env-pass/<name>` (`{ value }`; your press
+alone, as it lets every command read it) and `DELETE /api/env-pass/<name>`: an answer never carries a value.
 
 **Images.** `read` shows the agent an image — a screenshot, a diagram, a mockup — as the image itself: PNG, JPEG, GIF
 or WebP (known by the file's bytes, not its name), up to 3.75 MB. An MCP tool's screenshot reaches it the same way. The
@@ -9905,7 +9924,8 @@ meanwhile elsewhere to the same setting is said and shown, never undone.
 - **Agent loop**: Filament's own agent, each row a control of its own: **Roots**, the folders it may work in (a list
   with Browse and ×; under a warning when Filament is reached from beyond this computer and none is listed), the
   **Reader model** on the model picker, the result cap, tree snapshots, **Variables passed to commands** (a list of
-  names with ×: what a command is given of your environment beside what Filament passes by itself), **Where they
+  names, each with where its value comes from, **Set value…**, **Forget value** where one was pasted, and ×: what a
+  command is given beside what Filament passes by itself), **Where they
   edit** — Auto, Patch, Worktree or Session folder, as the New chat board says them — and the web hands; then **Go on
   after a restart** and **Check in on an idle agent after (minutes)**. What another page sets is not repeated here: the mode new chats start in and
   when Memory offers a rule (Permissions), agents at once (Providers), the agents it may use and how soon a

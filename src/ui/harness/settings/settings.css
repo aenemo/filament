@@ -758,6 +758,7 @@
   font-size: var(--text-ui-xs); font-weight: 500; color: var(--aq-label-2); background: var(--aq-control);
 }
 .nset-src.is-here { color: var(--aq-accent); background: color-mix(in oklab, var(--aq-accent) 14%, transparent); }
+.nset-src.is-none { color: var(--color-sys-orange-text); background: color-mix(in oklab, var(--color-sys-orange-text) 12%, transparent); }
 .nset-x {
   flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%;
   background: none; color: var(--aq-label-2); cursor: pointer;

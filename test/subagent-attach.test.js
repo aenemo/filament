@@ -242,7 +242,7 @@ test("the pictures of a request's newest user message: its own blocks, an Anthro
 
 // (fails before: yes — neither agent tool took attach)
 test("both agent tools take attach after changes, one field in the same words, on every copy; version 127", () => {
-  assert.equal(PROMPT_VERSION, 144);
+  assert.equal(PROMPT_VERSION, 145);
   const field = /** @type {any} */ (AGENT_TOOL.input_schema.properties).attach;
   assert.deepEqual(field, { type: "array", items: { type: "string" }, description: TOOL_TEXT.agentAttach });
   assert.match(TOOL_TEXT.agentAttach, /Paths or picture N from this turn.*8 items/);

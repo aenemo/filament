@@ -75,7 +75,7 @@ const others = async (w, n, spec) => {
 
 // (fails before: yes — neither tool had the field, nor either tool's text the sentence)
 test("both agent tools keep Stop beside agent_id and explain its immediate effect", () => {
-  assert.equal(PROMPT_VERSION, 144);
+  assert.equal(PROMPT_VERSION, 145);
   const loop = /** @type {any} */ (AGENT_TOOL.input_schema.properties);
   const coder = /** @type {any} */ (coderAgentToolFor({ asks: [] })).input_schema.properties;
   const machines = /** @type {any} */ (coderAgentToolFor({ asks: [], machines: true })).input_schema.properties;

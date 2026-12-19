@@ -237,7 +237,7 @@ describe("a saved agent's instructions", () => {
   const base = { root: "R", delegateRead: false, toolsOff: SUBAGENT_OFF, subagent: true, readOnly: true };
 
   test("Filament's loop: who it answers as, the frame of an agent asked by its name, the card's paragraph, and the answer line in place of the report line", () => {
-    assert.equal(PROMPT_VERSION, 144);
+    assert.equal(PROMPT_VERSION, 145);
     const s = systemPromptFor({ ...base, card });
     const head = s.split("\n\n")[0].split("\n");
     assert.deepEqual(head, [PROMPT.subagentRole, PROMPT.subagentReadOnly, `You answer as Product. ${PROMPT.cardAsked}`, SHIPPED_CARDS.product.thinks, "Working folder: R"]);

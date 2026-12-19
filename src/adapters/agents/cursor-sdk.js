@@ -15,6 +15,7 @@ import { join, dirname, isAbsolute } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { TurnBridge, LiveTurn, WRITING_REFUSAL, atDoor, mcpAddress, withJudged } from "./turn-bridge.js";
 import { TASKKILL_MS, killTree } from "../tools/kill-tree.js";
+import { personEnvFresh } from "../tools/passed-env.js";
 import { ClientToolset } from "./client-bridge.js";
 import { determineCwd, extractImages, findSession } from "./acp/bridge.js";
 import { widenFor } from "../git/worktree.js";
@@ -2418,6 +2419,8 @@ export class CursorSdkBridge extends TurnBridge {
               return `${r.output || "(no output)"}${r.exitCode ? `\nExit code: ${r.exitCode}` : ""}`;
             }
             await this.permitLocal(live(), upstream, "execute", command, judged);
+            // The variables passed to commands as the person's environment has them now (passed-env.js).
+            await personEnvFresh();
             // The command is its turn's: a stop while the person was asked starts nothing, and one that comes while it
             // runs ends it (`#stopCommands`).
             const mine = this.#commandsOf(turn);

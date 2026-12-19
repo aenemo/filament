@@ -20,6 +20,8 @@ import { changeLines, changesAnswer, staleAnswer } from "../../app/config-change
 import { changeFields } from "../../app/config-fields.js";
 import { doorRefused, pressRefused } from "../guards.js";
 import { configAsksLess } from "../../services/session-settings.js";
+import { passedOf, personEnvFresh } from "../../adapters/tools/passed-env.js";
+import { pastedNameRefusal } from "../../core/app-secrets.js";
 
 // Flattened to strings on purpose: the op log bounds every detail value, and an array of objects would be stored
 // as "[obj]" placeholders — an audit trail that says something changed without saying what. ONE helper shared by
@@ -93,7 +95,18 @@ const keysShut = (r) => {
  * @returns {import("../router.js").RouteRow[]}
  */
 export function configRoutes(a) {
-  const { config, log, ops, dryRun, listening = () => null } = a;
+  const { config, log, ops, dryRun, listening = () => null, commandSecrets } = a;
+  /**
+   * Each name passed to commands, where its value comes from as the person's variables stand now, when one pasted was,
+   * and whether one may be pasted for it (`pastedNameRefusal`).
+   */
+  const passedNames = async () => {
+    await personEnvFresh();
+    const pasted = commandSecrets?.list() || {};
+    const fold = (/** @type {string} */ n) => (process.platform === "win32" ? n.toUpperCase() : n);
+    const atOf = (/** @type {string} */ n) => Object.entries(pasted).find(([k]) => fold(k) === fold(n))?.[1].at ?? null;
+    return passedOf().map(({ listed, from }) => ({ name: listed, from, at: atOf(listed), pastes: !pastedNameRefusal(listed) }));
+  };
   const failover = async (r) => {
     if (r.method === "POST") {
       const body = (await r.json()) || {};
@@ -286,6 +299,42 @@ export function configRoutes(a) {
     ],
     ["GET", "/failover", failover],
     ["POST", "/failover", failover],
+    // ---- variables passed to commands (`agentLoop.envPass`) ----
+    // Each name, where its value comes from now and when one pasted in Filament was — never a value.
+    ["GET", "/env-pass", async (r) => sendJson(r.res, 200, { names: await passedNames() })],
+    [
+      // A value pasted in Settings, `{ value }`: sealed in place of the one before, its name joining the list
+      // (services/app-secrets.js `createCommandSecrets`). The person's alone: it lets every command read it.
+      "PUT",
+      "/env-pass/:name",
+      async (r) => {
+        const b = await r.json();
+        if (typeof b?.value !== "string") return sendJson(r.res, 400, { error: "value is the variable's value, as text" });
+        /** @type {{ ok: true, at: number } | { ok: false, error: string }} */
+        let got;
+        try {
+          got = commandSecrets.set(String(r.params.name), b.value);
+        } catch (/** @type {any} */ e) {
+          return sendJson(r.res, 500, { error: `Not kept: Filament could not write it to its data folder (${e?.code || "write refused"})` });
+        }
+        if (!got.ok) return sendJson(r.res, 400, { error: got.error });
+        log("info", `command variables: a value for ${r.params.name} pasted in Settings`);
+        return sendJson(r.res, 200, { ok: true, names: await passedNames() });
+      },
+    ],
+    [
+      // The value pasted forgotten: the name stays listed, its value then the environment's.
+      "DELETE",
+      "/env-pass/:name",
+      async (r) => {
+        try {
+          commandSecrets.clear(String(r.params.name));
+        } catch (/** @type {any} */ e) {
+          return sendJson(r.res, 500, { error: `Not forgotten: Filament could not write its data folder (${e?.code || "write refused"})` });
+        }
+        return sendJson(r.res, 200, { ok: true, names: await passedNames() });
+      },
+    ],
     // ---- migrate from 9router ----
     [
       "GET",

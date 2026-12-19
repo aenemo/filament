@@ -144,7 +144,7 @@ describe("a done proves its done-when (cases 9–10)", () => {
       assert.match(toolGuide("tasks", { coder: tool === CODER_TASKS_TOOL, machines: false }) || "", /done takes id and summary plus evidence for acceptance without check/);
     }
     assert.ok(PROMPT.graph.includes("with evidence where it has acceptance and no check") && CODER_GRAPH_TEXT.includes("with evidence where it has acceptance and no check"));
-    assert.equal(PROMPT_VERSION, 144);
+    assert.equal(PROMPT_VERSION, 145);
   });
 });
 

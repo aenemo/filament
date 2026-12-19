@@ -4,6 +4,7 @@ DELETE /api/agent-accounts/*/payment
 DELETE /api/agents/*
 DELETE /api/artifacts/*
 DELETE /api/coding-agents/*
+DELETE /api/env-pass/*
 DELETE /api/flows/saved/*
 DELETE /api/mcp-events/*
 DELETE /api/mcp-servers/*
@@ -54,6 +55,7 @@ GET /api/commands
 GET /api/community
 GET /api/config/changes
 GET /api/defaults/settings
+GET /api/env-pass
 GET /api/events
 GET /api/exec/*
 GET /api/failover
@@ -540,6 +542,7 @@ POST /api/upstreams/test
 PUT /api/account-priorities/*
 PUT /api/agents/*
 PUT /api/config
+PUT /api/env-pass/*
 PUT /api/mcp-servers/*/*
 PUT /api/memory/import/prefs
 PUT /api/model-routes

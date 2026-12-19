@@ -1,6 +1,7 @@
 // @ts-check
 // A dashboard source's command, run (HarnessV4_Space_Plan S2, SG-D6): found as a shell finds it, no shell between, in
-// the project's folder, the environment an MCP server gets, its stdout read up to 1 MB within 60 s. A button's command
+// the project's folder, the environment an MCP server gets — but for the values pasted for the agents' commands
+// (passed-env.js): an app's own are its secrets —, its stdout read up to 1 MB within 60 s. A button's command
 // (S3, SG-D11) runs the same way with no clock on it: until it ends, or the person stops it. The dashboard runner
 // (services/dashboard-runner.js) is handed both by the composition root; the tests hand it stand-ins.
 import { spawn } from "node:child_process";
@@ -18,7 +19,7 @@ import { killTree } from "./kill-tree.js";
 export function runCommand(argv, cwd, signal, extra = {}) {
   return new Promise((done) => {
     // An app's secrets (10-29) beside the environment an MCP server gets.
-    const env = { ...safeEnv(), ...extra };
+    const env = { ...safeEnv({ sealed: {} }), ...extra };
     // Each hidden before what it said is cut — its stderr to its last 4000, its last lines to 400 —: a secret astride a
     // cut left its start, which no form matched (found reviewing the Space work, 10-29).
     const hide = hider(extra).text;
@@ -88,7 +89,7 @@ const ACTION_TAIL = 4000;
  */
 export function runActionCommand(argv, cwd, signal, onData, extra = {}) {
   return new Promise((done) => {
-    const env = { ...safeEnv(), ...extra };
+    const env = { ...safeEnv({ sealed: {} }), ...extra };
     const run = programSpawn(argv[0], argv.slice(1), { cwd, env });
     let child;
     try {

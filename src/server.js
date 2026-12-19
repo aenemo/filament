@@ -187,7 +187,9 @@ import { repoStandingOf } from "./adapters/git/standing.js";
 import { createDashboardRunner, JOBS_KEPT } from "./services/dashboard-runner.js";
 import { createPulls } from "./app/space-pulls.js";
 import { createAppRuns } from "./services/app-runs.js";
-import { createAppSecrets } from "./services/app-secrets.js";
+import { createAppSecrets, createCommandSecrets } from "./services/app-secrets.js";
+import { personEnvFresh, sealedFrom, sealedHider } from "./adapters/tools/passed-env.js";
+import { hiddenFrom } from "./core/redact.js";
 import { createAppSql } from "./services/app-sql.js";
 import { createAppHooks } from "./services/app-hooks.js";
 import { createRoutines } from "./app/routines.js";
@@ -480,6 +482,42 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
   // An app's secrets (the Space Apps plan of 10-29): typed in Filament's own sheet, sealed as connector tokens are,
   // handed to its commands alone — and forgotten with the app.
   const appSecrets = createAppSecrets({ dataDir, encrypt: () => config.get().server?.encryptSecrets !== false, log });
+  // The values the person pasted for the variables passed to commands (`agentLoop.envPass`), on the agent's secret card
+  // or in Settings: sealed the same way, handed to commands, hidden in what they say — and forgotten with their name.
+  /** A name in Variables passed to commands, as the platform reads one. @param {string} n */
+  const passedKey = (n) => (process.platform === "win32" ? n.toUpperCase() : n);
+  const commandSecrets = createCommandSecrets({
+    dataDir,
+    encrypt: () => config.get().server?.encryptSecrets !== false,
+    log,
+    pass: (name) => {
+      const now = Array.isArray(config.get().agentLoop?.envPass) ? config.get().agentLoop.envPass.map(String) : [];
+      if (now.some((n) => passedKey(n) === passedKey(name))) return;
+      const was = config.get();
+      const next = structuredClone(was);
+      next.agentLoop = { ...next.agentLoop, envPass: [...now, name] };
+      config.set(next);
+      try {
+        config.save();
+      } catch (e) {
+        config.set(was);
+        throw e;
+      }
+    },
+  });
+  // A name taken off the list forgets its value once the list is saved so: a change that is undone before it is saved
+  // forgets nothing.
+  config.onSaved(() => {
+    const c = config.get();
+    const listed = new Set((Array.isArray(c.agentLoop?.envPass) ? c.agentLoop.envPass : []).map((n) => passedKey(String(n))));
+    for (const name of Object.keys(commandSecrets.list()))
+      if (!listed.has(passedKey(name)))
+        try {
+          commandSecrets.clear(name);
+        } catch (/** @type {any} */ e) {
+          log("warn", `command variables: ${name} left Variables passed to commands, but its value could not be forgotten: ${e?.message || e}`);
+        }
+  });
   // Its hooks' addresses (phase 4): a token each, made at its Keep — and forgotten with the app.
   const appHooks = createAppHooks({ dataDir, log });
   // Its own SQLite database (phase 4), run in a process apart at its page's ask — and forgotten with the app.
@@ -2107,6 +2145,7 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
       secretsOf: (project, name) => dashboards.secretsOf(project, name),
       setSecret: (project, name, secret, value) => dashboards.setSecret(project, name, secret, value),
     },
+    commands: commandSecrets,
   });
   // Filament's own server reaches the chats' servers through it, for its door to every tool of a session's (s6 g-door).
   mcp.connectors = connectors;
@@ -3179,6 +3218,12 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
   // The variables the person passes to commands whatever their names read like (`agentLoop.envPass`), read by the hands
   // at each command they start (hands.js `safeEnv`): a name written in Settings reaches the next one (r-hands, 11-12).
   const stopEnvPass = envPassFrom(() => config.get().agentLoop?.envPass);
+  // Their values pasted in Filament, which the hands hand on and hide in what commands say, as every chat's redaction
+  // hides them in what a coding agent's own shell says (passed-env.js, core/redact.js).
+  const stopSealed = sealedFrom(() => commandSecrets.values());
+  const stopHiding = hiddenFrom(() => sealedHider());
+  // The person's own variables read once now, so a coding agent's first process finds them.
+  void personEnvFresh();
   // Untold items past their cap go (hands.js UNTOLD_MAX): logged, as the agent is told at its next turn (the nudge map of
   // 11-10: they went silently) — once a run, as the first go: the rest are counted for that telling.
   const stopLogLost = onUntoldLost((session, agent, n) => log("warn", `sessions: ${session}: ${n} untold background item(s) of ${agent ? agent : "its main agent"} let go — more than the cap waited; more that go before its next telling are counted, not logged, and that telling says how many`));
@@ -4255,6 +4300,7 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
     spaceSync,
     dashboards,
     appSecrets,
+    commandSecrets,
     spaceDrafts,
     spacePulls,
     routines,
@@ -4966,6 +5012,8 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
           stopEasingOnWalls();
           stopEasingOnPlans();
           stopEnvPass();
+          stopSealed();
+          stopHiding();
           stopLogLost();
           stopWeighingStretches();
           stopTellingCommands();

@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runHand, disposeBackgroundShells } from "../src/adapters/tools/hands.js";
 import { shellSessionOf } from "../src/core/conversation.js";
-import { redactorOf } from "../src/core/redact.js";
+import { redactorOf, redactsNow } from "../src/core/redact.js";
 import { startApp, fakeUpstream, anthropicReply } from "./helpers/app.js";
 import { removeDirs } from "./helpers/wait.js";
 
@@ -115,9 +115,11 @@ test("under redaction an unfinished line longer than the hold shows all but its 
 });
 
 // (fails before: yes — redactorOf gave an identity function, so every source took any session as one that redacts)
-test("redactorOf: null when there is nothing to apply, else every pattern replaced", () => {
-  assert.equal(redactorOf([]), null);
-  assert.equal(redactorOf(["", "("]), null, "a pattern that is empty or does not compile is left out");
+// The app this file starts sets the hider of values sealed for commands, so a redaction with no pattern is one that takes
+// nothing out until a value is sealed (redact.js `redactsNow`); with no hider set it is none (test/passed-env.test.js).
+test("redactorOf: nothing to take out reads as no redaction, else every pattern replaced", () => {
+  assert.equal(redactsNow(redactorOf([])), false);
+  assert.equal(redactsNow(redactorOf(["", "("])), false, "a pattern that is empty or does not compile is left out");
   assert.equal(redactorOf(["k[0-9]+"])?.("a k12 b k3"), "a [redacted] b [redacted]");
 });
 

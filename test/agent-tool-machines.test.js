@@ -63,7 +63,7 @@ const storeOf = (rows) => {
 };
 
 test("the version is 144", () => {
-  assert.equal(PROMPT_VERSION, 144);
+  assert.equal(PROMPT_VERSION, 145);
 });
 
 // (fails before: no — it guards that a chat that sends no work to a machine is offered the agent tool it always was,

@@ -121,12 +121,40 @@ export function redactHeaders(h) {
  */
 export const SETTINGS_UNREAD = "Not run: Filament could not read this chat's settings now, so it cannot keep its secrets out of the answer.";
 
+/** No hider: what `hiddenOf` is until `hiddenFrom` sets one. */
+const NONE = () => null;
+/** What hides the values Filament keeps sealed for commands, read at each call. @type {() => { any: boolean, text: (s: string) => string } | null} */
+let hiddenOf = NONE;
+/**
+ * The values the person sealed for commands (tools/passed-env.js `sealedHider`) are hidden by what `fn` gives, in
+ * every session's redaction: a coding agent's own shell has them in its environment. The composition root says where
+ * (server.js). Answers how to take that back.
+ * @param {() => { any: boolean, text: (s: string) => string } | null} fn @returns {() => void}
+ */
+export const hiddenFrom = (fn) => {
+  hiddenOf = fn;
+  return () => {
+    if (hiddenOf === fn) hiddenOf = NONE;
+  };
+};
+/** The hider now, where it hides anything. */
+const hidingNow = () => {
+  try {
+    const h = hiddenOf();
+    return h?.any ? h : null;
+  } catch {
+    return null;
+  }
+};
+
 /**
  * A session's own redaction (`privacy.redact`, HarnessV2 §5.8): every pattern — a regular expression written as a
- * string — replaced with [redacted] wherever it matches, before a model reads the text. Built once per turn. A pattern
- * that does not compile, or that matches the empty string (it would match between every two characters), is left out;
- * the document's validator refuses both on the way in. Null when there is nothing to apply: every source takes a null
- * redactor as none, and a background shell holds back an unfinished line only for a session that redacts.
+ * string — replaced with [redacted] wherever it matches, before a model reads the text; and first, each value sealed for
+ * commands (`hiddenFrom`), as it is when the text is read. Built once per turn. A pattern that does not compile, or
+ * that matches the empty string (it would match between every two characters), is left out; the document's validator
+ * refuses both on the way in. Null where there is no pattern and no hider is set: every source takes a null redactor as
+ * none. One with no pattern hides what is sealed when it is read, a value pasted mid-turn too, and tells by
+ * `redactsNow` whether it hides anything now.
  * @param {unknown} patterns
  * @returns {((text: string) => string) | null}
  */
@@ -140,8 +168,22 @@ export function redactorOf(patterns) {
       if (!re.test("")) compiled.push(re);
     } catch {}
   }
-  if (!compiled.length) return null;
-  return (text) => compiled.reduce((s, re) => s.replace(re, "[redacted]"), String(text ?? ""));
+  if (!compiled.length && hiddenOf === NONE) return null;
+  /** @param {string} text */
+  const redact = (text) => {
+    const h = hidingNow();
+    return compiled.reduce((s, re) => s.replace(re, "[redacted]"), h ? h.text(String(text ?? "")) : String(text ?? ""));
+  };
+  return compiled.length ? redact : Object.assign(redact, { idle: () => !hidingNow() });
+}
+
+/**
+ * Whether a redaction takes anything out now: what holds text back for one (a background shell's unfinished line, a
+ * stream's piece) asks this, not whether there is one, so a chat with no pattern holds nothing back until a value is
+ * sealed. @param {((text: string) => string) | null | undefined} redact @returns {redact is (text: string) => string}
+ */
+export function redactsNow(redact) {
+  return !!redact && !(/** @type {{ idle?: () => boolean }} */ (redact).idle?.());
 }
 
 /**

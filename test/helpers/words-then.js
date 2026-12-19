@@ -40,6 +40,34 @@ const V143_CODER = new Map([
   ["With agent_id and no prompt, merge its worktree into yours.", "With agent_id and no prompt: apply the changes that sub-agent made in its own git worktree to your folder. A file changed here meanwhile is merged with its change; where changes overlap, overlap says what happens, and left out nothing is applied and the result names the files. A task graph's sub-agent's change waits for this apply, as do the tasks that need it. The call answers once the change is in, and Filament's check of your folder with it reaches you as a message."],
   ["With agent_id, record a manual merge without writing.", "With agent_id: that sub-agent's changes are already in your folder (you brought them in yourself, as after a refused apply), so they stop waiting to be applied. Nothing is written; the person sees the mark and can undo it."],
 ]);
+// Version 145 (the owner's of 12-19): the shell tools' sentence on the filtered environment has a missing variable asked
+// for on the secret card where it is a secret, and the craft line says the file tools read past the working folder. Read back as version 144 had them.
+const V145_WORDS = Object.freeze([
+  [
+    "if it fails for a variable that is missing, ask the person for a secret's value (an API key, a token, a proxy with a password) with the secret tool (for command, the variable's name as id) where you have it; for any other (a licence path, an SDK's home), or without that tool, name the variable and tell the person to add it under Settings › Agent loop › Variables passed to commands.",
+    "if it fails for a variable that is missing (a proxy with a password, a licence path, an SDK's home), name the variable and tell the person to add it under Settings › Agent loop › Variables passed to commands.",
+  ],
+  [
+    "- The file tools read past the working folder too (not a sub-agent's in its own worktree, nor another machine's agents'). Past it, Filament's data folder, credentials folders and secret files ask first, and Read-only mode refuses them; a write outside the working folder asks first too. In Full access mode, neither asks.",
+    "- The file tools reach inside the working folder (in Full access mode, anywhere). For a file elsewhere that the developer points you to, read it through the shell.",
+  ],
+]);
+/**
+ * A tool set, a prompt, or any value that holds them, as version 144 had it: every older version's read back runs it
+ * first of all. Alone it may move nothing.
+ * @param {any} v @returns {any}
+ */
+export const asV144 = (v) =>
+  typeof v === "string" ? V145_WORDS.reduce((x, [now, then]) => x.split(now).join(then), v)
+  : Array.isArray(v) ? v.map(asV144)
+  : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, asV144(x)]))
+  : v;
+/** A prompt as version 144 had it, before its craft line said the file tools read anywhere. It must move something. @param {string} text */
+export const asV144Prompt = (text) => {
+  const back = asV144(text);
+  assert.notEqual(back, text, "the prompt carries version 145's craft line on the file tools");
+  return back;
+};
 // Version 144 (a18b): the agent tool's kind field is a plain string and its machine sentence names no machine; who it
 // launches is said beside it. Read back as version 143 had them where the session named no saved agent.
 const V144_KIND = "builder (the default) or reviewer, or the tag of a saved agent you may ask: Filament's list of who this tool launches says what each does.";
@@ -1666,7 +1694,7 @@ const asV139 = (v) => {
  * back run it first of all; alone it may move nothing.
  * @param {any} v @returns {any}
  */
-const asV122 = (v) => v122Of(asV126(asV128(asV132(asV139(asV140(v))))));
+const asV122 = (v) => v122Of(asV126(asV128(asV132(asV139(asV140(asV144(v)))))));
 /** @param {any} v @returns {any} */
 const v122Of = (v) =>
   typeof v === "string" ? v122Words(v)

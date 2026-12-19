@@ -8,9 +8,11 @@ import { tryRemoveFileSync } from "../files/remove-tree.js";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isSealed, loadKey, open, seal } from "./config/secrets.js";
-import { secretValue } from "../core/app-secrets.js";
+import { pastedNameRefusal, secretValue } from "../core/app-secrets.js";
 
 export const APP_SECRETS_FILE = "app-secrets.json";
+/** Where the values the person pasted for the variables passed to commands are kept (`createCommandSecrets`). */
+export const COMMAND_SECRETS_FILE = "command-secrets.json";
 
 /**
  * @typedef {{ value: string, at: number }} Kept  a value as the store holds it in memory, open, and when it was typed
@@ -18,12 +20,12 @@ export const APP_SECRETS_FILE = "app-secrets.json";
  */
 
 /**
- * @param {{ dataDir: string | null, encrypt?: () => boolean, now?: () => number, log?: (level: string, msg: string) => void }} o
+ * @param {{ dataDir: string | null, encrypt?: () => boolean, now?: () => number, log?: (level: string, msg: string) => void, file?: string, label?: string }} o
  *   `dataDir`: where the file is (none: kept in memory alone, for the tests); `encrypt`: whether values are sealed on disk
- *   now (`server.encryptSecrets`)
+ *   now (`server.encryptSecrets`); `file` and `label`: its file's name, and how the log names what it keeps
  */
-export function createAppSecrets({ dataDir, encrypt = () => true, now = Date.now, log = () => {} }) {
-  const file = dataDir ? join(dataDir, APP_SECRETS_FILE) : null;
+export function createAppSecrets({ dataDir, encrypt = () => true, now = Date.now, log = () => {}, file: named = APP_SECRETS_FILE, label = "app secrets" }) {
+  const file = dataDir ? join(dataDir, named) : null;
   /** Each app's values, by its name, then the secret's. @type {Map<string, Map<string, Kept>>} */
   const apps = new Map();
 
@@ -47,9 +49,9 @@ export function createAppSecrets({ dataDir, encrypt = () => true, now = Date.now
         }
         if (m.size) apps.set(app, m);
       }
-      if (lost.length) log("warn", `app secrets: ${lost.length} could not be opened (sealed with another secret.key?) and must be typed again: ${lost.join(", ")}`);
+      if (lost.length) log("warn", `${label}: ${lost.length} could not be opened (sealed with another secret.key?) and must be typed again: ${lost.join(", ")}`);
     } catch (/** @type {any} */ e) {
-      if (e?.code !== "ENOENT") log("warn", `app secrets: ${APP_SECRETS_FILE} could not be read (${e?.message || e}); every app's secrets must be typed again`);
+      if (e?.code !== "ENOENT") log("warn", `${label}: ${named} could not be read (${e?.message || e}); each must be typed again`);
     }
 
   /** Write every app's values, sealed where secrets are sealed; a write the disk refuses throws, and changes nothing. */
@@ -142,3 +144,45 @@ export function createAppSecrets({ dataDir, encrypt = () => true, now = Date.now
     },
   };
 }
+
+/** The one group the variables' values are kept in, in their own file. */
+const COMMANDS = "commands";
+
+/**
+ * The values the person pasted for the variables passed to commands (`agentLoop.envPass`, tools/passed-env.js) — on
+ * the agent's secret card, or in Settings — kept as an app's secrets are, in their own file. Nothing here hands a value
+ * to a page or an agent: the hands take them for commands' environment, and hide them in what those say.
+ * @param {{ dataDir: string | null, encrypt?: () => boolean, now?: () => number, log?: (level: string, msg: string) => void, pass?: (name: string) => void }} o
+ *   `pass`: how a name a value was pasted for joins Variables passed to commands, where it is not listed yet
+ */
+export function createCommandSecrets({ pass = () => {}, ...o }) {
+  const store = createAppSecrets({ ...o, file: COMMAND_SECRETS_FILE, label: "command variables" });
+  return {
+    /** Which are set, and when each was pasted — never a value. */
+    list: () => store.list(COMMANDS),
+    /**
+     * A value pasted, kept in place of the one before, its name joining Variables passed to commands: a name no
+     * variable's, or one commands need from Filament's own environment, is refused; a list that cannot take it keeps
+     * nothing. A write the disk refuses throws, and changes nothing.
+     * @param {string} name @param {unknown} value @returns {{ ok: true, at: number } | { ok: false, error: string }}
+     */
+    set(name, value) {
+      const refused = pastedNameRefusal(name);
+      if (refused) return { ok: false, error: refused };
+      const got = store.set(COMMANDS, name, value);
+      if (!got.ok) return got;
+      try {
+        pass(name);
+      } catch {
+        store.clear(COMMANDS, name);
+        return { ok: false, error: `${name} could not join Variables passed to commands: nothing was kept` };
+      }
+      return got;
+    },
+    /** A value forgotten; whether there was one. @param {string} name */
+    clear: (/** @type {string} */ name) => store.clear(COMMANDS, name),
+    /** Every value, by its name: the hands' (tools/passed-env.js `sealedFrom`). */
+    values: () => store.values(COMMANDS),
+  };
+}
+/** @typedef {ReturnType<typeof createCommandSecrets>} CommandSecrets */

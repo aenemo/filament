@@ -17,7 +17,7 @@ import { runService, startUnit, underSystemd } from "./service.js";
 import { runUpdate } from "./update.js";
 import { pageLabelOf } from "../services/machine.js";
 import { cut } from "../core/text.js";
-import { SET_USAGE, SHOW_USAGE, newChatModelNow, projectOf, runSet, runShow } from "./set.js";
+import { SET_USAGE, SHOW_USAGE, envPassLines, newChatModelNow, projectOf, runSet, runShow } from "./set.js";
 import { AGENTS_USAGE, runAgents } from "./library.js";
 import { CONNECTORS_USAGE, FLOWS_USAGE, PLUGINS_USAGE, SKILLS_USAGE, runConnectors, runFlows, runPlugins, runSkills } from "./library-tools.js";
 import { ROUTES_USAGE, runKeySet, runKeyShow, runRoutes } from "./provider-tools.js";
@@ -1550,15 +1550,21 @@ export const COMMANDS = [
   },
   {
     name: "settings",
-    usage: "settings get <path> | settings set <path> <value> | settings show (--chat <id> | --project <p> | --defaults)",
+    usage: "settings get <path> | settings set <path> <value> | settings show (--chat <id> | --project <p> | --defaults) | settings env",
     summary: "Read or change one of Filament's settings by its path (memory.enabled, telemetry.enabled…); show a chat's, a project's or your defaults'",
-    more: "settings set takes the fields of server, agentLoop, observability, alerts, memory, ui, telemetry and experimental, the request rules every model's requests are shaped by (rules: rules.resilience.failover, rules.cache.ttl, rules.effort.default…, as the console's Rules page sets them; a provider's or a route's own overrides stay there), and sessions.resumeAfterRestart, sessions.idleWakeMinutes and sessions.commitTrailer; settings get reads any path, a credential masked. A value is true, false, a number, JSON, or words. A change that lets agents do more (a looser mode, a root folder, a way in) is refused here while the desktop app runs: it is the person's press there. A credential is never set here: the console's Settings seals it, and the console sets the headers every request is sent with (rules.headers.set). settings show --chat <id>, --project <folder | name | id> or --defaults lists the settings a chat's /settings lists, there: what is not Filament's default, a setting or a prefix named after show, or every one with --all, each with where it comes from; filament set changes one. Choose Settings › Appearance › Animations in the app. Motion pauses automatically when Filament can tell the chat is offscreen. Work continues.",
+    more: "settings set takes the fields of server, agentLoop, observability, alerts, memory, ui, telemetry and experimental, the request rules every model's requests are shaped by (rules: rules.resilience.failover, rules.cache.ttl, rules.effort.default…, as the console's Rules page sets them; a provider's or a route's own overrides stay there), and sessions.resumeAfterRestart, sessions.idleWakeMinutes and sessions.commitTrailer; settings get reads any path, a credential masked. A value is true, false, a number, JSON, or words. A change that lets agents do more (a looser mode, a root folder, a way in) is refused here while the desktop app runs: it is the person's press there. A credential is never set here: the console's Settings seals it, and the console sets the headers every request is sent with (rules.headers.set). settings show --chat <id>, --project <folder | name | id> or --defaults lists the settings a chat's /settings lists, there: what is not Filament's default, a setting or a prefix named after show, or every one with --all, each with where it comes from; filament set changes one. settings env lists the variables passed to commands (agentLoop.envPass) and where each one's value comes from, never a value: one is pasted in Settings › Agent loop or on an agent's secret card, never here. Choose Settings › Appearance › Animations in the app. Motion pauses automatically when Filament can tell the chat is offscreen. Work continues.",
     async run(r) {
       const [sub, path, ...rest] = r.words;
       const { client } = await ready(r);
       if (sub === "show") {
         const done = await runShow(client, { words: r.words.slice(1), flags: r.flags });
         if (!json(r, done.json)) r.out(done.lines.join("\n"));
+        return;
+      }
+      if (sub === "env") {
+        /** @type {any} */
+        const got = await client.get("/env-pass");
+        if (!json(r, got)) r.out(envPassLines(got.names).join("\n"));
         return;
       }
       if (sub === "get") {
@@ -1579,7 +1585,7 @@ export const COMMANDS = [
         r.out([...(done.changes || [`${path} set`]), ...(done.restartNeeded ? ["It takes once Filament starts again."] : [])].join("\n"));
         return;
       }
-      throw new CliError(`usage: filament settings get <path> | settings set <path> <value> | ${SHOW_USAGE}`, EXIT.usage);
+      throw new CliError(`usage: filament settings get <path> | settings set <path> <value> | ${SHOW_USAGE} | settings env`, EXIT.usage);
     },
   },
   {

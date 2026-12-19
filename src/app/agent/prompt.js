@@ -770,13 +770,17 @@
 // no saved agent, level or machine — one definition whatever the person saves or pairs. The main agent's tools section
 // says who the tool launches now (`launches`, tools.js `launchesNow`) after the three ways its sub-agents pay, and the
 // lines on asking a saved agent point at that list.
+//
+// Version 145 (the owner's of 12-19): the craft line on the file tools says they read anywhere, the keys past the
+// folder asking first (2240a9c87); the shell tools' sentence on the filtered environment (hands.js `ENV_WORDS`) and
+// the secret tool's words have a missing variable asked for on the card, its place `command` (tools/passed-env.js).
 
 import { doorLines } from "../../core/mcp-door.js";
 // The graph section's line while Parallelize tasks is on (the owner's of 11-09, k2): kept with the side-by-side words.
 import { PARALLEL_CONSENT } from "../../core/task-graph.js";
 import { TOOLS_OFF_WORDS } from "../../core/tools-off.js";
 
-export const PROMPT_VERSION = 144;
+export const PROMPT_VERSION = 145;
 
 const GRAPH_COMMAND =
   "- Mechanical work — a mutation pass, test shards, a typecheck, builds — needs no model: give it to command. Filament runs it in copies of your folder, several items at once, and its end reaches you as a message naming each run that did not pass, with the end of its output. When those are what you ran it to find — the mutants that survived, say — take it as done with tasks done, and the tasks that need it start.";
@@ -792,7 +796,7 @@ const CRAFT = Object.freeze([
   "- Put independent calls in one reply: they run in the same round and save a round trip — the reads, searches and fetches among them side by side, the rest in order. A call that needs an earlier call's result waits for your next reply.",
   "- Search before you read, and read large files in slices (offset and limit). A long result reaches you cut, with a note saying how to get the rest — fetch the part you need, not everything.",
   "- A command must never wait for input — no editors, pagers or prompts. Use non-interactive flags (git --no-pager, --yes, CI=1); a command waiting on input hangs until its timeout.",
-  "- The file tools reach inside the working folder (in Full access mode, anywhere). For a file elsewhere that the developer points you to, read it through the shell.",
+  "- The file tools read past the working folder too (not a sub-agent's in its own worktree, nor another machine's agents'). Past it, Filament's data folder, credentials folders and secret files ask first, and Read-only mode refuses them; a write outside the working folder asks first too. In Full access mode, neither asks.",
   "- Stop the background shells you started once you no longer need them, unless the developer wants them left running.",
 ]);
 /**

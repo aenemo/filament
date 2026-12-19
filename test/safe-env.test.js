@@ -301,7 +301,7 @@ describe("written in Settings, a name reaches the next command", () => {
 // The sentence carries no em dash: a coding agent reads it in background_command, whose texts have none (the owner's
 // tool plan of 11-08, test/coder-tool-plan.test.js).
 test("each shell tool's text says the filtered environment and the way on, in one sentence that is one constant", () => {
-  assert.equal(ENV_WORDS, "The command runs with a filtered copy of the environment (what a build needs, no secrets): if it fails for a variable that is missing (a proxy with a password, a licence path, an SDK's home), name the variable and tell the person to add it under Settings › Agent loop › Variables passed to commands.");
+  assert.equal(ENV_WORDS, "The command runs with a filtered copy of the environment (what a build needs, no secrets): if it fails for a variable that is missing, ask the person for a secret's value (an API key, a token, a proxy with a password) with the secret tool (for command, the variable's name as id) where you have it; for any other (a licence path, an SDK's home), or without that tool, name the variable and tell the person to add it under Settings › Agent loop › Variables passed to commands.");
   /** @param {string} name */
   const hand = (name) => String(HAND_TOOLS.find((t) => t.name === name)?.description);
   for (const kind of /** @type {const} */ (["git-bash", "cmd", "bash", "sh"]))
