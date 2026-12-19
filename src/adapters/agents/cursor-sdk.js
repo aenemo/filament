@@ -2136,9 +2136,11 @@ export class CursorSdkBridge extends TurnBridge {
   #ownTools(turn, upstream, cwd) {
     const tools = this.agentTools;
     if (!tools) return {};
+    /** The turn the agent's session holds now, where it holds one. */
+    const heldNow = () => /** @type {import("./acp/bridge.js").BridgeTurn | undefined} */ (this.turns.get(/** @type {string} */ (turn.sessionId)));
     /** @returns {import("../../core/ports.js").AgentToolCtx} */
     const at = () => {
-      const held = /** @type {import("./acp/bridge.js").BridgeTurn | undefined} */ (this.turns.get(/** @type {string} */ (turn.sessionId)));
+      const held = heldNow();
       const now = held || turn;
       const live = now.done ? null : now;
       return { cwd, upstream: upstream.id, chain: now.toolsAt?.chain ?? null, turn: live?.toolsAt?.turn ?? null, ...(live?.toolsAt?.run ? { run: String(live.toolsAt.run) } : {}), graph: !!now.toolsAt?.graph, report: !!now.toolsAt?.report, launch: !!now.toolsAt?.launch, held: !!now.toolsAt?.launch, ...(!held || now.toolsAt?.confined ? { confined: true } : {}), ...(now.toolsAt?.leftOut ? { leftOut: true } : {}), ...(now.toolsAt?.rowless ? { rowless: true } : {}), visuals: !!now.toolsAt?.visuals, artifacts: !!now.toolsAt?.artifacts, thread: !!now.toolsAt?.thread, flow: !!now.toolsAt?.flow, browser: !!now.toolsAt?.browser, skills: !!now.toolsAt?.skills, ...(now.toolsAt?.ask ? { ask: true } : {}), tell: live?.toolsAt?.tell ?? null, ...(now.toolsAt?.space === false ? { space: false } : {}), model: String(now.toolsAt?.model || ""), dirs: now.toolsAt?.dirs || [], by: now.toolsAt?.by ?? null, callOf: live?.toolsAt?.callOf ?? null, callIsOwn: live?.toolsAt?.callIsOwn ?? null, emit: live ? live.sayer() : null, permit: (calls, what, o) => this.permitCalls(live, upstream, calls, what, o), judgeNow: (calls) => this.judgeNow(live, calls), modeNow: () => this.modeNow(live), askPerson: (form, o) => this.askPerson(live, form, o), rulesAsk: (calls) => this.rulesAsk(live, calls), signal: live?.over.signal ?? null, ...(live?.toolsAt?.agentsChat === true ? { fenced: true } : {}), ...(live?.toolsAt?.cardOff ? { cardOff: live.toolsAt.cardOff } : {}) };
@@ -2154,7 +2156,11 @@ export class CursorSdkBridge extends TurnBridge {
           execute: async (/** @type {any} */ a) => {
             try {
               const ctx = at();
+              // Its turn hears whether Filament refused it, and in what words (core/drift.js, d-refused).
+              const now = heldNow() || turn;
+              const ended = now.done ? null : now.toolsAt?.ownCall?.();
               const done = await tools.call(t.name, a || {}, ctx);
+              if (!now.done) ended?.(t.name, a || {}, done.isError ? String(done.text ?? "") : null);
               // What its turn owes the end of the answer, as Filament's server adds it (http/mcp.js `#tailed`): handed
               // to the SDK in-process, the answer reaches its agent as it returns.
               const tail = tools.tail ? await tools.tail(t.name, ctx, { sent: Promise.resolve(true) }) : "";

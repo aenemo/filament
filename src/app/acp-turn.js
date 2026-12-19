@@ -102,7 +102,7 @@ import { livePlan, planIn, reattachBlock, skillLoadOf } from "./sessions/reattac
 import { fileKey } from "../adapters/tools/fs-fence.js";
 import { SIGHTING_AGENTS_LIMIT, attendShells, comeBackOf, createSightingsKeeper, newsWords, onUntoldChange, peekShellExits, peekSightings, runningShellsOf, sightFile, sightingKey, sightingsTaken, takeShellExits, tellShellExits, untellShellExits, wakeDue } from "../adapters/tools/hands.js";
 import { staleNames } from "./agent/stale.js";
-import { changedSecond, driftChanged, failedAgain, failingLine, listMoved, listStale, newDriftState, outsideLine, staleListLine } from "../core/drift.js";
+import { changedSecond, driftChanged, failedAgain, failingLine, listMoved, listStale, newDriftState, outsideLine, refusalLine, refusedAgain, staleListLine } from "../core/drift.js";
 import { createQuiet, createSteps, QUIET_STEPS } from "../core/quiet.js";
 import { isAbsolute, relative, resolve } from "node:path";
 import { statSync } from "node:fs";
@@ -1896,7 +1896,7 @@ export function createAcpTurn(deps) {
       // `#hookReadUp`); Antigravity, whose hook before its next model call comes after the calls' ends (acp/bridge.js
       // `#readUp`) —, so its model hears it before its next call, not after. So does a stretch's line that waited, but as
       // the turn would end.
-      if ((event === "Stop" || event === "PostToolUse") && (failingOwed || strayOwed.length || staleOwed || unplannedOwed || (event === "PostToolUse" && !quietGoing && !!quietNow()))) await stepWords({ type: event === "Stop" ? "turn-end" : "call-end" }, event === "Stop" ? "end" : steerNow?.beforeModel ? "model" : "after");
+      if ((event === "Stop" || event === "PostToolUse") && (failingOwed || refusedOwed || strayOwed.length || staleOwed || unplannedOwed || (event === "PostToolUse" && !quietGoing && !!quietNow()))) await stepWords({ type: event === "Stop" ? "turn-end" : "call-end" }, event === "Stop" ? "end" : steerNow?.beforeModel ? "model" : "after");
       const seen = event === "PostToolUse" && memChain && !ownCycle && !host ? agentSightings(memChain) : null;
       const own = seen && CLAUDE_FILE_TOOLS.has(name) ? payload?.tool_input?.file_path || payload?.tool_input?.notebook_path : null;
       if (seen && typeof own === "string" && own) await (name === "Read" ? sightRead(seen, call, [resolve(workCwd, own)]) : sightFile(seen, resolve(workCwd, own)));
@@ -2015,6 +2015,17 @@ export function createAcpTurn(deps) {
         acted = true;
         keptIfSure();
         run.agent?.served(name, input);
+      },
+      // A call of Filament's own tools as it comes in (http/mcp.js, the Cursor SDK's), and its end: refused in the same
+      // words again, nothing of that tool's passing between (core/drift.js, d-refused), its line is said at the agent's
+      // next call. Advice only. Calls sent before any of them was answered are one round, as the loop's are.
+      ownCall: () => {
+        const round = ownAnswered;
+        return (/** @type {string} */ name, /** @type {any} */ input, /** @type {string | null} */ refusal) => {
+          ownAnswered++;
+          const n = refusedAgain(drift, name, input?.action, refusal, round);
+          if (n) refusedOwed = { line: refusalLine(name, input?.action, n), tool: name, n };
+        };
       },
       // Words of Filament's for the agent at its next step, as the run's mailbox carries its notes: a served ask's answer
       // that landed while no call of its waited on it (agent/held-asks.js).
@@ -3416,6 +3427,10 @@ export function createAcpTurn(deps) {
     const runCalls = new Map();
     /** A command that failed a third time in a row with nothing changed between, said at the agent's next call (`stepWords`), as the unplanned line is. */
     let failingOwed = "";
+    /** A call of Filament's own tools refused again in the same words (d-refused), said at the agent's next call as the failing line is. @type {{ line: string, tool: string, n: number } | null} */
+    let refusedOwed = null;
+    /** The answers of Filament's own tools in the turn so far: a call's round (`toolsAt.ownCall`). */
+    let ownAnswered = 0;
     /**
      * A stretch of the agent's steps with no words to the person (core/quiet.js, MT-23), counted off its updates
      * (`createSteps`) as the loop counts its model's replies: every agentLoop.quietSteps steps, three times a stretch at
@@ -3703,6 +3718,8 @@ export function createAcpTurn(deps) {
       unplannedOwed = false;
       const failing = failingOwed;
       failingOwed = "";
+      const refused = refusedOwed;
+      refusedOwed = null;
       const strays = strayOwed.splice(0);
       // The stretch's line where one is owed and none is on its way, but as the turn would end: its last reply owes none,
       // as the loop's. It is judged again as it goes (`quietNow`), and counted said once it went in (`quiet.told`).
@@ -3722,7 +3739,7 @@ export function createAcpTurn(deps) {
       /** The drift block as it goes, in the loop's order: a stale list's line only while the list still stands still. */
       const driftNow = () => {
         staleWent = !!stale && drift.staleTold;
-        return [failing ? failingLine(failing) : "", ...strays.map((o) => outsideLine(o)), staleWent && stale ? staleListLine(stale) : ""].filter(Boolean).join("\n\n");
+        return [failing ? failingLine(failing) : "", refused?.line || "", ...strays.map((o) => outsideLine(o)), staleWent && stale ? staleListLine(stale) : ""].filter(Boolean).join("\n\n");
       };
       const drifted = driftNow();
       const memoryText = reminded.map((p) => p.line).join("\n\n");
@@ -3732,6 +3749,7 @@ export function createAcpTurn(deps) {
         if (asked) (rec.priorChanges ||= []).push(`acp: ${agentName} changed a second file with neither a checklist nor a task graph — Filament asked it to plan its steps, ${how}`);
         if (reminded.length) (rec.priorChanges ||= []).push(`acp: memory reminded ${agentName}'s ${toolName} call of ${reminded.map((p) => p.id).join(", ")}, ${how}`);
         if (failing) (rec.priorChanges ||= []).push(`acp: ${agentName}'s \`${failing}\` failed a third time in a row, and nothing Filament saw changed between them — Filament said so, ${how}`);
+        if (refused) (rec.priorChanges ||= []).push(`acp: ${agentName}'s ${refused.tool} call was refused ${refused.n} times in the same words — Filament said so, ${how}`);
         for (const o of strays) (rec.priorChanges ||= []).push(`acp: ${agentName} changed ${o.path} outside every open task's writes while on ${o.tasks.map((t) => t.id).join(", ")} — Filament said so, ${how}`);
         if (staleWent && stale) (rec.priorChanges ||= []).push(`acp: ${agentName}'s checklist stood still while it changed ${stale.files.length} files, ${stale.open} of its items still doing or pending — Filament said so, ${how}`);
         if (quietTakes) quietGoing = false;
@@ -3796,6 +3814,7 @@ export function createAcpTurn(deps) {
             remindLost(reminded);
             if (unplanned) unplannedOwed = true;
             if (failing) failingOwed ||= failing;
+            if (refused) refusedOwed ||= refused;
             strayOwed.unshift(...strays);
             if (stale && drift.staleTold) staleOwed ||= stale;
             if (quietTakes) quietGoing = false;
@@ -3823,6 +3842,7 @@ export function createAcpTurn(deps) {
         remindLost(reminded);
         if (unplanned) unplannedOwed = true;
         if (failing) failingOwed ||= failing;
+        if (refused) refusedOwed ||= refused;
         strayOwed.unshift(...strays);
         if (stale && drift.staleTold) staleOwed ||= stale;
         if (quietTakes) quietGoing = false;

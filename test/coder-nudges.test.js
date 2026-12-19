@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { CODER_UNPLANNED_LINE } from "../src/app/agent/tools.js";
-import { STALE_MARK, failingLine, outsideLine } from "../src/core/drift.js";
+import { STALE_MARK, failingLine, outsideLine, refusalLine } from "../src/core/drift.js";
 import { IDLE_AT_END_MARK, idleAtEndLine } from "../src/core/task-graph.js";
 import { FAKE_ACP_AGENT, FIXTURES, startApp } from "./helpers/app.js";
 import { projectIdOf } from "../src/core/project-id.js";
@@ -129,6 +129,22 @@ describe("a coding agent hears the loop's mid-turn lines", () => {
     const edited = await (await begin(id, "~queue ~threefails ~editbetween")).end();
     assert.deepEqual(since(fixed), [], since(fixed).join("\n----\n"));
     assert.ok(!edited.some((n) => n.includes("failed a third time")), edited.join("\n"));
+  });
+
+  // (fails before: yes — the P0 handoff of 12-19, item 8: an agent sent the same refused call of Filament's own tools
+  // again and again, and nothing told it so)
+  test("Claude's call of Filament's tasks tool refused again in the same words: the line goes with the hook after that call, once; the turn ends as Claude ends it", async () => {
+    const id = await open();
+    await say(id, "one");
+    const from = mark();
+    const call = JSON.stringify({ action: "pause", checkpoint: "where it stands" });
+    const turn = await begin(id, `~mcpcall tasks ${call}\n~mcpthen tasks ${call}\n~mcpthen tasks ${call}`);
+    const notes = await turn.end();
+    const answers = (await events(turn.runId)).filter((/** @type {any} */ e) => e.type === "tool-end" && /tasks/.test(String(e.name)));
+    assert.equal(answers.length, 3, JSON.stringify(answers));
+    assert.deepEqual(since(from), [refusalLine("tasks", "pause", 2)], "said once, at the second");
+    assert.deepEqual(hooked().slice(from.h), [refusalLine("tasks", "pause", 2)], "with a hook");
+    assert.ok(notes.includes("acp: own's tasks call was refused 2 times in the same words — Filament said so, with its next hook"), notes.join("\n"));
   });
 
   // (fails before: yes — the review of 11-11, d-fails: what starts the count again was written twice, and the coding

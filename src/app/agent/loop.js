@@ -82,7 +82,7 @@ import { isFinal } from "../../core/provider-cause.js";
 import { REPORT_ASK, REPORT_IN, idleAtEndLine, readReport, stepsRefused } from "../../core/task-graph.js";
 import { headChars } from "../../core/text.js";
 import { declinedOf, declinedSaid, SummaryRefusal, failureLine, keptRounds, saidOf, worded } from "../../core/failure.js";
-import { changedSecond, driftChanged, driftKept, failedAgain, failingLine, listMoved, listStale, newDriftState, outsideLine, staleListLine } from "../../core/drift.js";
+import { changedSecond, driftChanged, driftKept, failedAgain, failingLine, listMoved, listStale, newDriftState, outsideLine, refusalLine, refusedAgain, staleListLine } from "../../core/drift.js";
 import { PIN_STOPPED } from "../../core/web-pins.js";
 import { WATCHER, guideBlocks, isGuideBlock } from "../../core/watchers.js";
 
@@ -2602,10 +2602,10 @@ async function loopTurn(a, ctl) {
       return refused(denialText(u.name, rewritten.rule, rewritten.subject, "Not run: a pre-tool hook rewrote the call, and"), { rule: describeRule(rewritten.rule) });
     }
     // A worker's fence and read-only judge it again too.
-    const refusedAgain = rewrote ? rewriteRefused(u, input) : null;
-    if (refusedAgain) {
-      notes.push(`agent: ${u.name} refused${refusedAgain.why} after a pre-tool hook rewrote it`);
-      return refused(`Not run: a pre-tool hook rewrote the call, and ${refusedAgain.text}`);
+    const fenceRefused = rewrote ? rewriteRefused(u, input) : null;
+    if (fenceRefused) {
+      notes.push(`agent: ${u.name} refused${fenceRefused.why} after a pre-tool hook rewrote it`);
+      return refused(`Not run: a pre-tool hook rewrote the call, and ${fenceRefused.text}`);
     }
     if (stopCut()) return { result: notRun([u])[0], stop: true };
     return { call: rewrote ? { ...u, input } : u };
@@ -3081,6 +3081,11 @@ async function loopTurn(a, ctl) {
     if (FOREGROUND_SHELLS.has(u.name) && !movedTo && !stoppedHere && exitCode != null) {
       if (failedAgain(drift, input.command, exitCode !== 0)) failing = String(input.command);
     } else if (changesWhatFailed(u.name, kindOf(u.name), input)) driftChanged(drift);
+    // A call of Filament's own tools refused in the same words again, nothing of that tool's passing between (core/drift.js,
+    // d-refused): advice on its results, and the turn goes on. The hands, the web, the browser and other servers' tools
+    // fail by what they met, not by Filament's refusal; a call the stop cut was refused by no one.
+    const own = !isHandTool(u.name) && !isWebTool(u.name) && !isMcpTool(u.name) && u.name !== BROWSER;
+    const refusals = own && !stoppedHere ? refusedAgain(drift, u.name, input.action, ok ? null : out, round) : 0;
     // A file it changed outside every open task's writes, while tasks of its own that named writes run (d-writes): each
     // such task told once. A merge's or an apply's files come by no write of its own.
     const strayed = ok && (u.name === "write" || u.name === "edit") && !there ? a.graph?.outside?.(String(input.path || input.file_path || ""), root) || null : null;
@@ -3122,7 +3127,7 @@ async function loopTurn(a, ctl) {
     // cached. Inside a result they were what a tool returned, which the prompt says is data and never orders, and which
     // a model reads harness words in as a possible injection (the harness article audit of 12-10).
     const reminded = reminders && (isHandTool(u.name) || isWebTool(u.name) || isMcpTool(u.name)) ? reminders(u.name, input) : [];
-    const drifted = [failing ? failingLine(failing) : "", strayed ? outsideLine(strayed) : "", stale ? staleListLine(stale) : ""].filter(Boolean).join("\n\n");
+    const drifted = [failing ? failingLine(failing) : "", refusals ? refusalLine(u.name, input.action, refusals) : "", strayed ? outsideLine(strayed) : "", stale ? staleListLine(stale) : ""].filter(Boolean).join("\n\n");
     const waited = openWaited?.({ opens: checkpointReader.envelopes }) || null;
     const atCall = textOf(compose("action", checkpointReader, { open: waited?.text || "", sealed: waited?.sealedText || "", memory: reminded.map((p) => p.line).join("\n\n"), unplanned: unplanned ? UNPLANNED_LINE : "", drift: drifted }).blocks);
     if (atCall) {
@@ -3138,6 +3143,7 @@ async function loopTurn(a, ctl) {
       notes.push(`agent: memory reminded ${u.name}'s result of ${reminded.map((p) => `${p.id} (${p.kind === "thread" ? "an open thread on a file it touched" : "a pitfall the call walked into"})`).join(", ")}`);
     if (unplanned) notes.push(`agent: ${u.name} changed a second file with neither a checklist nor a task graph — Filament asked for one on its result`);
     if (failing) notes.push(`agent: \`${failing}\` failed a third time in a row, and nothing Filament saw changed between them — Filament said so on its result`);
+    if (refusals) notes.push(`agent: its ${u.name} call was refused ${refusals} times in the same words — Filament said so on its result`);
     if (strayed) notes.push(`agent: ${u.name} changed ${strayed.path} outside every open task's writes while on ${strayed.tasks.map((t) => t.id).join(", ")} — Filament said so on its result`);
     if (stale) notes.push(`agent: the checklist stood still, ${stale.open} item${stale.open === 1 ? "" : "s"} open, while ${stale.files.length} files changed — Filament asked on ${u.name}'s result to tick or clean it`);
     const preview = previewOf(out);

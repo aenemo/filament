@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { STALE_FILES, changedSecond, driftChanged, driftKept, failedAgain, failingLine, listMoved, listStale, newDriftState, outsideLine, staleListLine } from "../src/core/drift.js";
+import { STALE_FILES, changedSecond, driftChanged, driftKept, failedAgain, failingLine, listMoved, listStale, newDriftState, outsideLine, refusalLine, refusedAgain, staleListLine } from "../src/core/drift.js";
 import { runAgentTurn } from "../src/app/agent/loop.js";
 import { createGraphRunner } from "../src/app/agent/graph-runner.js";
 import { changesWhatFailed, toolSetFor } from "../src/app/agent/tools.js";
@@ -404,5 +404,86 @@ test("a drift watch kept as plain data goes on where it was: a paused turn's cou
   assert.deepEqual([...back.sinceList.values()], ["a.txt", "b.txt", "c.txt"]);
   assert.equal(listStale(newDriftState(JSON.parse(JSON.stringify(driftKept(back)))), "d", "d.txt", open), false, "told stays told");
   assert.deepEqual([failedAgain(back, "npm test", true), failedAgain(back, "npm test", true)], [false, true], "the failed runs count on too");
-  assert.deepEqual(driftKept(newDriftState(/** @type {any} */ ({ fails: -2, said: "x", sinceList: [["k"]], staleTold: "yes" }))), { command: "", fails: 0, said: [], sinceList: [], staleTold: false }, "what is not its shape is none of it");
+  assert.deepEqual(driftKept(newDriftState(/** @type {any} */ ({ fails: -2, said: "x", sinceList: [["k"]], staleTold: "yes", refused: [["k"], ["j", { n: 2 }]] }))), { command: "", fails: 0, said: [], sinceList: [], staleTold: false, refused: [] }, "what is not its shape is none of it");
+});
+
+const PAUSE_REFUSED = 'pause needs id: the task to pause (you sent ""). Send {"action":"pause","id":"t1","checkpoint":"…"}';
+
+// (fails before: yes — the P0 handoff of 12-19, item 8: chat aiu7zreo's planner sent the same refused tasks call 26 rounds
+// on, each round the whole context again, and nothing told it so)
+test("a call of Filament's own tools refused again in the same words is a sign at the second, then at each doubling; a pass of that tool starts it again", () => {
+  const s = newDriftState();
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8].map((round) => refusedAgain(s, "tasks", "pause", PAUSE_REFUSED, round)), [0, 2, 0, 4, 0, 0, 0, 8]);
+  // What names the call's own things — quoted words, ids, numbers — is no other refusal.
+  const t = newDriftState();
+  assert.equal(refusedAgain(t, "tasks", "done", 'no task "t1" on the graph; t12 is the newest of 14'), 0);
+  assert.equal(refusedAgain(t, "tasks", "done", 'no task "fix-login" on the graph; t3 is the newest of 3'), 2, "the same words");
+  assert.equal(refusedAgain(t, "tasks", "start", 'no task "t1" on the graph; t12 is the newest of 14'), 0, "another action is another call");
+  assert.equal(refusedAgain(t, "agent", "", 'no task "t1" on the graph; t12 is the newest of 14'), 0, "another tool is another call");
+  // Another tool's pass, and another refusal of the same tool, leave the count; a pass of the tool starts it again.
+  const u = newDriftState();
+  refusedAgain(u, "tasks", "pause", PAUSE_REFUSED);
+  refusedAgain(u, "agent", "", null);
+  refusedAgain(u, "tasks", "keep", "keep needs title");
+  assert.equal(refusedAgain(u, "tasks", "pause", PAUSE_REFUSED), 2, "an agent going back and forth between two wrong calls");
+  refusedAgain(u, "tasks", "show", null);
+  assert.deepEqual([refusedAgain(u, "tasks", "pause", PAUSE_REFUSED), refusedAgain(u, "tasks", "keep", "keep needs title")], [0, 0], "a pass of the tool between");
+  assert.equal(refusedAgain(u, "", "pause", PAUSE_REFUSED), 0, "no tool");
+});
+
+// (fails before: yes — the calls of one round are sent before any answer came: two alike are one mistake)
+test("calls of one round count once; with no round each counts; a turn remembers 50 refusals at most, the oldest going first", () => {
+  const s = newDriftState();
+  assert.deepEqual([refusedAgain(s, "agent", "", "check needs words", 3), refusedAgain(s, "agent", "", "check needs words", 3), refusedAgain(s, "agent", "", "check needs words", 3)], [0, 0, 0]);
+  assert.equal(refusedAgain(s, "agent", "", "check needs words", 4), 2, "the next round");
+  const t = newDriftState();
+  assert.deepEqual([refusedAgain(t, "agent", "", "check needs words"), refusedAgain(t, "agent", "", "check needs words")], [0, 2]);
+  const u = newDriftState();
+  for (let i = 0; i <= 50; i++) refusedAgain(u, "tasks", `act${i}`, "no such action");
+  assert.equal(u.refused.size, 50);
+  assert.deepEqual([refusedAgain(u, "tasks", "act0", "no such action"), refusedAgain(u, "tasks", "act50", "no such action")], [0, 2], "the first gone, the newest kept");
+});
+
+// (fails before: yes — a paused turn's count went with it)
+test("refusals kept as plain data count on across a pause; the line names the call and the count, and promises nothing", () => {
+  const s = newDriftState();
+  refusedAgain(s, "tasks", "pause", PAUSE_REFUSED, 1);
+  const back = newDriftState(JSON.parse(JSON.stringify(driftKept(s))));
+  assert.equal(refusedAgain(back, "tasks", "pause", PAUSE_REFUSED, 1), 0, "its round kept");
+  assert.equal(refusedAgain(back, "tasks", "pause", PAUSE_REFUSED, 2), 2);
+  assert.equal(
+    refusalLine("tasks", "pause", 2),
+    "[Filament: your `tasks pause` call was refused twice in the same words, with no tasks call passing between. Read why before you send it again: where it names a field or gives the call's form, send it that way; where it says to wait, or that what you named is gone or not yours to do, go on with other work, or tell the person.]",
+  );
+  assert.match(refusalLine("agent", undefined, 8), /^\[Filament: your `agent` call was refused 8 times in the same words, with no agent call passing between\./);
+});
+
+/** A graph that refuses every call but show, in the words a pause with no id gets. */
+const refusingGraph = () => ({
+  apply: (/** @type {any} */ i) => (i.action === "show" ? { ok: true, changed: false, text: "t1 doing" } : { ok: false, error: PAUSE_REFUSED }),
+  open: () => null,
+  hasOpen: () => true,
+});
+
+// (fails before: yes — the P0 handoff of 12-19, item 8)
+test("the loop: a tasks call refused again in the same words carries the line on its round's results at the second and the fourth; the turn ends as its model ends it", async () => {
+  const pause = ["tasks", { action: "pause", id: "", checkpoint: "c" }];
+  const look = ["read", { path: "src/a.js" }];
+  const tools = toolSetFor({ delegateRead: false, graph: true });
+  const { out, said, result } = await loopTurn({ calls: [[pause], [look], [pause], [pause], [pause]], fails: () => false, graph: refusingGraph(), tools });
+  assert.equal(out.status, "done", JSON.stringify(out.notes));
+  assert.ok(result(2).includes("pause needs id"), result(2));
+  assert.ok(!said(2).includes("was refused"), said(2));
+  assert.ok(said(4).endsWith(refusalLine("tasks", "pause", 2)), said(4));
+  assert.ok(!result(4).includes("was refused"), "the call's result is its own");
+  assert.ok(!said(5).includes("was refused"), said(5));
+  assert.ok(said(6).endsWith(refusalLine("tasks", "pause", 4)), said(6));
+  assert.ok(out.notes.includes("agent: its tasks call was refused 2 times in the same words — Filament said so on its result"), out.notes.join("\n"));
+  // A look at the graph between passes; two alike in one round are one; a command failing is no refusal of Filament's.
+  assert.ok(!(await loopTurn({ calls: [[pause], [["tasks", { action: "show" }]], [pause]], fails: () => false, graph: refusingGraph(), tools })).said(4).includes("was refused"));
+  const pair = await loopTurn({ calls: [[pause, pause], [pause]], fails: () => false, graph: refusingGraph(), tools });
+  assert.ok(!pair.said(2).includes("was refused"), pair.said(2));
+  assert.ok(pair.said(3).endsWith(refusalLine("tasks", "pause", 2)), pair.said(3));
+  const test2 = ["bash", { command: "npm test" }];
+  assert.ok(!(await loopTurn({ calls: [[test2], [test2]], fails: () => true })).said(3).includes("was refused"));
 });

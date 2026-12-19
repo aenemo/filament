@@ -773,9 +773,15 @@ export class McpToolServer {
     sink.tailAs = { name, ctx: tctx };
     const run = async () => {
       if (this.tools?.has(name)) {
+        // Its turn hears whether Filament refused it, and in what words (core/drift.js, d-refused), handed back or not.
+        const ended = at.turn && !at.turn.done ? at.turn.toolsAt?.ownCall?.() : null;
+        const heard = (/** @type {any} */ r) => {
+          if (!at.turn?.done) ended?.(name, args, r.isError ? String(r.text ?? "") : null);
+          return r;
+        };
         const back = this.#handsBack(at, ctx, sink, token);
-        if (!back) return ownAnswer(await this.tools.call(name, args, tctx));
-        return this.#ownHanded(name, args, tctx, back, signal, sink);
+        if (back) return this.#ownHanded(name, args, tctx, back, signal, sink, heard);
+        return ownAnswer(heard(await this.tools.call(name, args, tctx)));
       }
       // A session not given the hands has none to call: they were never listed to it.
       if (at.native === false) throw Object.assign(new Error(`unknown tool: ${name}`), { code: -32601 });
@@ -825,16 +831,16 @@ export class McpToolServer {
    * agent's call after that is said under the call it came in, claimed as it is handed back, while the agent still waits
    * on it.
    * @param {string} name @param {any} args @param {any} tctx @param {{ chat: string, over: AbortSignal, handBackMs: number }} back
-   * @param {AbortSignal | null} signal @param {any} sink
+   * @param {AbortSignal | null} signal @param {any} sink @param {(r: any) => any} heard  the tool's answer, told to its turn
    */
-  async #ownHanded(name, args, tctx, back, signal, sink) {
+  async #ownHanded(name, args, tctx, back, signal, sink, heard) {
     const tools = /** @type {import("../core/ports.js").AgentTools} */ (this.tools);
     const connectors = this.connectors;
-    if (!connectors) return ownAnswer(await tools.call(name, args, tctx));
+    if (!connectors) return ownAnswer(heard(await tools.call(name, args, tctx)));
     /** @type {Promise<any> | null} */
     let claimed = null;
     const callOf = tctx.callOf ? (/** @type {string} */ n) => (n === name ? (claimed ||= tctx.callOf(n)) : tctx.callOf(n)) : null;
-    const got = await connectors.callOwn(back.chat, name, args, async (sig, card) => ownAnswer(await tools.call(name, args, { ...tctx, signal: sig, callOf, permit: carded(tctx.permit, card) })), { signal, endsWith: back.over, handBackMs: back.handBackMs, arrived: sink.arrived ?? null });
+    const got = await connectors.callOwn(back.chat, name, args, async (sig, card) => ownAnswer(heard(await tools.call(name, args, { ...tctx, signal: sig, callOf, permit: carded(tctx.permit, card) }))), { signal, endsWith: back.over, handBackMs: back.handBackMs, arrived: sink.arrived ?? null });
     if ("answer" in got) return got.answer;
     if (callOf) void Promise.resolve(callOf(name)).catch(() => null);
     return wordsOf(handedBackWords(FILAMENT, name, got.running.id, Date.now() - got.running.started, { asks: got.running.asks() }));

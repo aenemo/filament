@@ -22,11 +22,19 @@ export const STALE_FILES = 3;
  * @property {Map<string, string>} sinceList  the files its edits changed since its checklist last moved, by key, each as
  *   its call named it
  * @property {boolean} staleTold  told its checklist stood still, since the list last moved
+ * @property {Map<string, Refused>} refused  a call of Filament's own tools refused in the same words again (d-refused),
+ *   by its key (`refusalKey`)
+ */
+
+/**
+ * A refusal counted (d-refused): the tool that refused, how many times in a row, and the round of the last, where the
+ * agent has rounds (calls of one round, sent before any answer came, count once).
+ * @typedef {{ tool: string, n: number, round: number | null }} Refused
  */
 
 /**
  * A drift watch as plain data, for a turn that pauses to go on from (`driftKept`, `newDriftState`).
- * @typedef {{ command: string, fails: number, said: string[], sinceList: [string, string][], staleTold: boolean }} DriftKept
+ * @typedef {{ command: string, fails: number, said: string[], sinceList: [string, string][], staleTold: boolean, refused?: [string, Refused][] }} DriftKept
  */
 
 /**
@@ -40,10 +48,11 @@ export const newDriftState = (from = null) => ({
   said: new Set(Array.isArray(from?.said) ? from.said.map(String) : []),
   sinceList: new Map(Array.isArray(from?.sinceList) ? from.sinceList.filter((e) => Array.isArray(e) && e.length === 2).map(([k, p]) => /** @type {[string, string]} */ ([String(k), String(p)])) : []),
   staleTold: from?.staleTold === true,
+  refused: new Map(Array.isArray(from?.refused) ? from.refused.filter((e) => Array.isArray(e) && e.length === 2 && e[1] && typeof e[1].tool === "string").map(([k, r]) => /** @type {[string, Refused]} */ ([String(k), { tool: r.tool, n: Math.max(1, Math.floor(Number(r.n) || 1)), round: Number.isFinite(r.round) ? Number(r.round) : null }])) : []),
 });
 
 /** A drift watch as plain data (`DriftKept`). @param {DriftState} state @returns {DriftKept} */
-export const driftKept = (state) => ({ command: state.command, fails: state.fails, said: [...state.said], sinceList: [...state.sinceList], staleTold: state.staleTold });
+export const driftKept = (state) => ({ command: state.command, fails: state.fails, said: [...state.said], sinceList: [...state.sinceList], staleTold: state.staleTold, refused: [...state.refused] });
 
 /** A command as it is counted: its words, their blanks as one. @param {unknown} command */
 const commandKey = (command) => String(command ?? "").trim().replace(/\s+/g, " ");
@@ -102,6 +111,58 @@ const shown = (command) => {
  */
 export const failingLine = (command) =>
   `[Filament: \`${shown(command)}\` failed a third time in a row, and nothing Filament saw changed between them. Before you run it again, find the cause — read what it said, and the code it names — and where you cannot, say so to the person.]`;
+
+/** How many refusals of a call in the same words make it a sign (d-refused); said again at each doubling. */
+export const REFUSED_AGAIN = 2;
+/** The refusals a turn remembers at most: the oldest goes. */
+const REFUSALS_KEPT = 50;
+
+/** A call's action, as its line names it: a word of 30 characters at most. @param {unknown} action */
+const actionOf = (action) => (typeof action === "string" ? action.trim().slice(0, 30) : "");
+
+/**
+ * A refusal as it is counted: the tool, the call's action and the words, without what names the call's own things —
+ * quoted text, ids, numbers — so a call refused again for the same reason about another task is the same refusal.
+ * @param {string} tool @param {unknown} action @param {unknown} words
+ */
+const refusalKey = (tool, action, words) =>
+  `${tool}\n${actionOf(action)}\n${String(words ?? "").replace(/`[^`]*`|"[^"]*"|“[^”]*”|\S*\d\S*/g, "").replace(/\s+/g, " ").trim().slice(0, 400)}`;
+
+/**
+ * A call of Filament's own tools ended (d-refused, the P0 handoff of 12-19, item 8): refused (`refusal`, its words),
+ * or not (null). Whether it was refused in these words before with nothing of the tool's passing between, which may
+ * have changed what it was refused for — another refusal of the tool between is no pass: an agent may go back and forth
+ * between two wrong calls — for the REFUSED_AGAIN-th time, or a doubling of it: the count then, else 0. Calls of one round count once (`round`: calls sent before any of them was answered; null where
+ * none is known). Only Filament's own tools are counted: a command, a file, the web and another server's tool fail by
+ * what they met. A sign is advice and no more: the turn goes on until its agent ends it (the owner's of 12-19).
+ * @param {DriftState} state @param {string} tool @param {unknown} action @param {string | null} refusal
+ * @param {number | null} [round]
+ */
+export function refusedAgain(state, tool, action, refusal, round = null) {
+  const name = String(tool || "");
+  if (!name) return 0;
+  if (refusal == null) {
+    for (const [k, r] of state.refused) if (r.tool === name) state.refused.delete(k);
+    return 0;
+  }
+  const key = refusalKey(name, action, refusal);
+  const was = state.refused.get(key);
+  if (was && round != null && was.round === round) return 0;
+  const n = (was?.n ?? 0) + 1;
+  state.refused.delete(key);
+  state.refused.set(key, { tool: name, n, round });
+  if (state.refused.size > REFUSALS_KEPT) state.refused.delete(/** @type {string} */ (state.refused.keys().next().value));
+  return n >= REFUSED_AGAIN && Number.isInteger(Math.log2(n / REFUSED_AGAIN)) ? n : 0;
+}
+
+/**
+ * The line for a call refused again in the same words (`refusedAgain`). It steers and no more: a refusal that names a
+ * field or gives the call's form is followed; one that says to wait, or that what the call named is gone or not the
+ * agent's to do, is left for other work or the person.
+ * @param {string} tool @param {unknown} action @param {number} n
+ */
+export const refusalLine = (tool, action, n) =>
+  `[Filament: your \`${tool}${actionOf(action) ? ` ${actionOf(action)}` : ""}\` call was refused ${n === 2 ? "twice" : `${n} times`} in the same words, with no ${tool} call passing between. Read why before you send it again: where it names a field or gives the call's form, send it that way; where it says to wait, or that what you named is gone or not yours to do, go on with other work, or tell the person.]`;
 
 /**
  * Whether a change of the file `key` names is the turn's second: the moment the unplanned line is judged at, once a
