@@ -470,9 +470,11 @@ describe("a saved agent's card in the chat", () => {
       page.marks = { dispatch: sent() };
       const lost = drawn(sent(), 600_000).row;
       assert.deepEqual([lost.className, !!lost.querySelector(".ask-card-hide")], ["ask-card is-lost", true]);
-      // The chat menu offers it while some are hidden (header.js), and the page wires both to this browser's store.
+      // The chat menu offers it while some are hidden (lib/chat-menu.js, header.js), and the page wires both to this browser's store.
+      const menuOf = readFileSync(new URL("../src/ui/harness/lib/chat-menu.js", import.meta.url), "utf8");
+      assert.ok(menuOf.includes("{ label: `Show ${a.hidden.n} hidden agent card${a.hidden.n === 1 ? \"\" : \"s\"}`, icon: \"eye\", desc: \"the cards you hid come back where they were\", onClick: () => a.hidden?.show() }"));
       const header = readFileSync(new URL("../src/ui/harness/header.js", import.meta.url), "utf8");
-      assert.ok(header.includes("{ label: `Show ${n} hidden agent card${n === 1 ? \"\" : \"s\"}`, icon: \"eye\", desc: \"the cards you hid come back where they were\", onClick: () => cb.onShowClosedCards?.() }"));
+      assert.ok(header.includes("hidden: { n: cb.closedCards?.() ?? 0, show: () => cb.onShowClosedCards?.() }"), "the header's hand");
       const app = readFileSync(new URL("../src/ui/harness/app.js", import.meta.url), "utf8");
       assert.ok(app.includes("if (closedCards.reopen(chatOf(state.currentId)?.chainId)) subagentStore.touch();"), "brought back, every card paints again");
       // Hidden, its answer is seen: the Agents tab's number goes down by it (views/side.js `seen`, test/harness-side.test.js).

@@ -378,8 +378,11 @@ test("the page follows the move: the chat's folder is the answer's before the tr
   assert.match(app, /onMove: \(\) => \{\n\s+const c = chatOf\(state\.currentId\);\n\s+if \(c\?\.chainId\) openMoveSheet\(c\);/);
   assert.match(app, /\nfunction openMoveSheet\(c\) \{[\s\S]*?\n {2}moveSheet\(\{/);
   const header = readFileSync(new URL("../src/ui/harness/header.js", import.meta.url), "utf8");
-  assert.match(header, /label: "Move to a worktree…", icon: "gitFork", disabled: !c\?\.chainId \|\| !!c\?\.live \|\| !cb\.onMove,/);
-  assert.match(header, /\n {6}moveItem\(c\),\n/, "the chat menu's");
+  const menuOf = readFileSync(new URL("../src/ui/harness/lib/chat-menu.js", import.meta.url), "utf8");
+  assert.match(menuOf, /label: "Move to a worktree…", icon: "gitFork", disabled: !has \|\| live \|\| !act,/);
+  assert.match(menuOf, /\n {4}worktreeItem\(c\.has, c\.live, a\.worktree\),\n/, "the chat menu's");
+  assert.match(header, /\.\.\.\(cb\.onMove \? \{ worktree: \(\) => cb\.onMove\?\.\(\) \} : \{\}\),/, "the header's hand");
+  assert.match(header, /const moveItem = \(c\) => worktreeItem\(!!c\?\.chainId, !!c\?\.live, cb\.onMove\);/);
   assert.match(header, /const m = moveItem\(chat\);/, "and the place card's");
   const timeline = readFileSync(new URL("../src/ui/harness/conversation/timeline.js", import.meta.url), "utf8");
   assert.match(timeline, /onclick: \(\) => cb\.onMoveBack\?\.\(owner, b\),\n\s+\}, "Move back"\)/);

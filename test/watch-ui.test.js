@@ -1722,8 +1722,11 @@ describe("what a watcher wrote, read and woke, where it lands in the chat (the p
     // test/space.test.js runs), and the box filled — after what stands in it, never sent — only once it is there, and
     // only while the chat that asked is still the one shown.
     const app = readFileSync("src/ui/harness/app.js", "utf8");
-    assert.match(app, /\n    watchable: \(\) => \{\n      const p = projectOfChat\(chatOf\(state\.currentId\)\);\n      return !p \? "project" : sidebar\.hasSpace\(p\) \? true : sidebar\.spaceWaits\(p\) \? "deleted" : "make";\n    \},\n/);
-    assert.match(app, /\n    onWatch: async \(\) => \{\n      const id = state\.currentId;\n      const p = projectOfChat\(chatOf\(id\)\);\n      \/\/ [^\n]+\n      if \(p && !sidebar\.hasSpace\(p\) && \(!\(await spaceForAsk\(p\)\) \|\| state\.currentId !== id\)\) return;\n      const draft = composer\.draft\(\)\.trim\(\);\n      composer\.fill\(draft \? `\$\{draft\}\\n\\n\$\{WATCH_CHAT_WORDS\}` : WATCH_CHAT_WORDS\);\n    \},\n/);
+    assert.match(app, /\n    watchable: \(\) => watchableOf\(chatOf\(state\.currentId\)\),\n    onWatch: \(\) => watchAsk\(\),\n/);
+    assert.match(app, /\nfunction watchableOf\(chat\) \{\n  const p = projectOfChat\(chat\);\n  return !p \? "project" : sidebar\.hasSpace\(p\) \? true : sidebar\.spaceWaits\(p\) \? "deleted" : "make";\n\}\n/);
+    assert.match(app, /\nasync function watchAsk\(\) \{\n  const id = state\.currentId;\n  const p = projectOfChat\(chatOf\(id\)\);\n  \/\/ [^\n]+\n  if \(p && !sidebar\.hasSpace\(p\) && \(!\(await spaceForAsk\(p\)\) \|\| state\.currentId !== id\)\) return;\n  const draft = composer\.draft\(\)\.trim\(\);\n  composer\.fill\(draft \? `\$\{draft\}\\n\\n\$\{WATCH_CHAT_WORDS\}` : WATCH_CHAT_WORDS\);\n\}\n/);
+    // A row's menu in the left bar opens its chat first, then asks the same (`openActs`).
+    assert.match(app, /watch: \{ can: watchableOf\(chatByChain\(id\) \|\| \{ chainId: id, cwd: row\?\.cwd \}\), run: \(\) => shown\(\(\) => watchAsk\(\)\) \},/);
   });
 
   test("their look: the theme's tokens alone and the watcher's one teal; the card's words the answer's size, its head stacked in a narrow pane; the chip no louder than the footer's meta", () => {

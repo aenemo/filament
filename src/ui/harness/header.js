@@ -26,6 +26,7 @@ import { THREAD_TAG } from "./lib/thread-head.js";
 import { openChatThere, opensThere } from "./lib/chat-open.js";
 import { archiveChat } from "./archive-chat.js";
 import { unarchivedWords } from "./lib/thread-archive.js";
+import { chatMenuItems, worktreeItem } from "./lib/chat-menu.js";
 
 /** A mouse's single press on the title waits this long for a second one, which renames instead of opening the menu. */
 const DOUBLE_PRESS_MS = 240;
@@ -37,6 +38,7 @@ const DOUBLE_PRESS_MS = 240;
  *   onOpenFolder?: (path: string) => void, onWelcome?: () => void, viewOnly?: () => boolean,
  *   watchable?: () => true | "project" | "make" | "deleted", onWatch?: () => void,
  *   threadsListed?: () => boolean, onShowThreads?: () => void,
+ *   listActs?: () => ({ thread: boolean } & Partial<import("./lib/chat-menu.js").MenuActs>) | null,
  *   onBack?: () => void, onMore?: (anchor: HTMLElement) => void }} cb
  *   `onArchived`: the chat shown was archived or unarchived from its menu, which the left bar reads again;
  *   `onBack`, `onMore`: a narrow page's ← and ⋮ (shell.js width class), the page back a step and its views and panes;
@@ -143,69 +145,34 @@ export function createHeader(cb) {
     return titleEl.textContent || "";
   }
 
-  // --- the chat menu (proposal_ux V7: the chat's actions on its name) ---
+  // --- the chat menu (proposal_ux V7: the chat's actions on its name), the same as its row's in the left bar
+  // (lib/chat-menu.js): what only the list does — Mark as unread, Detach, Load into a new chat, Move to project…, Delete —
+  // the left bar's own hands do (`listActs`).
   function chatMenu() {
     const c = chat;
     const has = !!c?.chainId;
-    const isPinned = !!c?.pinned;
-    const copies = [
-      { label: "Copy path", icon: "copy", onClick: () => copyFolder() },
-      { label: WORDS.copyChatPath, icon: "copy", disabled: !has, onClick: () => void copyText(`${location.origin}${location.pathname}${routeFor("task", { id: c.chainId })}`, { what: "the chat path" }) },
-      { label: "Copy session ID", icon: "copy", disabled: !has, onClick: () => void copyText(c.chainId, { what: "the session ID" }) },
-    ];
-    const reload = { label: "Reload session", icon: "refreshCw", disabled: !has, onClick: () => cb.onReload() };
-    // A view-only device's page writes nothing: no Pin, Rename, Archive, Move or Fork there.
-    if (cb.viewOnly?.()) {
-      titleMenu = menu([...copies, { type: "separator" }, reload], { anchor: titleBtn, side: "bottom", align: "start" });
-      return;
-    }
-    titleMenu = menu([
-      { label: isPinned ? "Unpin" : "Pin", icon: "pin", disabled: !has, onClick: () => { if (c === chat) void togglePinned(!isPinned); } },
-      { label: "Rename", icon: "pencil", disabled: !has, onClick: () => rename() },
-      c?.archived
-        ? { label: "Unarchive", icon: "archive", disabled: !has, onClick: () => void unarchive() }
-        : { label: "Archive", icon: "archive", disabled: !has, onClick: () => archive() },
-      { type: "separator" },
-      ...copies,
-      { type: "separator" },
-      reload,
-      moveItem(c),
-      { label: "Fork…", icon: "trending", disabled: !has, desc: "a second chat from a turn; this one stays", onClick: () => cb.onFork() },
-      watchItem(c),
-      ...closedItem(),
-    ], { anchor: titleBtn, side: "bottom", align: "start" });
+    const list = has ? cb.listActs?.() ?? null : null;
+    titleMenu = menu(chatMenuItems(
+      { has, pinned: !!c?.pinned, archived: !!c?.archived, thread: !!list?.thread, live: !!c?.live, viewOnly: !!cb.viewOnly?.() },
+      {
+        ...list,
+        pin: (wanted) => { if (c === chat) void togglePinned(wanted); },
+        rename: () => rename(),
+        archive: () => archive(),
+        unarchive: () => void unarchive(),
+        copyPath: () => copyFolder(),
+        copyChatPath: () => void copyText(`${location.origin}${location.pathname}${routeFor("task", { id: c.chainId })}`, { what: "the chat path" }),
+        copyId: () => void copyText(c.chainId, { what: "the session ID" }),
+        fork: () => cb.onFork(),
+        reload: () => cb.onReload(),
+        ...(cb.onMove ? { worktree: () => cb.onMove?.() } : {}),
+        ...(cb.onWatch ? { watch: { can: cb.watchable?.() || "project", run: () => cb.onWatch?.() } } : {}),
+        ...(cb.onShowClosedCards ? { hidden: { n: cb.closedCards?.() ?? 0, show: () => cb.onShowClosedCards?.() } } : {}),
+      },
+    ), { anchor: titleBtn, side: "bottom", align: "start" });
   }
-  /** The agents' cards hidden in this chat, back on it (E37): there only while some are hidden. */
-  function closedItem() {
-    const n = chat?.chainId ? cb.closedCards?.() ?? 0 : 0;
-    return n && cb.onShowClosedCards
-      ? [{ type: "separator" }, { label: `Show ${n} hidden agent card${n === 1 ? "" : "s"}`, icon: "eye", desc: "the cards you hid come back where they were", onClick: () => cb.onShowClosedCards?.() }]
-      : [];
-  }
-  /** Move to a worktree…: the chat menu's and the place card's. @param {any} c */
-  const moveItem = (c) => ({
-    label: "Move to a worktree…", icon: "gitFork", disabled: !c?.chainId || !!c?.live || !cb.onMove,
-    desc: c?.live ? "not while a turn runs" : "this chat and its own uncommitted files", onClick: () => cb.onMove?.(),
-  });
-  /**
-   * Watch this chat…: the ask for a watcher of it put in its box, for the person to send — the chat's own agent
-   * proposes the watcher, which lives in its project's Space. Its agent is given the space tool only where there is
-   * one, so in a project with none yet the press makes it first, and says so (by need, 11-12). A chat of no project
-   * says why not, and so does one whose project's deleted Space waits: a Space made then would stand in Bring back's
-   * way. @param {any} c
-   */
-  const watchItem = (c) => {
-    const can = cb.watchable?.() || "project";
-    return {
-      label: "Watch this chat…", icon: "eye", disabled: !c?.chainId || (can !== true && can !== "make") || !cb.onWatch,
-      desc: !c?.chainId ? ""
-        : can === true ? "the ask in the box, for you to send: its agent proposes the watcher, and you switch it on from its card under the call"
-        : can === "make" ? "the ask in the box, for you to send: its agent proposes the watcher, and you switch it on from its card under the call. This makes the project's Space, where a watcher lives"
-        : can === "deleted" ? "once this project's deleted Space is back, or a new one made (the project's ⋯ in the left bar): a watcher lives in one"
-        : "not here: this chat is of no project, and a watcher lives in a project's Space",
-      onClick: () => cb.onWatch?.(),
-    };
-  };
+  /** Move to a worktree…: the place card's, as the chat menu's. @param {any} c */
+  const moveItem = (c) => worktreeItem(!!c?.chainId, !!c?.live, cb.onMove);
   /**
    * Pin or unpin the chat: `wanted`, what the press asked for — what the menu offered, else the opposite of what the
    * page shows —, sent as it is, and the chat drawn as the server's answer has it (X10: a press read against a state

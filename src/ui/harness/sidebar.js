@@ -31,6 +31,8 @@ import { sessionAge, rowMoment, timelineBucket, workingWords, fromAgentsWords, t
 import { ICONS, glyphOf, icon } from "./lib/icons.js";
 import { menu, confirmDialog, dialog, tooltip, popover, toast, hoverCard } from "./lib/ui.js";
 import { copyText } from "./lib/clipboard.js";
+import { chatMenuItems } from "./lib/chat-menu.js";
+import { routeFor } from "./lib/router.js";
 import { chatCard, chatCardFacts } from "./lib/chat-card.js";
 import { chipTone, createNow } from "./now-list.js";
 import { awayWords, deskGroups, deskListKey, deskMarks, deskProjects, deskRoute, deskShows, ownKeysOf, readDesk } from "./lib/desk.js";
@@ -151,6 +153,7 @@ export const VIEW_ONLY_BAR_WORDS = "This device is view-only: it reads this Fila
  *   compactingChats?: () => ReadonlyMap<string, { at: number }>,
  *   onHide: () => void, onProjectGone?: (cwd: string) => void, onDeleted?: (id: string) => void, onAtWork?: () => void, onNow?: () => void, onCount?: (needs: number, works: number) => void,
  *   onCommands?: () => void, onComeBacks?: () => void, onSpaces?: () => void, viewOnly?: () => boolean,
+ *   openActs?: (id: string) => Partial<import("./lib/chat-menu.js").MenuActs> | null,
  *   openThere?: (machine: { id: string, name: string, flags: readonly string[] }, route: string) => void,
  *   tour?: { shows: () => boolean, open: () => void, letGo: () => unknown },
  *   moved?: { kind: import("./lib/moved-notice.js").MovedKind, lines: () => string[], open: () => void, letGo: () => unknown }[] }} cb
@@ -2554,51 +2557,55 @@ export function createSidebar(host, cb, rail = null) {
     return row;
   }
 
-  /** A row's menu (right-click). @param {any} s @param {HTMLElement} anchor */
+  /**
+   * What only the list does for a chat (lib/chat-menu.js): its row's menu's, and the header's for the chat shown
+   * (`listActs`). @param {any} s
+   */
+  function rowActs(s) {
+    return {
+      thread: !!s.threadOf,
+      markUnread: () => void api(`/sessions/${encodeURIComponent(s.id)}/settings`, { method: "PATCH", body: { patch: { display: { unread: true } } } }).then((/** @type {any} */ r) => {
+        s.unread = markIn(r, "display.unread");
+        if (s.unread) state.unreadChains.add(s.id);
+        now.refresh(true);
+        draw();
+      }).catch((e) => cb.onToast?.(errOf(e), "err")),
+      ...(s.threadOf ? { detach: () => void detachThread(s) } : {}),
+      loadInto: () => cb.onLoadSession?.(s),
+      moves: moves.items(s),
+      remove: () => void deleteChat(s),
+    };
+  }
+
+  /**
+   * A row's menu (right-click): the chat's one menu, its name's in the header the same (lib/chat-menu.js); what needs the
+   * chat shown, the page opens it for first (`openActs`). @param {any} s @param {HTMLElement} anchor
+   */
   function chatMenu(s, anchor) {
-    // A view-only device's page writes nothing: its paths and ids to copy alone (p4-view-ui).
-    if (cb.viewOnly?.()) {
-      menu([
-        { label: "Copy path", icon: "copy", onClick: () => void copyText(s.cwd || "", { what: "the path" }) },
-        { label: "Copy session ID", icon: "copy", onClick: () => void copyText(s.id, { what: "the session ID" }) },
-      ], { anchor, side: "bottom", align: "start", width: 208 });
-      return;
-    }
-    const pinning = !s.pinned;
-    menu([
-      { label: pinning ? "Pin" : "Unpin", icon: "pin", onClick: () => api(`/sessions/${encodeURIComponent(s.id)}/settings`, { method: "PATCH", body: { patch: { display: { pinned: pinning } } } }).then((/** @type {any} */ r) => { s.pinned = markIn(r, "display.pinned"); load(query); }).catch((e) => cb.onToast?.(errOf(e), "err")) },
-      { label: "Rename…", icon: "pencil", onClick: () => renameChat(s) },
-      ...moves.items(s),
-      // Archive asks first where the chat has threads, whether they go with it (archive-chat.js); Unarchive brings back
-      // the threads its Archive all archived with it, and says so (`threadsBack`), and each folder git did not make again
-      // (`foldersNotMade`).
-      s.archived
-        ? { label: "Unarchive", icon: "archive", onClick: () => api(`/sessions/${encodeURIComponent(s.id)}/settings`, { method: "PATCH", body: { patch: { display: { archived: false } } } }).then((/** @type {any} */ r) => {
-            const back = threadsBackWords(labelOf(s, chatFor(s)), Array.isArray(r?.threadsBack) ? r.threadsBack.length : 0, Array.isArray(r?.foldersNotMade) ? r.foldersNotMade : []);
-            if (back) cb.onToast?.(back);
-            load(query);
-          }).catch((e) => cb.onToast?.(errOf(e), "err")) }
-        : { label: "Archive", icon: "archive", onClick: () => void archiveChat({ id: String(s.id), name: labelOf(s, chatFor(s)) }, (text, kind) => cb.onToast?.(text, kind)).then((done) => { if (done) load(query); }) },
-      // Unread, it waits under Now's Done until it is opened: the person's own press, so it moves at once.
-      { label: "Mark as unread", icon: "circle", onClick: () => api(`/sessions/${encodeURIComponent(s.id)}/settings`, { method: "PATCH", body: { patch: { display: { unread: true } } } }).then((/** @type {any} */ r) => {
-          s.unread = markIn(r, "display.unread");
-          if (s.unread) state.unreadChains.add(s.id);
-          now.refresh(true);
-          draw();
-        }).catch((e) => cb.onToast?.(errOf(e), "err")) },
-      // A thread becomes a chat of its own (the owner's design of 11-30, screen 8): letters with its lead stop, its
-      // byline and its lead's count go as the list reads both again.
-      ...(s.threadOf ? [{ label: "Detach from its lead", icon: "unlink", onClick: () => detachThread(s) }] : []),
-      { type: "separator" },
-      { label: "Copy path", icon: "copy", onClick: () => void copyText(s.cwd || "", { what: "the path" }) },
-      { label: "Copy session ID", icon: "copy", onClick: () => void copyText(s.id, { what: "the session ID" }) },
-      { type: "separator" },
-      { label: "Fork…", icon: "trending", onClick: () => cb.onForkSession?.(s) },
-      // The older "continue": a fresh chat that receives this session as memory material on its first request.
-      // Opening the row itself continues the session in place.
-      { label: "Load into a new chat", icon: "messageCirclePlus", onClick: () => cb.onLoadSession?.(s) },
-      { label: "Delete chat…", icon: "trash2", variant: "destructive", onClick: () => deleteChat(s) },
-    ], { anchor, side: "bottom", align: "start", width: 208 });
+    const id = String(s.id);
+    menu(chatMenuItems(
+      { has: true, pinned: !!s.pinned, archived: !!s.archived, thread: !!s.threadOf, live: atWork(id, chatFor(s)), viewOnly: !!cb.viewOnly?.() },
+      {
+        reload: () => cb.onOpen(s),
+        ...cb.openActs?.(id),
+        ...rowActs(s),
+        pin: (pinning) => void api(`/sessions/${encodeURIComponent(id)}/settings`, { method: "PATCH", body: { patch: { display: { pinned: pinning } } } }).then((/** @type {any} */ r) => { s.pinned = markIn(r, "display.pinned"); load(query); }).catch((e) => cb.onToast?.(errOf(e), "err")),
+        rename: () => void renameChat(s),
+        // Archive asks first where the chat has threads, whether they go with it (archive-chat.js); Unarchive brings back
+        // the threads its Archive all archived with it, and says so (`threadsBack`), and each folder git did not make again
+        // (`foldersNotMade`).
+        archive: () => void archiveChat({ id, name: labelOf(s, chatFor(s)) }, (text, kind) => cb.onToast?.(text, kind)).then((done) => { if (done) load(query); }),
+        unarchive: () => void api(`/sessions/${encodeURIComponent(id)}/settings`, { method: "PATCH", body: { patch: { display: { archived: false } } } }).then((/** @type {any} */ r) => {
+          const back = threadsBackWords(labelOf(s, chatFor(s)), Array.isArray(r?.threadsBack) ? r.threadsBack.length : 0, Array.isArray(r?.foldersNotMade) ? r.foldersNotMade : []);
+          if (back) cb.onToast?.(back);
+          load(query);
+        }).catch((e) => cb.onToast?.(errOf(e), "err")),
+        copyPath: () => void copyText(s.cwd || "", { what: "the path" }),
+        copyChatPath: () => void copyText(`${location.origin}${location.pathname}${routeFor("task", { id })}`, { what: "the chat path" }),
+        copyId: () => void copyText(id, { what: "the session ID" }),
+        fork: () => cb.onForkSession?.(s),
+      },
+    ), { anchor, side: "bottom", align: "start" });
   }
 
   /** @param {any} e */
@@ -3597,6 +3604,15 @@ export function createSidebar(host, cb, rail = null) {
     ownSpaces: () => ownSpaces.map((o) => ({ project: String(o.project), name: String(o.name), folder: String(o.folder || "") })),
     /** Whether a project has a Space, as the bar last read it: the chat menu's Watch this chat… asks. */
     hasSpace,
+    /**
+     * What only the list does for chat `id` (lib/chat-menu.js): the header's chat menu's Mark as unread, Detach, Load into a
+     * new chat, Move to project… and Delete chat…, as its row's menu does them; null where the list holds no such chat
+     * or the page writes nothing. @param {string} id
+     */
+    listActs: (id) => {
+      const s = sessionOf(id);
+      return s && !cb.viewOnly?.() ? rowActs(s) : null;
+    },
     /** Whether a project's deleted Space waits for Bring back, as the bar last read it: Watch this chat… is off then. */
     spaceWaits,
     /**

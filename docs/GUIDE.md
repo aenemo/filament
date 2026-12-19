@@ -3647,9 +3647,11 @@ own with its branch (`⑂ space`) and, where its work is not on main yet, the ma
 with a dozen agents at work, say — the projects are a scroll away. Its **+** adds a project; its filter button groups the chats by
 project or by time, sorts them by when they were updated or created, and has three switches: **Now on top** (off puts
 Now under the projects), **Show archived**, and **Rounds and agents** (lists the transcripts of Filament's own rounds and
-of sub-agents too, each marked). Right-click a chat for Pin, Rename, Archive (a chat whose agent started threads asks
-first whether they go with it: see *Threads*), Mark as unread, Detach from its lead (a thread's), Copy path, Copy
-session ID, Fork, Load into a new chat and Delete. On a wide bar (300px and up, or in a very
+of sub-agents too, each marked). Right-click a chat for its menu, the same as its name's in the header: Pin, Rename…,
+Archive (a chat whose agent started threads asks first whether they go with it: see *Threads*), Mark as unread, Detach
+from its lead (a thread's), Copy path, Copy chat path, Copy session ID, Fork…, Load into a new chat, Move to project…,
+Move to a worktree…, Watch this chat…, Reload session and Delete chat… — one that needs the chat open opens it first. A
+pinned chat stands under Pinned with its threads, whatever their project. On a wide bar (300px and up, or in a very
 wide window) each chat gets a second line: its branch or folder, and what it does now. A chat whose agent started
 threads is one row, here as under Pinned or by time: its threads' marks — a badge on one that waits for you or
 failed, a ring round one at work — and how many. Its chevron opens it, as → does on its row and ← folds it (it stays open across reloads): each thread a
@@ -6651,8 +6653,8 @@ but its screenshots are files in the temp folder, outside the project, which the
   you. What the turn has made so far is a **Made** chip at the line's end, the footer's own: each artifact and
   picture stands where it was made and goes up the page with the work, and a press lists them. Nothing is added to
   the transcript, which streams as it does.
-  The chat's name in the header opens its menu (Pin, Rename, Archive, Copy path, Copy chat path, Copy session ID,
-  Reload session, Move to a worktree…, Fork…, Watch this chat…); a double-click renames it.
+  The chat's name in the header opens its menu, the same as its row's right-click in the left bar (see *A task, a
+  session*); a double-click renames it.
 - **Overview** (Alt+2, or the dashboard icon under the box) is everything about the chat on one page, in three
   bands. **Right now**: how full the context is, this turn (its round, its time, and Stop), the model's speed, the
   cache, the account's windows and the chat's agents. **This chat so far**: tokens processed, activity, memory, files

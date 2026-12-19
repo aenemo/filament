@@ -464,14 +464,14 @@ describe("the left bar", () => {
   const rowMenu = (host) => {
     for (const m of doc.document.body.querySelectorAll(".zc-menu")) m.remove();
     host.querySelector('.sess-row[data-chain="c1"]').dispatch("contextmenu", { preventDefault() {} });
-    return doc.document.body.querySelectorAll(".zc-menu-text").map((/** @type {any} */ x) => x.textContent);
+    return doc.document.body.querySelectorAll(".zc-menu-text").map((/** @type {any} */ x) => (x.querySelector(".zc-menu-label-line") || x).textContent);
   };
 
   // (fails before: yes — a row offered Pin, and its menu Pin, Rename, Archive, Fork and Delete; the review of p4-view-ui)
-  test("a chat's row on a view-only page: no Pin, and its menu copies alone", async () => {
+  test("a chat's row on a view-only page: no Pin, and its menu copies and reloads alone, as the header's", async () => {
     const view = await bar(true, [{ ...chat, id: "c1" }]);
     assert.equal(view.host.querySelectorAll(".row-act.pin").length, 0, "no Pin");
-    assert.deepEqual(rowMenu(view.host), ["Copy path", "Copy session ID"]);
+    assert.deepEqual(rowMenu(view.host), ["Copy path", "Copy chat path", "Copy session ID", "Reload session"]);
     const full = await bar(false, [{ ...chat, id: "c1" }]);
     assert.equal(full.host.querySelectorAll(".row-act.pin").length, 1);
     const items = rowMenu(full.host);
@@ -526,7 +526,9 @@ test("the page: /api/state's device makes it view-only — the box, the left bar
   assert.match(paint, /decisions\.el\.style\.display = on \? "none" : "";\n\s*flowDock\.el\.style\.display = on \? "none" : "";/, "nor stands");
   assert.match(app, /onReload: \(\) => reloadSession\(\),\n[^\n]*\n    viewOnly: \(\) => viewOnlyPage\(\),/, "the header's hook");
   const header = readFileSync(new URL("../src/ui/harness/header.js", import.meta.url), "utf8");
-  assert.match(header, /if \(cb\.viewOnly\?\.\(\)\) \{\n      titleMenu = menu\(\[\.\.\.copies, \{ type: "separator" \}, reload\]/, "the chat menu copies and reloads alone");
+  assert.match(header, /viewOnly: !!cb\.viewOnly\?\.\(\) \},/, "the chat menu's hook");
+  const menuOf = readFileSync(new URL("../src/ui/harness/lib/chat-menu.js", import.meta.url), "utf8");
+  assert.match(menuOf, /if \(c\.viewOnly\) return \[\.\.\.copies, \{ type: "separator" \}, reload\];/, "the chat menu copies and reloads alone");
   assert.match(header, /if \(editing \|\| !chat\?\.chainId \|\| cb\.viewOnly\?\.\(\)\) return;/, "a double press renames nothing");
   assert.match(app, /onOpenFolder: \(\) => openFolder\(\),\n\s*viewOnly: \(\) => viewOnlyPage\(\),/, "the left bar's hook");
   assert.match(app, /\n    viewOnly: \(\) => viewOnlyPage\(\),\n    permission: \(\) => composer\.permissionMode/, "the Start's hooks");

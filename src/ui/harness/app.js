@@ -372,20 +372,29 @@ const shell = createShell(must("app"), {
     // add on its page does (by need, 11-12: space/space.js `spaceForAsk`) — never where its deleted Space waits, which
     // the row says. The ask goes into the box under what is typed there, for the person to send: the chat's own agent
     // proposes the watcher.
-    watchable: () => {
-      const p = projectOfChat(chatOf(state.currentId));
-      return !p ? "project" : sidebar.hasSpace(p) ? true : sidebar.spaceWaits(p) ? "deleted" : "make";
-    },
-    onWatch: async () => {
-      const id = state.currentId;
-      const p = projectOfChat(chatOf(id));
-      // A chat left while its Space was being made keeps its box as it was: the ask is not the next chat's.
-      if (p && !sidebar.hasSpace(p) && (!(await spaceForAsk(p)) || state.currentId !== id)) return;
-      const draft = composer.draft().trim();
-      composer.fill(draft ? `${draft}\n\n${WATCH_CHAT_WORDS}` : WATCH_CHAT_WORDS);
+    watchable: () => watchableOf(chatOf(state.currentId)),
+    onWatch: () => watchAsk(),
+    // What only the left bar's list does for the chat shown, its menu the same as its row's (lib/chat-menu.js).
+    listActs: () => {
+      const chain = chatOf(state.currentId)?.chainId;
+      return chain ? sidebar.listActs(String(chain)) : null;
     },
   },
 });
+/** Whether a chat may be watched, as its menu's Watch this chat… says it (header.js). @param {any} chat */
+function watchableOf(chat) {
+  const p = projectOfChat(chat);
+  return !p ? "project" : sidebar.hasSpace(p) ? true : sidebar.spaceWaits(p) ? "deleted" : "make";
+}
+/** Watch this chat… in the chat shown: the ask put in its box under what is typed there, for the person to send. */
+async function watchAsk() {
+  const id = state.currentId;
+  const p = projectOfChat(chatOf(id));
+  // A chat left while its Space was being made keeps its box as it was: the ask is not the next chat's.
+  if (p && !sidebar.hasSpace(p) && (!(await spaceForAsk(p)) || state.currentId !== id)) return;
+  const draft = composer.draft().trim();
+  composer.fill(draft ? `${draft}\n\n${WATCH_CHAT_WORDS}` : WATCH_CHAT_WORDS);
+}
 // A popped pane's window: the pane alone (panes.css `.pane-window`).
 if (POPPED) shell.root.classList.add("pane-window");
 const folderIn = shell.folderIn;
@@ -5190,6 +5199,24 @@ const sidebar = createSidebar(shell.sidebarHost, {
     leaveScreen();
   }),
   onSelectChat: (id) => void leaving(() => { selectChat(id, { view: "chat" }); leaveScreen(); }),
+  // A row's menu's items that need its chat shown (lib/chat-menu.js): the chat opened as a press on its row opens it,
+  // then the header's own hand.
+  openActs: (id) => {
+    const row = (state.sessions || []).find((/** @type {any} */ x) => x.id === id);
+    /** @param {() => unknown} act */
+    const shown = (act) => void leaving(async () => {
+      if (!row) return;
+      await openSession(row, { push: true, view: "chat" });
+      leaveScreen();
+      if (chatOf(state.currentId)?.chainId === id) await act();
+    });
+    return {
+      reload: () => shown(() => reloadSession()),
+      worktree: () => shown(() => { const c = chatOf(state.currentId); if (c) openMoveSheet(c); }),
+      watch: { can: watchableOf(chatByChain(id) || { chainId: id, cwd: row?.cwd }), run: () => shown(() => watchAsk()) },
+      hidden: { n: closedCards.count(id), show: () => shown(() => { if (closedCards.reopen(id)) subagentStore.touch(); }) },
+    };
+  },
   // The list was read and drawn (`load`): what of the page reads the list follows — the bar itself is not drawn again.
   onChanged: () => {
     paintImportedFrom(chatOf(state.currentId));
