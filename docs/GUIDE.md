@@ -9153,7 +9153,10 @@ The composer holds small **instruments**, each a live figure that opens a popove
   asks; off, room is made by itself and the message goes. A turn already running makes room by itself either way. A
   client that compacts by itself has neither: its way is the sheet's. At the foot, *Every chat on Claude Opus
   5.5 shares this window* says that the window is the model's, not the chat's; **Change…** opens the field to say
-  another, which every chat on that model takes (a window nobody knows asks for it there by itself).
+  another, which every chat on that model takes (a window nobody knows asks for it there by itself). A window said while
+  a turn runs reaches it at its next step: from there its line, its reply's room and its stop weigh by it, and the
+  prompt keeps the window it was written with until it is next written. While a turn runs with no window known, the
+  ring shows the tokens it sends and no line.
   **Compact now…** brings up the card that asks (below), with every way, what each leaves and how long it takes: a
   press here never compacts by itself. The instant fold's count is always there — what a fold would leave of the
   earlier turns — with **Fold now** where that is at the instant line or under (in a coding agent's chat it folds

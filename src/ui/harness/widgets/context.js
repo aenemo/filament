@@ -351,7 +351,8 @@ export function heldFigure({ rec = null, usage = null, facts = null, liveOut = 0
  * while the page has it, else its facts — after a compaction, the server's measure of the next request, which has no
  * verdict yet), else the newest turn's facts. A coding agent runs against its own window (HarnessV3-ACP AC3-5): the
  * one it names — as it works, else at its newest turn's end — wins over the one Filament reads from the model's name;
- * while a turn runs, the window its run says it runs against wins over the settings' (`runWindow`). Between turns where
+ * while a turn runs, the window its run says it runs against wins over the settings' (`runWindow`), and a run that says
+ * it knows none shows none: no line the turn does not hold. Between turns where
  * the next one switches to another reader (`move`, the lead's X12 D3), the window the side that answered last ran in:
  * its count is never weighed in the window of a reader that holds none of it yet.
  * @param {any} view  the session view @param {any} live  the composer's live figures
@@ -364,8 +365,9 @@ export function windowFacts(view, live) {
   if (named) return { window: named, source: "agent", usable: null, verdict: null };
   // While a turn runs, the window it runs against as its run says it (the owner's of 12-05): a change of the chat's
   // model or window made meanwhile moves the settings at once, and the turn only at its next step or its end.
-  const run = live?.streaming && Number(live.runWindow?.window) > 0 ? live.runWindow : null;
-  if (run) return { window: Number(run.window), source: run.source ?? null, usable: Number(run.usable) > 0 ? Number(run.usable) : Number(last?.usable) > 0 ? Number(last.usable) : null, verdict: last?.verdict ?? null };
+  const run = live?.streaming && live.runWindow ? live.runWindow : null;
+  if (run && Number(run.window) > 0) return { window: Number(run.window), source: run.source ?? null, usable: Number(run.usable) > 0 ? Number(run.usable) : Number(last?.usable) > 0 ? Number(last.usable) : null, verdict: last?.verdict ?? null };
+  if (run) return { window: null, source: run.source ?? null, usable: null, verdict: null };
   const window = Number(inForce?.tokens) > 0 ? Number(inForce.tokens) : Number(last?.window) > 0 ? Number(last.window) : null;
   const source = Number(inForce?.tokens) > 0 ? inForce.source ?? null : last?.source ?? null;
   return { window, source, usable: Number(last?.usable) > 0 ? Number(last.usable) : null, verdict: last?.verdict ?? null };

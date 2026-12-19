@@ -50,7 +50,9 @@ describe("the Context ring while a turn runs", () => {
   test("the window its run says it runs against, with its source and line; the settings' once it ends", () => {
     assert.deepEqual(windowFacts(VIEW, { ...LIVE, runWindow: RUNS }), { window: 200_000, source: "builtin", usable: 170_000, verdict: null });
     assert.deepEqual(windowFacts(VIEW, { ...LIVE, streaming: false, runWindow: RUNS }), { window: 100_000, source: "operator", usable: null, verdict: null }, "ended: the settings'");
-    assert.deepEqual(windowFacts(VIEW, { ...LIVE, runWindow: { ...RUNS, window: null } }), { window: 100_000, source: "operator", usable: null, verdict: null }, "a run that said no window yet: the settings'");
+    // A run that says it knows no window holds no line: the settings' window drawn here was a line the turn did not hold
+    // (the P0 review of 12-19: a 258K line on the ring while the turn weighed by nothing).
+    assert.deepEqual(windowFacts(VIEW, { ...LIVE, runWindow: { ...RUNS, window: null } }), { window: null, source: "builtin", usable: null, verdict: null }, "a run that knows no window: none");
     assert.deepEqual(windowFacts(VIEW, { ...LIVE, runWindow: null }), { window: 100_000, source: "operator", usable: null, verdict: null });
   });
 

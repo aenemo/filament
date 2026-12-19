@@ -483,17 +483,19 @@ describe("through the app: another model answered step while a round's call is o
       n++;
       if (n === 1) await answerStep(c, { window: 1_000_000 }, "model");
       if (n === 2) await answerStep(c, { effort: "low" }, "effort");
-      if (n < 3) return cached([toolUse(`w${n}`, "read", { path: "small.txt" })], "tool_use", "brain-model");
+      if (n < 4) return cached([toolUse(`w${n}`, "read", { path: "small.txt" })], "tool_use", "brain-model");
       return cached([{ type: "text", text: "Done." }], "end_turn", "brain-model");
     };
-    const { rec, events } = await turn(c, "read small.txt twice");
+    const { rec, events } = await turn(c, "read small.txt three times");
     const rounds = up.received.filter((x) => x.kind === "anthropic" && (x.body.tools || []).length).map((x) => x.body);
-    assert.equal(rounds.length, 3);
+    assert.equal(rounds.length, 4);
+    // Round 4 takes no switch: the window chosen at the switch stays, never the one the turn began with.
     assert.deepEqual(events.filter((/** @type {any} */ e) => e.type === "window").map((/** @type {any} */ e) => e.window), [200_000, 1_000_000, 1_000_000], "said as the turn began and at each switch it took");
     assert.match(systemOf(rounds[0]), /context window 200,000 tokens/);
     assert.match(systemOf(rounds[1]), /context window 1,000,000 tokens/);
     assert.equal(bare(rounds[2].system), bare(rounds[1].system), "a level leaves the prompt byte for byte");
-    assert.deepEqual(rounds.map((b) => b.output_config?.effort), ["high", "high", "low"]);
+    assert.equal(bare(rounds[3].system), bare(rounds[2].system));
+    assert.deepEqual(rounds.map((b) => b.output_config?.effort), ["high", "high", "low", "low"]);
     const changes = rec?.changes || [];
     assert.ok(changes.includes("agent: the context window from the model's standard to 1,000,000 tokens from round 2, as the person chose while the turn ran"), changes.join("\n"));
     assert.ok(changes.includes("agent: the effort from high to low from round 3, as the person chose while the turn ran"), changes.join("\n"));

@@ -2508,6 +2508,8 @@ export function createAgentLoopTurn(deps) {
      * the profile, so a round's call and what weighs it never see two profiles.
      */
     let profile = profileFor(cfg, { model, system: fullSystem, tools: shownTools, memoryTools, maxTokens, thinking, window: windowOf, chatTtl: lifetime(doc, model, cfg) });
+    /** The window the profile's was chosen as: the chat's as the turn began, a switch's once one is taken (`takeSwitch`). */
+    let windowChoice = windowChosen;
     const withPrefix = (system, offered) => Object.freeze({
       ...profile, system, tools: offered, memoryTools,
       fixed: estimateTokens(systemText(system)) + estimateTokens(JSON.stringify([...offered, ...memoryTools])),
@@ -2611,6 +2613,7 @@ export function createAgentLoopTurn(deps) {
           const next = changed?.next ?? profileFor(cfgNow, { model: name, system: profile.system, tools: profile.tools, memoryTools, maxTokens: profile.maxTokens, thinking: profile.thinking, window: sessionWindowFor(cfgNow, name, s.to.window), chatTtl: lifetime(compSettingsNow(), name, cfgNow) });
           // Taken once the server holds it as what the turn runs on: else it is handed again at the next step.
           if (!switching.switched(s.id)) return null;
+          windowChoice = s.to.window;
           history.effort(next.effort);
           // Another model takes the chat's thinking budget and max_tokens as they stand now (`profileOn`).
           if (changed) history.reasoning({ budget: changed.doc?.model?.thinking?.budget, maxTokens: changed.doc?.model?.maxTokens });
@@ -2627,6 +2630,19 @@ export function createAgentLoopTurn(deps) {
           return { id: s.id, kind: s.kind, changed: s.changed, from: s.from, to: s.to, model: next.model };
         }
       : null;
+    /**
+     * The window the turn's model has now, as its choice reads it against the configuration as it stands (one saved on the
+     * model's row, or learned from its provider, while the turn ran), taken at a round's start where it is not the one the
+     * profile weighs by (loop.js `learnWindow`): the line, the round's room and the stop move to it. The prompt names the
+     * window it was written with and keeps its bytes, and its cache; the next prompt written names this one.
+     */
+    const learnWindow = () => {
+      const now = sessionWindowFor(config(), profile.model, windowChoice);
+      const window = now.tokens || 0;
+      if (window === profile.window) return null;
+      profile = Object.freeze({ ...profile, window, windowSource: now.source });
+      return { window, source: now.source ?? null };
+    };
     // `window`, `source`, `fixed` (the system prompt and the tools' schemas), the learned estimate `factor`, which of the
     // conversation's thinking blocks go on the wire (`thinking`, HarnessV3-TaskGraph-v2 TG2-D81) and what its media weigh
     // there (`media`) are the profile's as it stands: the line, the round's room and the fold weigh by them.
@@ -3088,6 +3104,7 @@ export function createAgentLoopTurn(deps) {
         availableTools,
         changedTool: name => Object.hasOwn(unavailable, name),
         takeSwitch,
+        learnWindow,
         reserved: switching?.reserved,
         // Where the turn's first round asks another level than the conversation was last sent at, its message is marked
         // (core/effort-marks.js), and the mark kept with what its start said on it, where that is kept (`keepSaid`).

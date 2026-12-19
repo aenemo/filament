@@ -225,6 +225,9 @@ const FOLDER_NOTE = "it names Filament's data folder, which another machine's ag
  * @property {(() => SwitchTaken | null) | null} [takeSwitch]  at each round's start, before the profile is read: takes a
  *   change of the chat's model or effort the person chose to take while the turn runs, moving the profile, and says what
  *   it took, or null
+ * @property {(() => { window: number, source: string | null } | null) | null} [learnWindow]  at each round's start where no
+ *   switch was taken: takes the window the turn's model has now where it is not the one the profile weighs by (one saved
+ *   on its row, or learned from its provider, while the turn ran), moving the profile's window alone, and says it, or null
  * @property {{ upstream: string | null, pictures: boolean }} [reserved]  held input on a receiving turn's first round
  * @property {string | null} [levelBefore]  the level the conversation's previous request went out at, on the model and
  *   provider the turn runs on (the chat's previous turn's, agent/turn.js); null for the model's own, absent where none
@@ -3997,14 +4000,24 @@ async function loopTurn(a, ctl) {
       failedWeight = 0;
       failedAttempts = 0;
     }
+    // A window the turn's model has come to have since its profile was made (turn.js `learnWindow`): from this round the
+    // line, the round's room and the stop weigh by it, and the turn's live event says it. The prompt keeps the window it
+    // was written with, and its cache.
+    const learned = took ? null : a.learnWindow?.() || null;
+    if (learned) {
+      capNoted = false;
+      notes.push(`agent: ${model}'s context window is ${learned.window ? `${learned.window.toLocaleString()} tokens` : "no longer known"} from round ${round + 1}, as it stands now`);
+    }
     takeProfile();
     // The line as it stands this round, read once: the session's document is resolved for each reading of it. The
     // thinking a switch to another model leaves goes on no wire: the line weighs the conversation as that model is sent it.
     const line = lineNow();
     const comp = line ? { ...line, ...(unbindOwed ? { thinking: /** @type {const} */ ("none") } : {}) } : null;
-    // A switch the turn took runs against the window as it stands now: the turn's live event says it again (as at its start).
-    if (comp && took) emit({ type: "window", window: comp.window || null, source: comp.source ?? null, usable: comp.usable || null, fixed: comp.fixed || 0 });
-    const convoTokens = comp && (comp.usable > 0 || comp.window > 0) ? measureConvo(comp) : 0;
+    // A switch the turn took, or a window it learned, runs against the window as it stands now: the turn's live event says
+    // it again (as at its start).
+    if (comp && (took || learned)) emit({ type: "window", window: comp.window || null, source: comp.source ?? null, usable: comp.usable || null, fixed: comp.fixed || 0 });
+    // Measured with no window known too: the meter shows what the round sends, with no line.
+    const convoTokens = comp ? measureConvo(comp) : 0;
     const over = (/** @type {number} */ n) => !!comp && ((comp.usable > 0 && n >= comp.usable) || (comp.window > 0 && n > comp.window));
     const compactRan = over(convoTokens);
     if (!compactRan) lineHeld = false;
@@ -4074,7 +4087,7 @@ async function loopTurn(a, ctl) {
     // What this round sends, measured once: the pre-compaction figure unless a compaction just ran. It rides the
     // round-start, so the meter shows the loop's own measure while the turn runs (BUG-20) — not the previous turn
     // plus every block streamed since.
-    const heldNow = comp && (comp.usable > 0 || comp.window > 0) ? (compactRan ? measureConvo(comp) : convoTokens) : 0;
+    const heldNow = comp ? (compactRan ? measureConvo(comp) : convoTokens) : 0;
     if (comp && comp.window > 0 && heldNow > comp.window) {
       const overBy = heldNow;
       notes.push(`agent: stopped before round ${round + 1} — the request (≈${overBy.toLocaleString()} tokens with the system prompt and tools) cannot fit the ${comp.window.toLocaleString()}-token window even after compaction`);
