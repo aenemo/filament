@@ -39,11 +39,8 @@ Build, Qoder, Antigravity…) start one the same way, through Filament's tool.
 | `notify` | `true`: its first finished reply comes back to you as a letter |
 | `machine` | another machine paired for Filament's agents, by its name or id: the thread runs there (below). Offered in your own chat whether or not one is paired; with none, a call that names one is refused in words that say how to pair one |
 
-Limits: 5 starts per message of the person's, 2 levels deep, a brief of 20,000 characters, a title of 120.
+Limits: 2 levels deep, a brief of 20,000 characters, a title of 120; no limit on how many threads you start.
 
-- **Starts per message**: the lead starts 5 while the person says nothing in it, and counts from none once they write
-  there. A thread they never wrote in starts on its lead's 5, so one message allows 5 starts across the lead and its
-  threads together; one they wrote in counts its own.
 - **Depth**: a thread may start threads of its own; a thread of a thread starts none (its **Threads** switch starts
   off, and a start from it is refused even with the switch on): ask your lead for one by letter.
 
@@ -164,7 +161,13 @@ that lets this machine's **Agents** in (skill **filament-machines**):
   page says how many ("Ship remote access v2 and its 2 threads are back"); a thread archived on its own stays
   archived. A folder git does not make again (its branch deleted) is said with its branch and git's words: the
   thread is back all the same, and its next message tries again.
-- **Detach from its lead** (the thread's right-click) makes it a chat of its own: letters stop, *Thread of …* goes, and
+- **The person makes threads too.** A chat's menu › **New child thread…** makes an empty thread of it, in its own
+  folder (its branch or worktree, never one of its own), on its model; the person writes its first message.
+  *Tell <chat> it started* (off by default) tells the lead's agent, with the thread's id. Dragging a chat onto another
+  in the left bar makes it that chat's thread; one of another project moves there first (Move to project's preview).
+  A drop past 2 levels, onto its own thread, or of a chat of another machine's is refused, its row saying why. The
+  thread's agent is told its lead's id with its next message.
+- **Detach from its lead** (the thread's menu) makes it a chat of its own: letters stop, *Thread of …* goes, and
   it keeps its folder and branch.
 - **A thread on another machine** shows under its lead as any thread. Its Threads pane card says *On <machine>* (and
   why where it does not answer or is out of reach), its state there (Needs you, Working — its brief on its way
@@ -191,7 +194,8 @@ To reply or answer a question, use **Open directly** with a separate direct pair
 | A chat's lead and threads: each one's state, machine, branch, archived | `filament threads <chat>` (`--json`) | yes |
 | The letters between a chat and its threads and lead | `filament threads letters <chat>` | yes (asked first: a chat's letters are its words) |
 | A thread started as the chat's agent starts one | `filament threads start <chat> --brief <words>`, with `--title`, `--as <orchestrator or agent>`, `--model`, `--provider`, `--effort`, `--folder`, `--on-machine <name>`, `--notify` | no |
-| A thread archived, brought back, detached | `filament chats archive <id> [--threads]`, `chats unarchive <id>`, `chats detach <id>` | no |
+| An empty thread of a chat, its first message yours | `filament threads new <chat>`, with `--title`, `--tell` (its lead's agent told) | no |
+| A thread archived, brought back, detached; a chat made a thread of another | `filament chats archive <id> [--threads]`, `chats unarchive <id>`, `chats detach <id>`, `chats attach <id> --to <lead>` (another project's: `chats move <id> --project <p> --lead <lead>`) | no |
 | What a thread on another machine changed, onto its branch here now | `filament threads back <thread>` | no |
 | Ask to watch through the starter, from a CLI paired with it | `filament threads request-view <stand-in> --machine <starter>` | no |
 | Read one approved page with that same pairing | `filament threads view <stand-in> --machine <starter> [--before <turn>]` | yes |

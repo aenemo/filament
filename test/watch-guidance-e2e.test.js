@@ -172,7 +172,7 @@ describe("a watcher's guidance on a real Filament: a chat on Filament's loop", (
     const w = watcher(x);
     assert.equal(await say(x, "OFFER-PLAN: Add OAuth to the login"), "Done.");
     assert.equal((await transcript(x)).turns[0].planOffer?.depth, "deep");
-    archive().mergeMeta(x, { letters: { alone: 2, threads: 1 } });
+    archive().mergeMeta(x, { letters: { alone: 2 } });
     const was = shim.app.sessions.personLast(x);
     const sent = await guide(w, DRIFT);
     assert.deepEqual([sent.ok, sent.how], [true, "turn"], sent.text);
@@ -187,7 +187,7 @@ describe("a watcher's guidance on a real Filament: a chat on Filament's loop", (
     // Not the person's: when they last wrote, what their message started counting, the offer on its card.
     assert.deepEqual(shim.app.sessions.personLast(x).personAt, was.personAt);
     const letters = archive().metaOf(x, ["letters"])?.letters || {};
-    assert.deepEqual([letters.alone, letters.threads, letters.guides], [2, 1, 1]);
+    assert.deepEqual([letters.alone, letters.guides], [2, 1]);
     assert.equal(tr.turns[0].planOffer?.depth, "deep");
     // The page reads the flag: Filament's turn, its words what the agent read.
     const drawn = transcriptTurns(tr);

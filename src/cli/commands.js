@@ -112,7 +112,7 @@ async function chatWorkers(r, client, id) {
   if (!json(r, result)) r.out(cancel ? `Cancelled ${choice}.` : `Started ${c.agent} on ${c.account} · ${c.model}.`);
 }
 
-const MOVE_USAGE = "chats move <id> (--project <id|name|folder> | --outside | --undo) [--confirm <value>]";
+const MOVE_USAGE = "chats move <id> (--project <id|name|folder> [--lead <chat>] | --outside | --undo) [--confirm <value>]";
 
 /** @param {any} client @param {string} id */
 async function chatRow(client, id) {
@@ -168,10 +168,12 @@ async function moveChat(r, client, id) {
   const confirm = flagValue(flags, "confirm").trim();
   const undo = flags.undo === true;
   const outside = flags.outside === true;
+  // Its new lead's thread in the same step (sessions/project-move.js `lead`).
+  const lead = flagValue(flags, "lead").trim();
   if (r.words.length !== 2 || [flags.project, flags.outside, flags.undo].filter((v) => v !== undefined).length !== 1
-      || (!given && !undo && !outside) || (flags.confirm !== undefined && !confirm))
+      || (!given && !undo && !outside) || (flags.confirm !== undefined && !confirm) || (flags.lead !== undefined && (!lead || !given)))
     throw new CliError(`usage: filament ${MOVE_USAGE}`, EXIT.usage);
-  const target = undo ? { undo: confirm || true } : outside ? { outside: true } : { to: (await projectOf(client, given)).id };
+  const target = undo ? { undo: confirm || true } : outside ? { outside: true } : { to: (await projectOf(client, given)).id, ...(lead ? { lead } : {}) };
   const body = !confirm ? { ...target, preview: true } : undo ? target : { ...target, version: confirm };
   let plan;
   try {
@@ -182,12 +184,13 @@ async function moveChat(r, client, id) {
   }
   if (json(r, plan)) return;
   if (confirm) {
-    r.out(`Chat ${id} moved to ${plan.name} (${plan.cwd}).`);
+    r.out(`Chat ${id} moved to ${plan.name} (${plan.cwd}).${plan.relinked ? ` It is a thread of ${plan.relinked.lead} now, and its agent is told with its next message.` : ""}`);
     r.out(`${plan.items === 1 ? "1 memory moved" : plan.items + " memories moved"}. Files stayed in their original folder.`);
     if (plan.undo) r.out(`Preview Undo with filament chats move ${id} --undo`);
     return;
   }
   r.out(`Chat ${id} · ${plan.fromName} → ${plan.name}\nCurrent folder  ${plan.fromCwd}\nNext folder     ${plan.cwd}`);
+  if (plan.lead) r.out(`Becomes a thread of ${plan.lead.title || "untitled"} (${plan.lead.id})${plan.leaves ? `, no more of ${plan.leaves}` : ""}. No Undo: a thread moves with its lead.`);
   if (plan.resolvedCwd !== plan.cwd) r.out(`Resolves to     ${plan.resolvedCwd}`);
   if (plan.make) r.out("Filament will set up the No Project folder.");
   r.out("Files stay where they are. The destination’s instructions and permissions apply. Approvals do not move or return with Undo.");
@@ -889,8 +892,8 @@ export const COMMANDS = [
   },
   {
     name: "chats",
-    usage: "chats [archived] | chats search <words> | chats show <id> | chats recovery <id> | chats changes <id> [turn] | chats tools <id> [turn] | chats cache <id> | chats context <id> [retry] | chats projects | chats stop|reset|archive|unarchive|detach|pin|unpin <id> | chats rename <id> <title> | chats move <id> … | chats workers <id> …",
-    summary: "Find chats and projects, inspect a chat, move it or undo a move, stop, archive, pin, rename or detach it",
+    usage: "chats [archived] | chats search <words> | chats show <id> | chats recovery <id> | chats changes <id> [turn] | chats tools <id> [turn] | chats cache <id> | chats context <id> [retry] | chats projects | chats stop|reset|archive|unarchive|detach|pin|unpin <id> | chats attach <id> --to <lead> | chats rename <id> <title> | chats move <id> … | chats workers <id> …",
+    summary: "Find chats and projects, inspect a chat, move it or undo a move, stop, archive, pin, rename, detach or attach it",
     more: [
       "filament chats                     the newest 20, pinned ones and threads marked; chats archived lists the archived ones",
       "filament chats search <words>      search chat names and messages. Keep double quotes around an exact phrase.",
@@ -908,6 +911,8 @@ export const COMMANDS = [
       "  --threads                        every thread under it archived with it, as Archive all does; without it they stay",
       "filament chats unarchive <id>      brings it back, and the threads archived with it",
       "filament chats detach <id>         a thread made a chat of its own, as Detach from its lead does: its folder and branch stay",
+      "filament chats attach <id> --to <lead>  a chat made a thread of another, as dropping it on that chat in the left bar does;",
+      "                                   one of another project moves there with it: chats move <id> --project <p> --lead <lead>",
       "filament chats pin <id>            keeps it at the top of its project; unpin lets it go",
       "filament chats rename <id> <title> its name in the list; filament set display.title --unset --chat <id> clears it",
       `filament ${WORKER_USAGE}`,
@@ -1078,7 +1083,7 @@ export const COMMANDS = [
         r.out(list.length ? table([["ID", "WHEN", "TITLE", "PROJECT"], ...list.map((s) => [s.id, when(s.lastAt), title(s), projectName(s) || ""])]) : empty);
         return;
       }
-      const usage = "chats search <words> | chats stop|reset|archive|unarchive|detach|pin|unpin <id> | chats rename <id> <title>";
+      const usage = "chats search <words> | chats stop|reset|archive|unarchive|detach|pin|unpin <id> | chats attach <id> --to <lead> | chats rename <id> <title>";
       if (sub === "move") return moveChat(r, client, need(id, MOVE_USAGE));
       need(id, usage);
       const chat = `/sessions/${encodeURIComponent(String(id))}`;
@@ -1118,6 +1123,23 @@ export const COMMANDS = [
           throw e;
         }
         if (!json(r, done)) r.out(`Chat ${id} is detached from its lead ${done?.lead}: a chat of its own now, letters between them stop. It keeps its folder and its branch.`);
+        return;
+      }
+      if (sub === "attach") {
+        const lead = flagValue(r.flags, "to").trim();
+        if (!lead) throw new CliError(`usage: filament chats attach <id> --to <lead>`, EXIT.usage);
+        /** @type {any} */
+        let done;
+        try {
+          done = await client.post(`${chat}/attach`, { lead });
+        } catch (/** @type {any} */ e) {
+          // Of another project: the move that names its lead makes it the thread.
+          if (e?.body?.cannot === true) throw new CliError(`chat ${id}: ${e.body.error}`, EXIT.usage, e.body);
+          if (e?.body?.move === true) throw new CliError(`Chat ${id} is in another project than ${lead}: filament chats move ${id} --project ${e.body.project} --lead ${lead} moves it there and makes it the thread.`, EXIT.usage, e.body);
+          throw e;
+        }
+        if (!json(r, done))
+          r.out(done.already ? `Chat ${id} is a thread of ${lead} already.` : `Chat ${id} is a thread of ${lead} now${done.from ? `, no more of ${done.from}` : ""}: letters between them flow, and its agent is told with its next message. It keeps its folder.`);
         return;
       }
       /** @type {Record<string, [string, any, string]>} */
@@ -1166,6 +1188,9 @@ export const COMMANDS = [
       "filament threads <chat>                     its lead, and each thread its agent started: id, title, waits on you, at work or rests,",
       "                                            its machine where it runs on another (its state there, or that it does not answer),",
       "                                            its branch (one on another machine: the branch its work comes back onto), archived",
+      "filament threads new <chat>                 an empty thread of that chat, as its menu's New child thread… makes one: in",
+      "                                            the chat's own folder, on its model, its first message yours. --title names it;",
+      "                                            --tell tells the chat's agent of it, with its id",
       "filament threads start <chat> --brief <w>   a thread of that chat, as its agent's thread tool starts one: --title, --as",
       "                                            <tag> (an orchestrator leads the thread; one of your agents runs it as a Custom",
       "                                            agent, in the chat's mode), --model, --provider, --effort, --folder,",
@@ -1184,8 +1209,8 @@ export const COMMANDS = [
       "filament threads back <thread>              a thread on another machine: what it changed in its copy there since its work last",
       "                                            came back, brought onto its branch here now (each of its turns there ending brings it",
       "                                            too); never into its lead's folder. Exit 5 where a later try may bring it",
-      "A start is held to the tool's own checks: the chat's switch for the thread tool, the starts each message of the",
-      "person's allows, how deep threads go. Agents can keep exchanging letters with the envelope tool while you're away.",
+      "A start is held to the tool's own checks: the chat's switch for the thread tool, how deep threads go (two levels).",
+      "Agents can keep exchanging letters with the envelope tool while you're away.",
       "Use filament chat --chat <id> to write in a thread here. For a remote thread, write on its machine.",
     ].join("\n"),
     async run(r) {

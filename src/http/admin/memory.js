@@ -703,7 +703,10 @@ export function memoryRoutes(a) {
           b.project = b.to;
         }
         try {
-          return sendJson(r.res, 200, await a.sessions.moveProject(r.params.id, b, a.everything));
+          const moved = await a.sessions.moveProject(r.params.id, b, a.everything);
+          // Moved to its new lead's project, it is that lead's thread now (`lead`): said as Attach says it.
+          if (moved?.relinked) a.threadArchive?.relinked(moved.relinked);
+          return sendJson(r.res, 200, moved);
         } catch (/** @type {any} */ e) {
           if (Number.isInteger(e?.status)) return sendJson(r.res, e.status, { error: e.message });
           throw e;

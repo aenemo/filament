@@ -29,6 +29,7 @@ import { WORDS } from "./words.js";
  * @property {() => void} copyChatPath
  * @property {() => void} copyId
  * @property {() => void} fork
+ * @property {{ why: string | null, run: () => void }} [child]  New child thread…: why it makes none here, or null
  * @property {() => void} [loadInto]
  * @property {any[]} [moves]  Move to project… and its Undo (move-project.js `items`)
  * @property {() => void} [worktree]
@@ -72,8 +73,8 @@ export const worktreeItem = (has, live, act) => ({
 
 /**
  * The chat's menu items, in one order wherever it opens: what the chat is (Pin, Rename…, Archive, Mark as unread,
- * Detach), its paths to copy, what makes or moves a chat (Fork…, Load into a new chat, Move to project…, Move to a
- * worktree…, Watch this chat…, Reload session, the hidden cards), and Delete chat… last.
+ * Detach), its paths to copy, what makes or moves a chat (Fork…, New child thread…, Load into a new chat, Move to
+ * project…, Move to a worktree…, Watch this chat…, Reload session, the hidden cards), and Delete chat… last.
  * @param {MenuChat} c @param {MenuActs} a @returns {any[]}
  */
 export function chatMenuItems(c, a) {
@@ -100,6 +101,10 @@ export function chatMenuItems(c, a) {
     ...copies,
     { type: "separator" },
     { label: "Fork…", icon: "trending", disabled: !c.has, desc: "a second chat from a turn; this one stays", onClick: () => a.fork() },
+    // The owner's of 12-19: an empty thread of this chat, in its folder; the person writes its first message.
+    a.child
+      ? { label: "New child thread…", icon: "plus", disabled: !c.has || !!a.child.why, desc: a.child.why || "an empty thread of this chat, in its folder; you write its first message", onClick: () => a.child?.run() }
+      : by({ label: "New child thread…", icon: "plus" }, undefined),
     // The older "continue": a fresh chat that receives this session as memory material on its first request.
     by({ label: "Load into a new chat", icon: "messageCirclePlus" }, a.loadInto),
     ...(a.moves ?? [{ label: "Move to project…", icon: "folder", disabled: true, desc: c.has ? NOT_LISTED : "" }]),

@@ -845,6 +845,11 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
       const kind = chainHeadOf(chainId)?.kind;
       return kind === "interactive" || kind === "fork";
     },
+    // A thread the person starts themselves, empty, in its lead's own folder (app/threads.js `child`).
+    child: (chainId, input) => {
+      if (!threads) throw Object.assign(new Error("threads need Filament's archive"), { status: 503 });
+      return threads.child(chainId, input);
+    },
     asks: (chainId, input) => threads?.asks(chainId, input) ?? null,
     refusal: async (chainId, input) => (threads ? threads.refusal(chainId, input) : null),
     on: (chainId) => {
@@ -3525,6 +3530,14 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
       }
       return done;
     },
+    // A chat made a thread of another (the owner's of 12-19): what both leads wait on said again, and the pages showing
+    // either read its cards of its threads again; its agent told whose thread it is, with its next message.
+    attach: (id, lead) => memory.attachThread(id, lead),
+    relinked: (done) => {
+      for (const lead of [done.lead, done.from]) if (lead) waitsMoved(lead);
+      events.publish("turns", { type: "thread-cards", chainIds: [done.lead, ...(done.from ? [done.from] : [])] });
+    },
+    tell: (id, text) => subagents?.notice(id, { text, description: "made a thread of another chat" }),
     chatsIn: (folders) => memory.chatsIn(folders),
     projects: projectFolders,
     atWork: chatsAtWork,

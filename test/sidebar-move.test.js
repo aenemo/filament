@@ -18,7 +18,7 @@ async function bar(t, now = false) {
   /** @type {any[]} */
   const sessions = [chat, { ...chat, id: "c2", title: "Other chat", pinned: true }];
   /** @type {any[]} */
-  const calls = [], moved = [];
+  const calls = [], moved = [], opened = [];
   let release = () => {};
   const firstPreview = new Promise((resolve) => { release = () => resolve(null); });
   let reply = () => {};
@@ -34,7 +34,19 @@ async function bar(t, now = false) {
     localStorage: { getItem: (/** @type {string} */ k) => k === "harness.sidebar.nowOpen" && !now ? "0" : null, setItem() {}, removeItem() {} },
     fetch: async (/** @type {string} */ url, /** @type {any} */ init) => {
       let out = {};
-      if (url.includes("/move")) {
+      if (url.includes("/attach") || url.includes("/child")) {
+        const b = JSON.parse(init.body);
+        const row = sessions.find((s) => url.includes("/" + s.id + "/"));
+        calls.push({ [url.includes("/attach") ? "attach" : "child"]: row.id, ...b });
+        if (url.includes("/attach")) {
+          out = { id: row.id, lead: b.lead, from: row.threadOf || null };
+          row.threadOf = b.lead;
+        } else {
+          const made = { ...chat, id: "c9", title: b.title || "", project: row.project, cwd: row.cwd, threadOf: row.id, pinned: false };
+          sessions.push(made);
+          out = { ok: true, thread: { id: "c9", title: b.title, model: "m", effort: null, folder: row.cwd }, told: b.tell };
+        }
+      } else if (url.includes("/move")) {
         const b = JSON.parse(init.body);
         calls.push(b);
         if (holds.fail && !b.preview) return { ok: false, status: 409, json: async () => ({ error: "Open a fresh preview." }) };
@@ -46,8 +58,9 @@ async function bar(t, now = false) {
           memories: [{ id: 5, kind: "fact", text: "Uses parcels." }], reset: b.undo ? (holds.review ? ["loop.rules"] : []) : holds.reset,
           fromResolvedCwd: row.cwd, fromPermissions: "edit", permissions: holds.review ? "auto" : "edit",
           originalReset: b.undo ? holds.reset : undefined,
-          version: "checked", undo: b.preview ? b.undo : b.undo ? null : "receipt" };
-        if (!b.preview) Object.assign(row, { project: target.id, projectName: target.name, cwd: target.cwd, projectMove: b.undo ? null : "receipt" });
+          version: "checked", undo: b.preview ? b.undo : b.undo || b.lead ? null : "receipt",
+          ...(b.lead ? { lead: { id: b.lead, title: "Lead there" }, leaves: row.threadOf || null, ...(b.preview ? {} : { relinked: { id: row.id, lead: b.lead, from: null } }) } : {}) };
+        if (!b.preview) Object.assign(row, { project: target.id, projectName: target.name, cwd: target.cwd, projectMove: b.undo || b.lead ? null : "receipt", ...(b.lead ? { threadOf: b.lead } : {}) });
         if (b.outside && !b.preview && !projects.some((p) => p.outside)) projects.push({ ...target, name: "Everything", outside: true });
         if (holds.reply && !b.preview) await pendingReply;
       } else {
@@ -75,7 +88,7 @@ async function bar(t, now = false) {
   const host = /** @type {any} */ (document.createElement("div"));
   body.append(host);
   const sb = createSidebar(host, /** @type {any} */ ({
-    onNew() {}, onSettings() {}, onHide() {}, onSelectChat() {}, onOpen() {}, onChanged() { holds.draws++; },
+    onNew() {}, onSettings() {}, onHide() {}, onSelectChat() {}, onOpen: (/** @type {any} */ x) => opened.push(x.id), onChanged() { holds.draws++; },
     movePending: () => holds.pending,
     onProjectMove: (/** @type {any} */ r) => moved.push(r),
   }));
@@ -98,7 +111,7 @@ async function bar(t, now = false) {
       return accepted;
     };
   };
-  return { sb, host, body, chat, sessions, row, item, calls, moved, projects, drag, holds, requests };
+  return { sb, host, body, chat, sessions, row, item, calls, moved, opened, projects, drag, holds, requests };
 }
 
 function choose(value = "") {
@@ -235,9 +248,76 @@ test("only a chat drag can choose a different project, including No Project befo
   sessions[0].threads = 1;
   sessions[1].threadOf = "c1";
   await sb.load();
-  assert.equal(row().hasAttribute("draggable"), false);
+  // A lead moves to no project with its threads; it is still dragged, onto a chat of its project (the owner's of 12-19).
+  assert.equal(row().getAttribute("draggable"), "true");
+  assert.equal(drag()(host.querySelector('[data-project="p2"]').querySelector("summary")), false);
+  assert.ok(host.querySelector(".project-drops").classList.contains("hidden"), "no project to drop it on");
   row().dispatch("contextmenu");
   assert.equal(item("Move to project…"), undefined);
+});
+
+// (fails before: yes — the owner's of 12-19, "i should be able to drag another threads into any other thread which will
+// just make it a child of that thread": a row took no chat)
+test("a chat dragged over another's row: the row says whether it becomes its thread and why not; dropped, it is one, its lead's threads open", async (t) => {
+  const { host, calls, row, drag, sessions, sb } = await bar(t);
+  sessions.push({ ...sessions[0], id: "c3", title: "Their chat", fromAgents: { name: "Box" } });
+  // Unread, a thread stands under its lead rather than behind its finished line.
+  sessions[0].unread = true;
+  await sb.load();
+  /** The marks a dragover on a row leaves, the drag still on. @param {string} id @param {string} over */
+  const marks = (id, over) => {
+    const types = /** @type {string[]} */ ([]);
+    const dataTransfer = { types, setData: (/** @type {string} */ type) => types.push(type) };
+    row(id).dispatch("dragstart", { dataTransfer });
+    let accepted = false;
+    host.querySelector(".sess-scroll").dispatch("dragover", { target: row(over), dataTransfer, preventDefault: () => { accepted = true; } });
+    const said = [accepted, row(over).getAttribute("data-drop"), row(over).getAttribute("data-drop-why")];
+    row(id).dispatch("dragend");
+    assert.equal(row(over).hasAttribute("data-drop"), false, "the mark goes with the drag");
+    return said;
+  };
+  assert.deepEqual(marks("c2", "c1"), [true, "ok", null]);
+  assert.deepEqual(marks("c2", "c3"), [false, "no", "not under a chat of another machine's agents"]);
+  // Onto the pinned chat: under it in Pinned, its threads opened to show it.
+  assert.ok(drag("c1")(row("c2")));
+  await until(() => calls.length, "attached");
+  assert.deepEqual(calls, [{ attach: "c1", lead: "c2" }]);
+  await until(() => row("c1")?.classList.contains("is-thread"), "drawn under its lead, its threads open");
+});
+
+// (fails before: yes — as above: "if i am moving a threads from another project first it will move that from the
+// project to targer project and then make it as a child of target thread")
+test("a chat dropped on a chat of another project: the move's preview names the lead, and the move makes it the thread", async (t) => {
+  const { calls, row, drag, sessions, sb, item, body, moved } = await bar(t);
+  sessions.push({ ...sessions[0], id: "c3", title: "Lead there", project: "p2", cwd: "/next" });
+  await sb.load();
+  assert.ok(drag("c1")(row("c3")));
+  await until(() => item("Move and make a thread")?.disabled === false, "ready");
+  assert.deepEqual(calls, [{ to: "p2", lead: "c3", preview: true }]);
+  assert.equal(body.querySelector(".move-project select"), null, "its project is its lead's");
+  assert.match(body.querySelector(".move-details").textContent, /BecomesA thread of Lead there. No Undo: a thread moves with its lead./);
+  item("Move and make a thread").click();
+  await until(() => moved.length, "moved");
+  assert.deepEqual(calls[1], { to: "p2", lead: "c3", version: "checked" });
+  assert.match(body.textContent, /Moved to Next and made a thread of Lead there. 1 memory went with it./);
+  assert.equal(item("Undo"), undefined, "no Undo");
+});
+
+// (fails before: yes — the owner's of 12-19, "right click on a thread and also create a child thread … an option about
+// informing the main thread", off by default)
+test("New child thread… asks its name and whether to tell its lead, unticked; made, the thread opens", async (t) => {
+  const { calls, row, item, body, opened } = await bar(t);
+  row("c1").dispatch("contextmenu");
+  [...body.querySelectorAll(".zc-menu-item")].find((/** @type {any} */ i) => i.querySelector(".zc-menu-label-line")?.textContent === "New child thread…").click();
+  const box = body.querySelector(".child-thread .child-tell-box");
+  assert.equal(box.checked, false, "off by default");
+  assert.match(body.querySelector(".child-thread .child-tell").textContent, /^Tell “First chat” it started, with its id$/);
+  body.querySelector(".child-thread .zc-input").value = "By hand";
+  box.checked = true;
+  item("Create").click();
+  await until(() => opened.length, "opened");
+  assert.deepEqual([calls, opened], [[{ child: "c1", title: "By hand", tell: true }], ["c9"]]);
+  assert.equal(body.querySelector(".child-thread"), null, "the sheet closed");
 });
 
 // (fails before: yes — no move preview could be cancelled or superseded)

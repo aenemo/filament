@@ -410,6 +410,44 @@ test("project moves protect both ends of links and work that can still run in th
   assert.equal(a.getChain(chat.id).project_id, chat.project_id);
 });
 
+// (fails before: yes — the owner's of 12-19: a chat dropped on a chat of another project moves there first, then becomes
+// its thread; a thread could not move at all, its link holding it)
+test("a move that names a lead makes the chat its thread in the same step: its old link gives way, no Undo is kept; a lead elsewhere, too deep or under it is refused", async (t) => {
+  const { a, chat, project, create, move, dest } = await moveRoom(t);
+  const there = (/** @type {string} */ name) => a.chainForKey("n:" + name, { cwd: dest, meta: { native: true, cwd: dest } });
+  const old = create("old-lead");
+  a.link(chat.id, old.id, "thread");
+  // Archived with its old lead once, by an Archive all: its own again as it leaves it.
+  a.mergeMeta(chat.id, { archivedWith: old.id });
+  const lead = there("lead");
+  await move({ project, preview: true }, 409);
+  const plan = await move({ project, lead: lead.id, preview: true });
+  assert.deepEqual([plan.lead, plan.leaves], [{ id: lead.id, title: "" }, old.id]);
+  await move({ project, lead: lead.id, version: "stale" }, 409);
+  const done = await move({ project, lead: lead.id, version: plan.version });
+  assert.deepEqual([done.relinked, done.undo, done.to], [{ id: chat.id, lead: lead.id, from: old.id }, null, project]);
+  assert.deepEqual([a.threadsOf(chat.id).from, a.threadsOf(old.id).started, a.getChain(chat.id).project_id], [lead.id, [], project]);
+  assert.ok(!a.projectMove(chat.id), "no Undo: a thread moves with its lead");
+  assert.equal(a.metaOf(chat.id, ["archivedWith"])?.archivedWith, undefined);
+  const other = create("other");
+  await move({ project, lead: create("here").id, preview: true }, 409, other.id);
+  await move({ project, lead: "nobody", preview: true }, 404, other.id);
+  await move({ outside: true, lead: lead.id, preview: true }, 400, other.id);
+  await move({ undo: true, lead: lead.id, preview: true }, 400, other.id);
+  // Its own threads would stay behind in its project: it does not move.
+  const kid = create("kid");
+  a.link(kid.id, other.id, "thread");
+  await move({ project, lead: lead.id, preview: true }, 409, other.id);
+  a.unlink(kid.id, other.id, "thread");
+  // Under a thread of a thread it would stand three levels down.
+  const mid = there("mid");
+  const deep = there("deep");
+  a.link(mid.id, lead.id, "thread");
+  a.link(deep.id, mid.id, "thread");
+  assert.match((await move({ project, lead: deep.id, preview: true }, 409, other.id)).error, /^It cannot become a thread of that chat: threads go 2 levels deep: under its new lead, it would go 3\.$/);
+  assert.equal(a.getChain(other.id).project_id, a.getChain(old.id).project_id, "nothing moved");
+});
+
 // (fails before: yes — a project move would discard a usable prompt prefix or strand a coding agent's own session)
 test("a cached turn and a coding agent session stay in their working folder", async (t) => {
   const { a, chat, project, move } = await moveRoom(t);

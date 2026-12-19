@@ -308,9 +308,9 @@ test("filament-threads names every field of the thread tool, its efforts, its li
   assert.deepEqual(fields.toSorted(), Object.keys(THREAD_TOOL_THERE.input_schema.properties).toSorted());
   const effort = /^\| `effort` \| (.*)$/m.exec(table)?.[1] ?? "";
   assert.deepEqual([...effort.matchAll(/`([a-z]+)`/g)].map((m) => m[1]), [...SUBAGENT_EFFORTS]);
-  const lim = /Limits: (\d+) starts per message of the person's, (\d+) levels deep, a brief of ([\d,]+) characters, a title of (\d+)\./.exec(body);
+  const lim = /Limits: (\d+) levels deep, a brief of ([\d,]+) characters, a title of (\d+); no limit on how many threads you start\./.exec(body);
   assert.ok(lim, "the limits line");
-  assert.deepEqual(lim.slice(1).map((n) => Number(n.replace(",", ""))), [THREAD_LIMITS.perMessage, THREAD_LIMITS.depth, THREAD_LIMITS.brief, THREAD_LIMITS.title]);
+  assert.deepEqual(lim.slice(1).map((n) => Number(n.replace(",", ""))), [THREAD_LIMITS.depth, THREAD_LIMITS.brief, THREAD_LIMITS.title]);
   const flat = body.replace(/\s+/g, " ");
   assert.ok(flat.includes(`*${THREAD_SWITCHED_OFF.split(". ")[0]}.*`), "the switch's refusal in the tool's words");
   assert.ok(flat.includes("There is no limit on the number of letters"), "unattended correspondence");

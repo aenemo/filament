@@ -423,6 +423,11 @@ export const PRESS_TABLE = [
   ["POST /thread-starts/:key/archive", NARROWS],
   // A thread's link to its lead taken away: letters between them stop.
   ["POST /sessions/:id/detach", NARROWS],
+  // A chat made a thread of another: the two write each other letters unasked, each waking the other's turns in its own
+  // mode — a reach the person gives, as a project move is theirs.
+  ["POST /sessions/:id/attach", ALWAYS],
+  // An empty thread the person starts, in its lead's folder with its lead's settings: as a thread the chat's agent starts.
+  ["POST /sessions/:id/child", CHAT],
   // A thread on another machine's work brought onto its own branch here, as each of its turns there ends brings it
   // unasked: no folder of the person's is written, and nothing runs.
   ["POST /sessions/:id/bring-back", CHAT],

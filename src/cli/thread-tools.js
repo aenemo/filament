@@ -2,8 +2,8 @@
 // `filament threads …` (the owner's of 12-02: everything new in Filament is reached from the CLI too): a chat's threads
 // and its lead, each with what it does now (one on another machine with that machine, and whether it answers); a
 // thread started as the chat's agent starts one with its thread tool, every field the tool takes, through the route
-// that holds the tool's checks (http/admin/sessions.js POST /sessions/:id/threads): the chat's switch for the tool, the
-// starts the person's last message allows, how deep threads go. No turn runs to ask the person, so their yes comes on
+// that holds the tool's checks (http/admin/sessions.js POST /sessions/:id/threads): the chat's switch for the tool and
+// how deep threads go; an empty thread of the person's own (`new`, the chat menu's New child thread…). No turn runs to ask the person, so their yes comes on
 // the command line: --yes for a folder that is not the chat's own, where the chat's mode and rules would ask (they run
 // it unasked or refuse it as they would its agent's write there), --copy for a project's first copy to another machine;
 // each is the person's press while the desktop app runs here, as the card's Allow and Run on's send are. The chat's
@@ -16,7 +16,7 @@ import { CliError, EXIT } from "./client.js";
 import { flagValue } from "./flows.js";
 import { need } from "./library.js";
 
-export const THREADS_USAGE = "threads [list] <chat> | threads start <chat> --brief <words> [--title <t>] [--as <orchestrator or agent>] [--model <m>] [--provider <p>] [--effort <level>] [--folder <path>] [--on-machine <name>] [--notify] [--yes] [--copy] | threads letters <chat> | threads back <thread> | threads request-view <stand-in> | threads view <stand-in> [--before <turn>] | threads views | threads allow-view <id> | threads end-view <id>";
+export const THREADS_USAGE = "threads [list] <chat> | threads new <chat> [--title <t>] [--tell] | threads start <chat> --brief <words> [--title <t>] [--as <orchestrator or agent>] [--model <m>] [--provider <p>] [--effort <level>] [--folder <path>] [--on-machine <name>] [--notify] [--yes] [--copy] | threads letters <chat> | threads back <thread> | threads request-view <stand-in> | threads view <stand-in> [--before <turn>] | threads views | threads allow-view <id> | threads end-view <id>";
 
 const enc = encodeURIComponent;
 /** What a thread does now, in words: one on another machine as its follower here last read it. */
@@ -128,7 +128,7 @@ export async function runThreads(client, r) {
   const [first, ...rest] = r.words;
   if (["view", "request-view", "views", "allow-view", "end-view"].includes(first))
     return threadViews(client, first, rest, r.flags || {});
-  const sub = first === "start" || first === "letters" || first === "list" || first === "back" ? first : "list";
+  const sub = first === "start" || first === "new" || first === "letters" || first === "list" || first === "back" ? first : "list";
   const chat = need(sub === "list" && first !== "list" ? first : rest[0], THREADS_USAGE);
   const at = `/sessions/${enc(chat)}`;
   if (sub === "back") {
@@ -151,6 +151,17 @@ export async function runThreads(client, r) {
     const cards = await client.get(`${at}/thread-cards`);
     const letters = Array.isArray(cards.letters) ? cards.letters : [];
     return { lines: letters.length ? letters.map(letterLine) : [`Chat ${chat} has no letters with its threads or its lead.`], json: letters };
+  }
+  if (sub === "new") {
+    const title = flagValue(r.flags, "title");
+    if ("title" in r.flags && !title.trim()) throw new CliError("--title takes the thread's name", EXIT.usage);
+    /** @type {any} */
+    const done = await client.post(`${at}/child`, { ...(title.trim() ? { title } : {}), tell: r.flags.tell === true });
+    const t = done.thread;
+    return {
+      lines: [`Thread ${t.id}${t.title ? ` "${t.title}"` : ""} of chat ${chat} started, empty, in ${t.folder} on ${t.model}: filament chat --chat ${t.id} writes its first message.${done.told ? ` Chat ${chat}'s agent is told of it with its next message.` : ""}`],
+      json: done,
+    };
   }
   if (sub === "start") {
     try {

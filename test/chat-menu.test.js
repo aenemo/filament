@@ -15,14 +15,14 @@ const rowOf = (host, chain) => all(host, "sess-row").find((r) => r.getAttribute(
 /** Every action, each a no-op. @type {import("../src/ui/harness/lib/chat-menu.js").MenuActs} */
 const acts = {
   pin: noop, rename: noop, archive: noop, unarchive: noop, markUnread: noop, detach: noop, copyPath: noop, copyChatPath: noop, copyId: noop,
-  fork: noop, loadInto: noop, moves: [{ label: "Move to project…", icon: "folder", onClick: noop }], worktree: noop, watch: { can: true, run: noop },
+  fork: noop, child: { why: null, run: noop }, loadInto: noop, moves: [{ label: "Move to project…", icon: "folder", onClick: noop }], worktree: noop, watch: { can: true, run: noop },
   reload: noop, hidden: { n: 2, show: noop }, remove: noop,
 };
 const chat = { has: true, pinned: false, archived: false, thread: true, live: false, viewOnly: false };
 /** @param {any[]} items */
 const labels = (items) => items.map((i) => (i.type === "separator" ? "—" : i.label));
 const WHOLE = ["Pin", "Rename…", "Archive", "Mark as unread", "Detach from its lead", "—", "Copy path", "Copy chat path", "Copy session ID", "—",
-  "Fork…", "Load into a new chat", "Move to project…", "Move to a worktree…", "Watch this chat…", "Reload session", "Show 2 hidden agent cards", "—", "Delete chat…"];
+  "Fork…", "New child thread…", "Load into a new chat", "Move to project…", "Move to a worktree…", "Watch this chat…", "Reload session", "Show 2 hidden agent cards", "—", "Delete chat…"];
 
 // (fails before: yes — there was no one menu: the header built its own and the left bar its own)
 test("one order: what the chat is, its paths, what makes or moves a chat, Delete last; a view-only page copies and reloads", () => {
@@ -31,14 +31,17 @@ test("one order: what the chat is, its paths, what makes or moves a chat, Delete
   assert.deepEqual(labels(chatMenuItems({ ...chat, viewOnly: true }, acts)), ["Copy path", "Copy chat path", "Copy session ID", "—", "Reload session"]);
   const live = chatMenuItems({ ...chat, live: true }, acts).find((i) => i.label === "Move to a worktree…");
   assert.deepEqual([live.disabled, live.desc], [true, "not while a turn runs"]);
+  // (fails before: yes — the owner's of 12-19: no thread was the person's to make)
+  const deep = chatMenuItems(chat, { ...acts, child: { why: "threads go 2 levels deep, and this is a thread at the deepest", run: noop } }).find((i) => i.label === "New child thread…");
+  assert.deepEqual([deep.disabled, deep.desc], [true, "threads go 2 levels deep, and this is a thread at the deepest"]);
 });
 
 // (fails before: yes — as above)
 test("an item the side cannot do here stands off and says why; an unborn chat's are off but its folder's path", () => {
-  const { markUnread, detach, loadInto, moves, remove, ...own } = acts;
+  const { markUnread, detach, child, loadInto, moves, remove, ...own } = acts;
   const items = chatMenuItems(chat, own);
   assert.deepEqual(labels(items), WHOLE, "the same items");
-  for (const w of ["Mark as unread", "Detach from its lead", "Load into a new chat", "Move to project…", "Delete chat…"]) {
+  for (const w of ["Mark as unread", "Detach from its lead", "New child thread…", "Load into a new chat", "Move to project…", "Delete chat…"]) {
     const it = items.find((i) => i.label === w);
     assert.deepEqual([w, it.disabled, it.desc], [w, true, "once the left bar lists this chat"]);
   }
@@ -68,9 +71,9 @@ test("the header's menu and the row's list the same items, in the same order, ea
   g.localStorage = { getItem: (/** @type {string} */ k) => (k === "harness.sidebar.nowOpen" ? "0" : null), setItem: noop, removeItem: noop };
   const when = new Date().toISOString();
   const sessions = [
-    { id: "lead", title: "Ship remote access v2", when, project: "p1", cwd: "/x" },
+    { id: "lead", title: "Ship remote access v2", when, project: "p1", cwd: "/x", native: true },
     // Finished since you looked: it stands as a line of its own, not behind its lead's finished line.
-    { id: "t1", title: "Owner gate on every path", when, project: "p1", cwd: "/x", threadOf: "lead", unread: true },
+    { id: "t1", title: "Owner gate on every path", when, project: "p1", cwd: "/x", native: true, threadOf: "lead", unread: true },
   ];
   g.fetch = async () => ({ ok: true, status: 200, json: async () => ({ sessions, projects: [{ id: "p1", name: "/x", cwd: "/x" }], runs: [] }) });
   try {
@@ -103,7 +106,7 @@ test("the header's menu and the row's list the same items, in the same order, ea
     const row = opened();
     assert.deepEqual(header, row);
     assert.deepEqual(header.map(([w]) => w), ["Pin", "Rename…", "Archive", "Mark as unread", "Detach from its lead", "Copy path", "Copy chat path", "Copy session ID",
-      "Fork…", "Load into a new chat", "Move to a worktree…", "Watch this chat…", "Reload session", "Delete chat…"], "a thread moves with its lead: no Move to project…");
+      "Fork…", "New child thread…", "Load into a new chat", "Move to a worktree…", "Watch this chat…", "Reload session", "Delete chat…"], "a thread moves with its lead: no Move to project…");
     assert.deepEqual(header.filter(([, off]) => off), [], "each on, in both");
   } finally {
     for (const [k, v] of Object.entries(had)) {

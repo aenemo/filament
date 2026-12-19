@@ -1517,7 +1517,7 @@ describe("a thread on another machine, from the machine of the chat that starts 
   });
 
   // (fails before: yes — the thread tool took no machine: the thread started here, in this chat's folder)
-  test("the loop's agent starts a thread on Workstation: on this chat's model, in the mode that machine runs it in, in a copy sent on the person's yes; its chat there takes the brief as its first turn; its stand-in here is linked and counted, and runs no turn here", async () => {
+  test("the loop's agent starts a thread on Workstation: on this chat's model, in the mode that machine runs it in, in a copy sent on the person's yes; its chat there takes the brief as its first turn; its stand-in here is linked, and runs no turn here", async () => {
     const lead = await chat(widgets, "m-1");
     next = { title: "Hello", brief: "Say hello to your lead.", machine: "workstation" };
     const going = turn(lead, "CALL THREAD");
@@ -1532,9 +1532,8 @@ describe("a thread on another machine, from the machine of the chat that starts 
     // The tool the model here was offered took machine.
     const offered = up.received.find((c) => c.kind === "anthropic" && textOf(c.body?.messages?.at(-1)).includes("CALL THREAD"))?.body?.tools?.find((/** @type {any} */ t) => t.name === "thread");
     assert.equal(offered?.input_schema?.properties?.machine?.type, "string");
-    // Its stand-in here: linked to the lead, counted on its limit, its chat there kept.
+    // Its stand-in here: linked to the lead, its chat there kept.
     assert.deepEqual(threadsOf(lead), [standIn]);
-    assert.equal(Number(archiveHere().metaOf(lead, ["letters"])?.letters?.threads), 1, "counted as any thread");
     const rt = archiveHere().metaOf(standIn, ["remoteThread"])?.remoteThread;
     const head = gitIn(widgets, "rev-parse", "HEAD");
     assert.deepEqual(

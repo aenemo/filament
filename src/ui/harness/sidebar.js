@@ -62,6 +62,8 @@ import { movedNotice } from "./lib/moved-notice.js";
 import { comboOf } from "./shortcuts.js";
 import { archiveChat } from "./archive-chat.js";
 import { createProjectMoves } from "./move-project.js";
+import { newChildThread } from "./child-thread.js";
+import { childProblem, dropProblem, tiedOf } from "./lib/thread-drop.js";
 import { threadsBackWords } from "./lib/thread-archive.js";
 import { HOST, confirmHostProject } from "./lib/host-profile.js";
 
@@ -513,6 +515,10 @@ export function createSidebar(host, cb, rail = null) {
     spaces: () => new Set(ownSpaces.map((s) => s.project)),
     menu: chatMenu,
     pending: (id) => !!(cb.movePending?.(id) || chatByChain(id)?.queue?.items?.length),
+    // A chat dragged onto another becomes its thread (the owner's of 12-19), the row under it saying why not.
+    threadable: (s) => !!s && !tiedOf(s),
+    leadProblem: (s, lead) => dropProblem(state.sessions || [], s, lead),
+    attach: (s, lead) => void attachChat(s, lead),
     moved: (r, submitted) => {
       const row = sessionOf(r.id) || listedWhole.get(r.id);
       const apply = row && row === submitted && row.project === r.from;
@@ -2331,7 +2337,7 @@ export function createSidebar(host, cb, rail = null) {
       pinned: !!s.pinned,
       // No Pin on a view-only device's page: it writes the chat's settings.
       pin: !cb.viewOnly?.(),
-      movable: moves.eligible(s),
+      movable: moves.draggable(s),
       label,
       step,
       threadOf: step && !at?.deep ? "" : threadOfWords(s, sessionsIndex()),
@@ -2572,6 +2578,7 @@ export function createSidebar(host, cb, rail = null) {
       }).catch((e) => cb.onToast?.(errOf(e), "err")),
       ...(s.threadOf ? { detach: () => void detachThread(s) } : {}),
       loadInto: () => cb.onLoadSession?.(s),
+      child: { why: childProblem(state.sessions || [], s), run: () => newChildThread(s, (id) => childMade(s, id)) },
       moves: moves.items(s),
       remove: () => void deleteChat(s),
     };
@@ -2625,6 +2632,32 @@ export function createSidebar(host, cb, rail = null) {
     } catch (e) {
       cb.onToast?.(errOf(e), "err");
     }
+  }
+
+  /**
+   * A chat made a thread of the one it was dropped on: in one project at once, from another by the move's preview with
+   * its lead named (move-project.js `moveUnder`). Its lead's threads open, to show it there. @param {any} s @param {any} lead
+   */
+  async function attachChat(s, lead) {
+    if (s.project !== lead.project) return moves.moveUnder(s, lead);
+    try {
+      await api(`/sessions/${encodeURIComponent(s.id)}/attach`, { method: "POST", body: { lead: String(lead.id) } });
+      cb.onToast?.(`${labelOf(s, chatFor(s))} is a thread of ${labelOf(lead, chatFor(lead))} now`);
+      if (!leadsOpen.has(String(lead.id))) foldLead(String(lead.id));
+      load(query);
+    } catch (e) {
+      cb.onToast?.(errOf(e), "err");
+    }
+  }
+
+  /**
+   * A thread made by New child thread…: the list read again, its lead's threads open, and the thread opened for its
+   * first message. @param {any} lead @param {string} id
+   */
+  async function childMade(lead, id) {
+    if (!leadsOpen.has(String(lead.id))) foldLead(String(lead.id));
+    await load(query);
+    cb.onOpen(sessionOf(id) || { id, title: "", cwd: lead.cwd, project: lead.project, threadOf: String(lead.id) });
   }
 
   /** @param {any} s */

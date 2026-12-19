@@ -36,8 +36,10 @@ Open the desktop app or use `filament open`. Requests use the archive and chat s
 - Hover half a second in Projects, Pinned or Now for the chat's model, runner, account and fullest window,
   folder, starter, activity and final memory summary. Folded projects show up to three marks (waiting chats
   first, then working), then "+N".
-- A chat's right-click: Pin, Rename, Archive, Mark as unread, Detach from its lead (a thread's), Copy path, Copy
-  session ID, Fork, Load into a new chat, Delete.
+- A chat's right-click is its name's menu in the header: Pin, Rename…, Archive, Mark as unread, Detach from its lead (a
+  thread's), Copy path, Copy chat path, Copy session ID, Fork…, New child thread…, Load into a new chat, Move to
+  project…, Move to a worktree…, Watch this chat…, Reload session, Delete chat…. Drag a chat onto another to make it
+  that chat's thread.
 - Fold **Library** by its heading. It holds Agents, Skills, Memory, Plugins & Connectors, Artifacts and
   **Accounts & limits**. Bars show each coding account's fullest window (amber from 80%, red when spent).
   The count (*3/4* enabled accounts ready) turns amber when all ready accounts near their limits, red at zero.

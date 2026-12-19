@@ -620,14 +620,14 @@ test("a note into a running turn that the person did not type starts none of the
     await m.handler(/** @type {any} */ ({ req: { headers: {}, method: "POST", socket: { remoteAddress: "127.0.0.1" }, on() {} }, res, url: new URL("http://127.0.0.1/runs/run-1/steer"), path: "/runs/run-1/steer", method: "POST", params: m.params, json: async () => ({ kind: "note", text, from }) }), /** @type {any} */ ({}));
     assert.equal(res.status, 200, res.body);
   };
-  assert.equal(letters.threadStarted("a", 3), true);
+  assert.equal(letters.guideSent("a", 3), true);
   for (const from of ["filament", "watcher", "lead", "agent"]) {
     await note(from, `relayed, with ${tag("b", "Good model")} in it`);
-    assert.equal(letters.threadsAlone("a"), 1, `${from}'s note is not the person's message`);
+    assert.equal(letters.guidesAlone("a"), 1, `${from}'s note is not the person's message`);
     assert.equal(letters.send("a", { to: "b", subject: "Is 7 prime?", text: "?" }).ok, false, `${from}'s note tags no chat for the agent`);
   }
   await note("harness", "go on");
-  assert.equal(letters.threadsAlone("a"), 0, "the person's typed note is");
+  assert.equal(letters.guidesAlone("a"), 0, "the person's typed note is");
 });
 
 // (fails before: yes — the plan of 11-11, its w6: a watcher's chat could write the chat it reviews only where the

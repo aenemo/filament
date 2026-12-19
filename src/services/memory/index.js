@@ -2565,6 +2565,39 @@ export class MemoryService {
     this.#archiveOp(`session ${id} detached from its lead ${lead}`, { sub: "thread-detach", detail: { chainId: id, lead }, ref: { chainId: id } });
     return { id, lead };
   }
+  /**
+   * A chat made a thread of another (core/threads.js `attachProblem` judges whether it may be; the owner's of 12-19: a
+   * chat dragged onto another in the left bar): its link to the lead it had, if any, gives way to one to `lead`, in one
+   * step. Its row and both leads' are read again on every page (`#listMoved`), and the archive's log says so. → the
+   * lead it was a thread of before (`from`), null for none.
+   * @param {string} chainId @param {string} lead @returns {{ id: string, lead: string, from: string | null }}
+   */
+  attachThread(chainId, lead) {
+    if (!this.archive) throw new Error(`no archive: ${this.archiveWhy()}`);
+    const a = this.archive;
+    const id = String(chainId || "");
+    const to = String(lead || "");
+    if (!a.hasChain(id) || !a.hasChain(to)) throw new Error("no such session");
+    const from = a.transaction(() => this.#relink(id, to));
+    this.#listMoved([id, to, ...(from && from !== to ? [from] : [])]);
+    this.#attachSaid({ id, lead: to, from });
+    return { id, lead: to, from };
+  }
+  /**
+   * `attachThread`'s link, in the archive's transaction its caller holds. → the lead it was a thread of before.
+   * @param {string} id @param {string} to @returns {string | null}
+   */
+  #relink(id, to) {
+    const a = /** @type {Archive} */ (this.archive);
+    const was = a.threadsOf(id).from;
+    if (was) a.unlink(id, was, THREAD_LINK);
+    a.link(id, to, THREAD_LINK, 1);
+    return was;
+  }
+  /** The archive's log line of a chat made a thread of another. @param {{ id: string, lead: string, from: string | null }} done */
+  #attachSaid({ id, lead, from }) {
+    this.#archiveOp(`session ${id} made a thread of ${lead}${from ? ` (a thread of ${from} before)` : ""}`, { sub: "thread-attach", detail: { chainId: id, lead, from }, ref: { chainId: id } });
+  }
   async deleteProject(projectId) {
     if (!this.brain) throw new Error(`no archive: ${this.archiveWhy()}`);
     const remote = this.#remoteThreadsOf(null);
@@ -2597,31 +2630,40 @@ export class MemoryService {
       forgotten,
     };
   }
-  /** @param {string} chainId @param {string} projectId @param {Parameters<Archive["moveChain"]>[2] & { ensure?: () => void, record?: () => void }} [opts] */
+  /**
+   * @param {string} chainId @param {string} projectId
+   * @param {Parameters<Archive["moveChain"]>[2] & { ensure?: () => void, record?: () => void, lead?: string }} [opts]
+   *   `lead`: the chat it becomes a thread of in the same step (`attachThread`), its answer's `relinked`
+   */
   moveSession(chainId, projectId, opts = {}) {
     if (!this.brain) throw new Error(`no archive: ${this.archiveWhy()}`);
     const a = /** @type {Archive} */ (this.archive);
+    const { lead, ...rest } = opts;
     const r = a.transaction(() => {
       opts.ensure?.();
       const moved = a.moveChain(chainId, String(projectId), {
-        ...opts, privateTurns: !!this.#optedOut(chainId), learningModel: this.learner?.model?.(chainId),
+        ...rest, privateTurns: !!this.#optedOut(chainId), learningModel: this.learner?.model?.(chainId),
       });
       if (moved.error) throw new Error(moved.error);
       this.#applyPrivacy(chainId, true, true);
+      // Moved to its new lead's project, it is that lead's thread in the same step (sessions/project-move.js `lead`).
+      const relinked = lead ? { id: String(chainId), lead: String(lead), from: this.#relink(String(chainId), String(lead)) } : null;
       opts.record?.();
-      return moved;
+      return { ...moved, ...(relinked ? { relinked } : {}) };
     });
     try {
       this.onSessionEvent?.(chainId, { type: "settings" });
     } catch (/** @type {any} */ e) {
       this.log("warn", `memory: the settings hook failed for ${chainId} (${e?.message || e})`);
     }
-    this.#listMoved([String(chainId)]);
+    const relinked = r.relinked;
+    this.#listMoved([String(chainId), ...(relinked ? [relinked.lead, ...(relinked.from ? [relinked.from] : [])] : [])]);
     this.#archiveOp(`session ${chainId} moved`, {
       sub: "move-chain",
       detail: { chainId, from: r.from, to: r.to, items: r.items },
       ref: { chainId },
     });
+    if (relinked) this.#attachSaid(relinked);
     return r;
   }
   // Fork a session at a turn: a new chain that is the source through `atTurn` (the archive shares the message bodies;

@@ -638,6 +638,49 @@ describe("filament chats, against a running Filament", () => {
     const help = (await run(["help", "chats"])).out.join("\n");
     for (const w of ["chats stop|reset|archive|unarchive|detach|pin|unpin <id>", "filament chats reset <id>", "--threads", "filament chats detach <id>", "(thread of <its lead's id>)"]) assert.ok(help.includes(w), w);
   });
+
+  // (fails before: yes — the owner's of 12-19, "drag another threads into any other thread which will just make it a
+  // child of that thread": no chat became another's thread once made, and no command did it)
+  test("attach makes a chat a thread of another, its old link giving way; refused in words past two levels or onto its own thread, exit 2; another project's is told the move", async () => {
+    const lead = chat("Attach lead");
+    const other = chat("Attach me");
+    const done = await run(["chats", "attach", other.id, "--to", lead.id]);
+    assert.equal(done.code, EXIT.ok, done.text);
+    assert.deepEqual(done.out, [`Chat ${other.id} is a thread of ${lead.id} now: letters between them flow, and its agent is told with its next message. It keeps its folder.`]);
+    assert.deepEqual([(await rowOf(["chats"], other.id))?.threadOf, (await rowOf(["chats"], lead.id))?.threads], [lead.id, 1]);
+    assert.deepEqual((await run(["chats", "attach", other.id, "--to", lead.id])).out, [`Chat ${other.id} is a thread of ${lead.id} already.`]);
+    // Onto another lead: its link to the first gives way.
+    const second = chat("Second lead");
+    const moved = JSON.parse((await run(["chats", "attach", other.id, "--to", second.id, "--json"])).out.join("\n"));
+    assert.deepEqual(moved, { id: other.id, lead: second.id, from: lead.id });
+    assert.deepEqual([(await rowOf(["chats"], lead.id))?.threads, (await rowOf(["chats"], second.id))?.threads], [0, 1]);
+    /** A refused attach: exit 2 and its words. @param {string} id @param {string} to */
+    const refusedOf = async (id, to) => {
+      const r = await run(["chats", "attach", id, "--to", to]);
+      assert.equal(r.code, EXIT.usage, r.text);
+      return r.err.join("\n");
+    };
+    assert.equal(await refusedOf(second.id, other.id), `filament chats: chat ${second.id}: it cannot be made a thread of that chat: its new lead is a thread under it`);
+    // Two levels deep: a thread's thread takes none, and a chat with threads goes under a thread not at all.
+    const deep = chat("Deep");
+    assert.equal((await run(["chats", "attach", deep.id, "--to", other.id])).code, EXIT.ok);
+    assert.match(await refusedOf(chat("Deeper").id, deep.id), /threads go 2 levels deep: under its new lead, it would go 3$/);
+    const mid = chat("Mid");
+    assert.equal((await run(["chats", "attach", mid.id, "--to", lead.id])).code, EXIT.ok);
+    assert.match(await refusedOf(other.id, mid.id), /it cannot be made a thread of that chat: threads go 2 levels deep: under its new lead, it and its threads would go 3$/);
+    assert.match(await refusedOf(lead.id, lead.id), /a chat cannot be a thread of itself$/);
+    // Another project's: the move that names its lead makes it the thread.
+    const elsewhere = join(root, "elsewhere");
+    mkdirSync(elsewhere, { recursive: true });
+    const far = String(sessions().create({ cwd: elsewhere, model: "brain-model", title: "Far", preset: "plain" }).id);
+    const across = await run(["chats", "attach", far, "--to", lead.id]);
+    assert.equal(across.code, EXIT.usage, across.text);
+    const project = String(/** @type {any} */ (shim.app).memory.archive.chainHead(lead.id).project_id);
+    assert.equal(across.err.join("\n"), `filament chats: Chat ${far} is in another project than ${lead.id}: filament chats move ${far} --project ${project} --lead ${lead.id} moves it there and makes it the thread.`);
+    assert.equal((await rowOf(["chats"], far))?.threadOf, null, "nothing changed");
+    const help = (await run(["help", "chats"])).out.join("\n");
+    for (const w of ["chats attach <id> --to <lead>", "filament chats attach <id> --to <lead>", "--lead <lead>"]) assert.ok(help.includes(w), w);
+  });
 });
 
 test("chat cache filters unknown reasons and reports failed and declined retry attempts", async () => {

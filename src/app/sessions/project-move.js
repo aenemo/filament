@@ -1,10 +1,13 @@
 // @ts-check
-// Filing a conversation under another project changes its next working folder. It never carries a file.
+// Filing a conversation under another project changes its next working folder. It never carries a file. With `lead`,
+// the chat moves to that chat's project and becomes its thread in the same step (the owner's of 12-19: a chat dragged
+// onto a chat of another project in the left bar); such a move keeps no Undo, as a thread moves with its lead.
 import { isDeepStrictEqual } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { NO_PROJECT_ID, projectIdOf } from "../../core/project-id.js";
+import { THREAD_LINK, attachProblem } from "../../core/threads.js";
 import { asksLess, chainBeneath, flatten, harnessGlobalLayer, namesMode, resolveSettings, scopeOf, unflatten, valueProblems } from "../../services/session-settings.js";
 import { projectFolderOf } from "../../services/project-folder.js";
 import { folderThere } from "../../adapters/git/folder-there.js";
@@ -211,8 +214,11 @@ export function createProjectMove({ memory, config, cwdOf, ownChat, busyOf, sess
     const a = memory.archive;
     const first = ownChat(id, "move a fork of it instead");
     const undoing = input?.undo != null;
-    if (undoing && (input.outside != null || input.project != null || input.version != null))
+    if (undoing && (input.outside != null || input.project != null || input.version != null || input.lead != null))
       throw refusal(400, "Choose either Undo or a destination for a new move.");
+    if (input?.lead != null && (typeof input.lead !== "string" || !input.lead.trim() || input.outside != null))
+      throw refusal(400, "Name the chat it becomes a thread of in a project, as an id.");
+    const lead = typeof input?.lead === "string" ? input.lead.trim() : null;
     const previous = undoing ? a.projectMove(id) : null;
     if (undoing && (!previous || (input.undo !== previous.receipt && !(input.preview === true && input.undo === true))))
       throw undoExpired();
@@ -239,8 +245,10 @@ export function createProjectMove({ memory, config, cwdOf, ownChat, busyOf, sess
         throw refusal(409, "This chat is tied to its worktree. A project move leaves files and worktrees in place.");
       if (meta.routine || meta.flowBox || meta.beside || meta.ask)
         throw refusal(409, "This chat belongs to work in its original project.");
+      // Its own link to the lead it is a thread of gives way where it moves to its new lead's.
       if (chain.parent_id || a.chainsChildren(id, { limit: 1 }).length ||
-          a.linksFor(id).some((/** @type {any} */ link) => ["thread", "beside", "continues"].includes(link.type)))
+          a.linksFor(id).some((/** @type {any} */ link) => [THREAD_LINK, "beside", "continues"].includes(link.type) &&
+            !(lead && link.type === THREAD_LINK && link.src === id)))
         throw refusal(409, "This chat is linked to a thread or another chat in this project.");
       const busy = busyOf(chain, got.token ?? null);
       if (busy) throw refusal(409, `Cannot move this chat while ${busy}.`);
@@ -253,6 +261,13 @@ export function createProjectMove({ memory, config, cwdOf, ownChat, busyOf, sess
       const target = destination(config.get(), at, checked);
       if (here.need || target.need) throw refusal(409, "The repository changed. Preview the move again.");
       if (target.id === from) throw refusal(409, "This chat is already in that project.");
+      const leadChat = lead ? a.chainHead(lead) : null;
+      if (lead) {
+        if (!leadChat) throw refusal(404, "The chat it would become a thread of is gone.");
+        if (leadChat.project_id !== target.id) throw refusal(409, "The chat it would become a thread of is in another project.");
+        const problem = attachProblem(a, id, lead);
+        if (problem) throw refusal(409, `It cannot become a thread of that chat: ${problem}.`);
+      }
       const latest = a.projectMove(id);
       const inverse = !!previous?.stamp.includes(".");
       const state = moveStamp(a, config.get(), chain, here, target, inverse);
@@ -266,13 +281,14 @@ export function createProjectMove({ memory, config, cwdOf, ownChat, busyOf, sess
         fromResolvedCwd: here.resolvedCwd, fromPermissions, permissions,
         to: target.id, name: target.name, cwd: target.cwd, resolvedCwd: target.resolvedCwd, make: target.make, items: items.length,
         memories: items.map((/** @type {any} */ m) => ({ id: m.id, kind: m.kind, text: m.text })),
+        ...(leadChat ? { lead: { id: leadChat.id, title: String(leadChat.title || leadChat.preview || "") }, leaves: a.threadsOf(id).from } : {}),
       };
       const version = stamp([plan, state, latest?.receipt]);
       if (input.preview === true) return { ...plan, version, ...(previous ? { undo: previous.receipt, originalReset: a.projectMoveSettings(id) } : {}) };
       if (!previous && input.version !== version) throw refusal(409, "Open a fresh preview before moving the chat. The chat, memories or destination may have changed.");
-      const undo = previous ? null : randomUUID();
+      const undo = previous || lead ? null : randomUUID();
       const moved = memory.moveSession(id, target.id, {
-        settings, only, cwd: target.cwd,
+        settings, only, cwd: target.cwd, ...(lead ? { lead } : {}),
         ensure() {
           if (moveStamp(a, config.get(), a.getChain(id), here, target, inverse) !== state || a.projectMove(id)?.receipt !== latest?.receipt)
             throw refusal(409, "The chat changed. Preview the move again.");

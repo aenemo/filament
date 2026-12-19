@@ -412,10 +412,12 @@ POST /api/sessions
 POST /api/sessions/*/agent-tasks/*/stop
 POST /api/sessions/*/archive
 POST /api/sessions/*/asks/*/answer
+POST /api/sessions/*/attach
 POST /api/sessions/*/autofit
 POST /api/sessions/*/bring-back
 POST /api/sessions/*/browser
 POST /api/sessions/*/btw
+POST /api/sessions/*/child
 POST /api/sessions/*/come-back/cancel
 POST /api/sessions/*/commands/*/stop
 POST /api/sessions/*/compact

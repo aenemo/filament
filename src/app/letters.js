@@ -55,11 +55,9 @@ const LETTER_ID = /^lt_[0-9a-f]{8,32}$/;
  * A chat's record, as its meta keeps it. A letter that waits for a reply (`asks`) names the chat that wrote it; one
  * written inside the chat names its writer (`by`) and whom it went to (`for`), each a sub-agent's id — none for the
  * chat's own agent.
- * `threads`: the threads started on its count since its person last wrote in it: its agent's, and those its threads
- * nobody wrote in started (app/threads.js `standingOf`; core/threads.js `THREAD_LIMITS`).
  * `guides`: the guidance its watchers sent it since its person last wrote in it (core/watchers.js `GUIDES_PER_MESSAGE`).
  * @typedef {{ from: string, subject: string, at: number, by?: string, for?: string }} Ask
- * @typedef {{ tagged: string[], wrote: string[], alone: number, threads: number, guides: number, asks: Record<string, Ask> }} LetterRecord
+ * @typedef {{ tagged: string[], wrote: string[], alone: number, guides: number, asks: Record<string, Ask> }} LetterRecord
  */
 /**
  * A sub-agent as letters reads it: the registry's view (subagents.js `get`).
@@ -120,7 +118,6 @@ const recordOf = (v) => ({
   tagged: Array.isArray(v?.tagged) ? v.tagged.map(String) : [],
   wrote: Array.isArray(v?.wrote) ? v.wrote.map(String) : [],
   alone: Number.isInteger(v?.alone) && v.alone > 0 ? v.alone : 0,
-  threads: Number.isInteger(v?.threads) && v.threads > 0 ? v.threads : 0,
   guides: Number.isInteger(v?.guides) && v.guides > 0 ? v.guides : 0,
   asks: v?.asks && typeof v.asks === "object" ? { ...v.asks } : {},
 });
@@ -691,8 +688,8 @@ export function createLetters(deps) {
   return {
     /**
      * A message of the person's reached their chat — one that begins a turn, or one steered into a turn that runs: the
-     * chats it tags are the agent's to write to, and its letters since they last wrote start again from none — as do
-     * the threads started on its count and the guidance its watchers sent it.
+     * chats it tags are the agent's to write to, and its letters since they last wrote start again from none — as does
+     * the guidance its watchers sent it.
      * @param {string} chainId @param {unknown} typed
      */
     heard(chainId, typed) {
@@ -712,37 +709,12 @@ export function createLetters(deps) {
           deps.there?.queued(id);
         }
       }
-      if (!tags.length && r.alone === 0 && r.threads === 0 && r.guides === 0) return;
+      if (!tags.length && r.alone === 0 && r.guides === 0) return;
       update(chainId, (x) => {
         for (const id of tags) x.tagged = withNewest(x.tagged, id);
         x.alone = 0;
-        x.threads = 0;
         x.guides = 0;
       });
-    },
-    /** The threads started on a chat's count since its person last wrote in it (`LetterRecord.threads`). @param {string} chainId */
-    threadsAlone: (chainId) => read(chainId).threads,
-    /**
-     * A thread started on a chat's count, by its agent or a thread of it nobody wrote in, counted until its person
-     * writes again — where fewer than `most` were since they last did: looked at and counted in one step, so starts that
-     * run side by side take a slot each and none past the last. False where none is left: nothing is counted.
-     * @param {string} chainId @param {number} most
-     */
-    threadStarted(chainId, most) {
-      let took = false;
-      update(chainId, (x) => {
-        if (x.threads >= most) return;
-        x.threads += 1;
-        took = true;
-      });
-      return took;
-    },
-    /** A thread counted that did not start after all (app/threads.js): its slot is given back. @param {string} chainId */
-    threadDropped(chainId) {
-      if (read(chainId).threads > 0)
-        update(chainId, (x) => {
-          x.threads -= 1;
-        });
     },
     /** The guidance a chat's watchers sent it since its person last wrote in it. @param {string} chainId */
     guidesAlone: (chainId) => read(chainId).guides,

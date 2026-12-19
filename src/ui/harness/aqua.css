@@ -1438,6 +1438,16 @@ html.app-frame-left .collapsed-rail::after { background: var(--aq-hairline); }
 .sess-scroll [data-move-to].move-over {
   color: var(--aq-accent); background: var(--aq-control-press); outline: 2px solid var(--aq-accent); outline-offset: -2px;
 }
+/* A chat dragged over another's row: it becomes that chat's thread there, or the row says why not (move-project.js). */
+.sess-scroll [data-chain][data-drop="ok"] { background: var(--aq-control-press); outline: 2px solid var(--aq-accent); outline-offset: -2px; }
+.sess-scroll [data-chain][data-drop="no"] { position: relative; outline: 1px dashed var(--aq-hairline-strong); outline-offset: -1px; }
+.sess-scroll [data-chain][data-drop="no"]::after {
+  content: attr(data-drop-why); position: absolute; right: 6px; bottom: 2px; max-width: calc(100% - 12px);
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; color: var(--aq-label-3);
+  background: var(--aq-sidebar); padding: 0 4px; border-radius: 4px; pointer-events: none;
+}
+.child-thread .child-tell { display: flex; align-items: center; gap: 8px; font-size: var(--text-ui-caption); color: var(--aq-label); }
+.child-thread .child-why { color: var(--color-sys-red-text); font-size: var(--text-ui-caption); }
 .zc-dialog.move-project { max-width: min(calc(100% - 2rem), 540px); }
 .move-project .zc-dialog-head { position: relative; padding-left: 48px; }
 .move-project .move-glyph {

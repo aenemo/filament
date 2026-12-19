@@ -68,8 +68,10 @@ export const THREAD_TOOL_THERE = Object.freeze({
  * The threads as the agents' tools reach them, wired once by the server: a start as the main agent's, whether a chat
  * starts threads at all, whether its `loop.tools` switch leaves the tool on now, the folder a start would ask for, and
  * why one would be refused whatever the person answers; and, for a start outside any turn (`folderYesOf`), what the
- * chat's mode and rules answer its agent's calls now (`judge`) and its mode (`mode`).
+ * chat's mode and rules answer its agent's calls now (`judge`) and its mode (`mode`); a thread the person starts
+ * themselves (`child`, app/threads.js).
  * @typedef {{ start: (chain: string, input: import("../threads.js").ThreadStart, ctx: import("../threads.js").ThreadCtx) => Promise<import("../threads.js").ThreadStarted>,
+ *   child?: (chain: string, input: { title?: unknown }) => Promise<{ id: string, title: string, model: string, effort: string | null, folder: string }>,
  *   starts: (chain: string) => boolean, on: (chain: string) => boolean, asks?: (chain: string, input: import("../threads.js").ThreadStart) => import("../threads.js").ThreadFolder | null,
  *   refusal?: (chain: string, input: import("../threads.js").ThreadStart) => Promise<string | null>,
  *   judge?: (chain: string, calls: { name: string, input: any }[]) => "run" | "ask" | "refuse", mode?: (chain: string) => string | null }} ThreadDeps
@@ -287,7 +289,7 @@ const backWords = (t) => (t.notify ? "Its first finished reply comes back to you
  * @param {import("../threads.js").ThreadStarted} t
  */
 export const startedForLead = (t) =>
-  `[Filament: a thread of this chat was started from Filament's command line (\`filament threads start\`), not with your thread tool. ${inNotice(startedWords(t))}: it reads its brief now, and counts among the threads started since the person last wrote here. Write it with Filament's envelope tool, to: "${t.id}". ${backWords(t)}]`;
+  `[Filament: a thread of this chat was started from Filament's command line (\`filament threads start\`), not with your thread tool. ${inNotice(startedWords(t))}: it reads its brief now. Write it with Filament's envelope tool, to: "${t.id}". ${backWords(t)}]`;
 
 /**
  * One call of the tool, its answer in words, or its refusal; the runner's refusals in their own words.

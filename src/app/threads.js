@@ -7,10 +7,9 @@
 // The thread may no more than its starter (its asking settings, tool switches and privacy copied whole); a model named
 // with its coding agent's mode, or whose route sets one, is refused. Its first message is the starter's brief, posted as Filament's own turn; with `notify`, its first finished
 // reply comes back to the starter as a letter, owed across a restart (`threadStart` on its chat, `reconcile`). Threads
-// go THREAD_LIMITS.depth levels deep: a thread starts threads, one at the deepest level none (`standingOf`). One message
-// of the person's allows THREAD_LIMITS.perMessage starts, counted on the chat it was written in: a thread they never
-// wrote in starts on its lead's; a routine's run, a chat of another machine's agents, a team's, and a sub-agent start
-// none.
+// go THREAD_LIMITS.depth levels deep: a thread starts threads, one at the deepest level none (`standingOf`); how many a
+// chat starts has no limit (the owner's of 12-19). A routine's run, a chat of another machine's agents, a team's, and a
+// sub-agent start none. The person starts one too (`child`): empty, in its lead's own folder, its first message theirs.
 import { removeEmptyDirSync } from "../files/remove-tree.js";
 import { mkdirSync, statSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
@@ -20,7 +19,7 @@ import { SUBAGENT_EFFORTS } from "../core/schema.js";
 import { holdsToReading, parallelWriters } from "../core/meta-words.js";
 import { headChars } from "../core/text.js";
 import { inNotice, unnoticed } from "../core/notices.js";
-import { THREAD_LIMITS, briefBlock, briefProblem, threadBranch } from "../core/threads.js";
+import { THREAD_LIMITS, briefBlock, briefProblem, threadBranch, threadDepth } from "../core/threads.js";
 import { ADDED_FOLDERS_MAX, namesMode } from "../services/session-settings.js";
 import { LETTER_CHARS } from "./letters.js";
 
@@ -29,10 +28,6 @@ const refused = (status, message) => Object.assign(new Error(message), { status 
 
 /** How long a brief's turn is given to be refused before the thread counts as started. */
 const STARTS_MS = 1500;
-/** What a start past its starter's limit is told. */
-const PAST_LIMIT = `this chat's agent started ${THREAD_LIMITS.perMessage} threads since the person last wrote, the most it starts without them: say what you would start, and wait for their word`;
-/** …and a start of a thread the person never wrote in, past its lead's limit, which it counts in. */
-const PAST_LEAD_LIMIT = `this thread starts threads on its lead's limit until the person writes in it, and its lead and its threads started ${THREAD_LIMITS.perMessage} since the person last wrote there, the most they start without them: say what you would start, and wait for their word`;
 /** What a start from a thread at the deepest level is told. @param {string} from  the chat that started it */
 const tooDeep = (from) =>
   `a thread of a thread starts none of its own, as threads go ${THREAD_LIMITS.depth} levels deep: say in your reply which thread you would start and why, or ask your lead for it in a letter (Filament's envelope tool, to: "${from}")`;
@@ -94,8 +89,7 @@ const tooDeep = (from) =>
  *   registry: () => any,
  *   chatEffortOf: (model: string, wanted: string, asked: boolean) => { name: string, effort: string | null },
  *   postTurn: (chainId: string, body: any) => Promise<{ status: number, body: any }>,
- *   letters: { threadsAlone: (chainId: string) => number, threadStarted: (chainId: string, most: number) => boolean, threadDropped: (chainId: string) => void,
- *     notice: (from: string, l: { to: string, subject: string, text: string }) => { ok: boolean, text: string }, firstReply: (chainId: string, l: { subject: string, text: string }) => boolean },
+ *   letters: { notice: (from: string, l: { to: string, subject: string, text: string }) => { ok: boolean, text: string }, firstReply: (chainId: string, l: { subject: string, text: string }) => boolean },
  *   started?: (starterId: string, threadId: string) => void,
  *   remove: (chainId: string) => Promise<unknown>,
  *   dropProject?: (projectId: string) => Promise<unknown>,
@@ -163,31 +157,28 @@ export function createThreads(deps) {
 
   /**
    * Where a chat stands among the threads' links (the archive's `threadsOf(...).from`), walked up from it: how many
-   * levels of threads deep it is (`depth`: 0 for a chat that is no thread, 1 for a thread, 2 for a thread's thread), the
-   * chat that started it (`from`), and the chat whose person's word its starts rest on (`rests`), whose
-   * THREAD_LIMITS.perMessage per message of theirs they count in: itself where it is no thread or its person wrote in
-   * it, else the nearest chat up its links whose person did, or the one no thread is of. A link back to a chat the walk
-   * passed, a loop only a broken archive holds, ends it: no chat of the person's is above such a chat, so it counts as
-   * deeper than threads go and starts none, its count never read.
+   * levels of threads deep it is (core/threads.js `threadDepth`: 0 for a chat that is no thread, 1 for a thread, 2 for
+   * a thread's thread) and the chat that started it (`from`). A link back to a chat the walk passed, a loop only a
+   * broken archive holds, counts as deeper than threads go: such a chat starts none.
    * @param {any} a  the archive @param {string} id
-   * @returns {{ depth: number, from: string | null, rests: string }}
+   * @returns {{ depth: number, from: string | null }}
    */
   const standingOf = (a, id) => {
     const fromOf = (/** @type {string} */ x) => a.threadsOf?.(x)?.from ?? null;
-    const from = fromOf(id);
-    const passed = new Set([id]);
-    /** @type {string | null} */
-    let rests = null;
-    let depth = 0;
-    for (let at = id, up = from; ; at = up, up = fromOf(at)) {
-      if (!rests && (!up || a.metaOf?.(at, ["personAt"])?.personAt)) rests = at;
-      if (!up) return { depth, from, rests: rests ?? id };
-      if (passed.has(up)) {
-        log("warn", `threads: the links above chat ${id} lead back to chat ${up}; it starts no thread`);
-        return { depth: Infinity, from, rests: id };
-      }
-      passed.add(up);
-      depth++;
+    const depth = threadDepth(fromOf, id);
+    if (depth === Infinity) log("warn", `threads: the links above chat ${id} lead back to a chat they passed; it starts no thread`);
+    return { depth, from: fromOf(id) };
+  };
+  /**
+   * A chat's effort for a thread on `on`, as a sub-agent inherits it (subagents.js `mainEffort`): the chat's setting,
+   * else the level its model's name spells; null where it cannot be read. @param {string} chainId @param {string | null} on
+   * @returns {{ level: string, asked: boolean } | null}
+   */
+  const mainEffortOf = (chainId, on) => {
+    try {
+      return deps.registry()?.mainEffort?.(chainId, on) ?? null;
+    } catch {
+      return null;
     }
   };
 
@@ -599,7 +590,7 @@ export function createThreads(deps) {
   /**
    * What a start needs, read and judged before anyone is asked and anything is made: its starter, brief, orchestrator,
    * model and effort, title, place and where its starter stands among the links (`standingOf`) — or the refusal, in
-   * words. Counts nothing: `start` takes the slot on the chat its start rests on.
+   * words.
    * @param {string} starterId @param {ThreadStart} input
    */
   const checked = async (starterId, input) => {
@@ -618,13 +609,9 @@ export function createThreads(deps) {
     if (theirs.routine) throw refused(403, "a routine's run starts no thread: say in your reply which thread you would start and why, for its person to read");
     // Threads go THREAD_LIMITS.depth levels deep, as sub-agents go one under a chat: a thread hands parts of its
     // workstream to threads of its own, and one at the deepest level starts none, so no chain of chats grows with nobody
-    // there to follow it. Each start counts on the chat whose person's word it rests on (`standingOf`): a thread nobody
-    // wrote in starts on its lead's count, so one message of the person's allows THREAD_LIMITS.perMessage starts across
-    // the lead and its threads together, never that many anew in each; a thread they wrote in counts its own, from
-    // their word there.
+    // there to follow it.
     const stands = standingOf(a, starter.id);
     if (stands.depth >= THREAD_LIMITS.depth) throw refused(403, tooDeep(String(stands.from)));
-    if (deps.letters.threadsAlone(stands.rests) >= THREAD_LIMITS.perMessage) throw refused(429, stands.rests === starter.id ? PAST_LIMIT : PAST_LEAD_LIMIT);
     const problem = briefProblem(input.brief);
     if (problem) throw refused(400, problem);
     const brief = String(input.brief).replace(/\r\n?/g, "\n").trim();
@@ -644,14 +631,8 @@ export function createThreads(deps) {
     // Its effort where the start names none: its starter's, as a sub-agent inherits it (subagents.js `mainEffort`): the
     // chat's setting, else the level its model's name spells; "model" for none (the owner's of 12-02: the same model,
     // provider and effort as its starter's, unless the start names them).
-    /** @param {string | null} on  the model the thread runs on @returns {{ level: string, asked: boolean } | null} */
-    const inherited = (on) => {
-      try {
-        return deps.registry()?.mainEffort?.(starter.id, on) ?? null;
-      } catch {
-        return null;
-      }
-    };
+    /** @param {string | null} on  the model the thread runs on */
+    const inherited = (on) => mainEffortOf(starter.id, on);
     // On another machine (app/remote-threads.js): its model, mode, orchestrator and folder are that machine's to say,
     // read as it starts; nothing here is asked of this machine's models or folders.
     if (machine) {
@@ -796,195 +777,233 @@ export function createThreads(deps) {
     },
     /**
      * A thread started by a chat's agent, or refused in words: what refuses it whatever the person answers first
-     * (`checked`), then its slot on the chat it rests on, then the person's yes for its folder, then the chat and its
-     * brief.
+     * (`checked`), then the person's yes for its folder, then the chat and its brief.
      * @param {string} starterId @param {ThreadStart} input @param {ThreadCtx} [ctx]
      * @returns {Promise<ThreadStarted>}
      */
     async start(starterId, input, ctx = {}) {
       const c = await checked(starterId, input || {});
       const { starter, brief, title, stands } = c;
-      // Its slot among the starts the person's last message allows, on the chat it rests on, taken in one step with the
-      // count before anyone is asked: starts that run side by side, from the lead and its threads alike, pass none over
-      // the limit. Given back where this one is refused or fails.
-      if (!deps.letters.threadStarted(stands.rests, THREAD_LIMITS.perMessage)) throw refused(429, stands.rests === starter.id ? PAST_LIMIT : PAST_LEAD_LIMIT);
-      try {
-        if (c.there) {
-          // On another machine, in the lead's mode now (its turn's, held to reading where it is), kept to what the lead's
-          // settings narrow; its stand-in here is linked and counted as any thread.
-          const effective = deps.sessions.settingsOf(starter.id)?.effective || {};
-          const remote = /** @type {NonNullable<typeof deps.remote>} */ (deps.remote);
-          const t = await remote.start({ ...c.there, starter: { id: starter.id, title: String(starter.title || "") }, brief, title, notify: input?.notify === true, mode: ctx.mode?.() || effective.loop?.permissions || null, effective, ctx });
-          deps.started?.(starter.id, t.id);
-          return t;
-        }
-        const { lead, place, metaCard } = c;
-        const { folder, there } = place;
-        // Its folder: the starter's, unless it names one. One no project holds yet becomes one only on the person's
-        // yes, Full access aside; another project's is asked for as a write there would be. One that is not there is
-        // made then, where chats may work.
-        const at = askedFor(place);
-        let asked = false;
-        if (at) {
-          if (!ctx.folder) throw refused(403, `${at.fresh ? "a new project folder" : "another folder than this chat's own"} needs the person's yes, and no turn of this chat runs now to ask it`);
-          try {
-            asked = (await ctx.folder(at)).asked === true;
-          } catch (/** @type {any} */ e) {
-            throw refused(403, `the thread did not start in ${folder}: ${String(e?.message || e)}`);
-          }
-        }
-        let made = false;
-        /** What this start makes beside its chat, which goes back with a thread that does not start. @type {ThreadMade} */
-        const ours = { dirs: [], project: null };
-        if (!there.ok) {
-          ours.dirs = makeFolder(folder);
-          made = true;
-        }
-        const asking = askingOf(starter.id, stands.depth + 1 >= THREAD_LIMITS.depth);
-        // Its starter's turn held to reading holds the thread so (`ThreadCtx.mode`), over the chat's own mode.
-        const loop = ctx.mode?.() === "read-only" ? { ...asking.loop, permissions: "read-only" } : asking.loop;
-        // An agent-started orchestrator thread never grants itself parallel writing sub-agents when its starter chat
-        // does not have parallelize consent (`parallelFor(starter.id)` false).
-        const starterParallel = deps.parallelFor ? deps.parallelFor(starter.id) : (deps.sessions.settingsOf(starter.id)?.effective?.subagents?.parallelize === true);
-        const holdParallel = parallelWriters(metaCard) && !starterParallel;
-        const modelSettings = { ...(lead.effort ? { effort: lead.effort } : {}), ...(metaCard ? { meta: metaCard.tag } : {}) };
-        const settings = { ...asking, loop, ...(holdParallel ? { subagents: { parallelize: false } } : {}), ...(Object.keys(modelSettings).length ? { model: modelSettings } : {}) };
-        // Its own branch (the owner's design of 11-30: two threads editing the same files is the real risk): one its
-        // starter's folder would hold works in a worktree of its own. One that may only read (including a read-only
-        // orchestrator such as Bug Hunter) shares the folder and reads uncommitted edits while preserving `readsAs`; one
-        // run as a Custom agent works in the starter's mode, whatever its card's level.
-        const reads = loop.permissions === "read-only" || holdsToReading(metaCard);
-        const separate = !place.named && there.ok && !reads;
-        const own = !place.setId && separate && deps.places ? await ownTree(folder, title) : null;
-        /** @type {ThreadTree | null} */
-        let tree = own?.tree ?? null;
-        const shares = place.named ? (place.own ? "named" : null) : reads ? "reads" : (own?.shares ?? null);
-        let cwd = tree ? tree.cwd : folder;
-        /** The project made with the chat, for a folder no project held: null where one held it, or none is there now. */
-        const projectMade = () => {
-          if (place.known) return null;
-          try {
-            const p = deps.sessions.folderProject(cwd);
-            return p.known ? p.projectId : null;
-          } catch {
-            return null;
-          }
-        };
-        /** @type {{ id: string }} */
-        let chat;
+      if (c.there) {
+        // On another machine, in the lead's mode now (its turn's, held to reading where it is), kept to what the lead's
+        // settings narrow; its stand-in here is linked as any thread.
+        const effective = deps.sessions.settingsOf(starter.id)?.effective || {};
+        const remote = /** @type {NonNullable<typeof deps.remote>} */ (deps.remote);
+        const t = await remote.start({ ...c.there, starter: { id: starter.id, title: String(starter.title || "") }, brief, title, notify: input?.notify === true, mode: ctx.mode?.() || effective.loop?.permissions || null, effective, ctx });
+        deps.started?.(starter.id, t.id);
+        return t;
+      }
+      const { lead, place, metaCard } = c;
+      const { folder, there } = place;
+      // Its folder: the starter's, unless it names one. One no project holds yet becomes one only on the person's
+      // yes, Full access aside; another project's is asked for as a write there would be. One that is not there is
+      // made then, where chats may work.
+      const at = askedFor(place);
+      let asked = false;
+      if (at) {
+        if (!ctx.folder) throw refused(403, `${at.fresh ? "a new project folder" : "another folder than this chat's own"} needs the person's yes, and no turn of this chat runs now to ask it`);
         try {
-          const args = { model: lead.name, title, settings, thread: starter.id };
-          if (place.setId) {
-            if (!deps.worktreeSets) throw refused(409, "Worktree sets are unavailable.");
-            const sets = deps.worktreeSets();
-            if (separate) {
-              const child = await sets.derive(place.setId, folder, threadBranch(title, Date.now()), {
-                signal: ctx.signal,
-                bind: (set) => deps.sessions.create({ ...args, cwd: set.root, worktreeSet: set }).id,
-              });
-              chat = { id: child.owner };
-              cwd = child.root;
-              tree = { main: folder, folder: cwd, branch: child.name, cwd, place: folder, setId: child.id };
-            } else {
-              const set = await sets.ready(place.setId, folder);
-              chat = deps.sessions.create({ ...args, cwd: set.root, worktreeSet: set });
-            }
-          } else chat = deps.sessions.create({ ...args, cwd });
-        } catch (e) {
-          await takeBackTree(tree);
-          await takeBackMade({ ...ours, project: projectMade() });
-          throw e;
+          asked = (await ctx.folder(at)).asked === true;
+        } catch (/** @type {any} */ e) {
+          throw refused(403, `the thread did not start in ${folder}: ${String(e?.message || e)}`);
         }
-        ours.project = projectMade();
-        const madeKept = ours.dirs.length || ours.project ? ours : null;
-        const notify = input.notify === true;
-        const content = [briefBlock({ from: starter.id, title: starter.title || "", brief })];
-        // Its worktree, kept on its chat for as long as the chat is (`threadTree`), apart from its start's record, which
-        // goes once the start is settled: what archiving the thread puts away and bringing it back makes again
-        // (app/thread-archive.js). A chat with none shares a folder that is not Filament's to put away.
-        if (tree && !tree.setId)
-          try {
-            deps.archive().mergeMeta(chat.id, { threadTree: { main: tree.main, folder: tree.folder, branch: tree.branch, place: tree.place } });
-          } catch (/** @type {any} */ e) {
-            log("warn", `threads: ${chat.id}'s worktree could not be kept on its chat, so archiving it leaves its folder (${e?.message || e})`);
-          }
-        // Pin read-only protection on a shared-folder read-only orchestrator thread so it stays fail-closed even if the
-        // custom orchestrator card is later deleted or edited to `may: "edit"`.
-        if (holdsToReading(metaCard))
-          try {
-            deps.archive().mergeMeta(chat.id, { readOnlyMeta: true });
-          } catch (/** @type {any} */ e) {
-            log("warn", `threads: ${chat.id}'s readOnlyMeta pin could not be kept (${e?.message || e})`);
-          }
-        // Kept before the brief is posted, the reply owed before its turn can end: a turn that ends within the post's
-        // wait, and a restart, find both.
-        const treeKept = tree ? { main: tree.main, folder: tree.folder, branch: tree.branch, ...(tree.setId ? { setId: tree.setId } : {}) } : null;
-        /** @type {{ starter: string, title: string, notify: boolean, content: unknown[], answered?: boolean, tree?: { main: string, folder: string, branch: string }, made?: ThreadMade }} */
-        let kept = { starter: starter.id, title, notify, content, ...(treeKept ? { tree: treeKept } : {}), ...(madeKept ? { made: madeKept } : {}) };
-        keepStart(chat.id, kept);
-        // Its project's template copied in, as a new chat's worktree has it: its first turn waits for the copy. One that
-        // cannot begin leaves the thread on the branch as made.
-        if (tree && !tree.setId)
-          try {
-            deps.places?.template?.(chat.id, tree);
-          } catch (/** @type {any} */ e) {
-            log("warn", `threads: ${chat.id}'s worktree template was not copied in (${e?.message || e})`);
-          }
-        const debt = notify ? { starter: starter.id, title, starting: true, let: false } : null;
-        if (debt) owed.set(chat.id, debt);
-        const posting = deps.postTurn(chat.id, { content, by: "thread" });
-        // A brief its thread refuses at once (a model that cannot answer) takes the thread back and says why.
-        const early = await Promise.race([posting.catch((/** @type {any} */ e) => ({ status: 502, body: { error: String(e?.message || e) } })), wait(STARTS_MS).then(() => null)]);
-        if (early && (early.status < 200 || early.status >= 300)) {
-          owed.delete(chat.id);
-          // Its template still copying in ends first: the worktree is taken back from under no copy.
-          if (tree) await Promise.resolve(deps.places?.untemplate?.(chat.id, "its thread could not start")).catch(() => {});
-          const gone = await deps.remove(chat.id).then(
-            () => true,
-            (/** @type {any} */ e) => (log("warn", `threads: a thread that could not start stays (${e?.message || e})`), false),
-          );
-          if (gone) {
-            await takeBackTree(tree);
-            await takeBackMade(madeKept);
-          }
-          throw refused(early.status >= 400 && early.status < 500 ? early.status : 502, `the thread could not start: ${String(early.body?.error || `HTTP ${early.status}`)}`);
+      }
+      let made = false;
+      /** What this start makes beside its chat, which goes back with a thread that does not start. @type {ThreadMade} */
+      const ours = { dirs: [], project: null };
+      if (!there.ok) {
+        ours.dirs = makeFolder(folder);
+        made = true;
+      }
+      const asking = askingOf(starter.id, stands.depth + 1 >= THREAD_LIMITS.depth);
+      // Its starter's turn held to reading holds the thread so (`ThreadCtx.mode`), over the chat's own mode.
+      const loop = ctx.mode?.() === "read-only" ? { ...asking.loop, permissions: "read-only" } : asking.loop;
+      // An agent-started orchestrator thread never grants itself parallel writing sub-agents when its starter chat
+      // does not have parallelize consent (`parallelFor(starter.id)` false).
+      const starterParallel = deps.parallelFor ? deps.parallelFor(starter.id) : (deps.sessions.settingsOf(starter.id)?.effective?.subagents?.parallelize === true);
+      const holdParallel = parallelWriters(metaCard) && !starterParallel;
+      const modelSettings = { ...(lead.effort ? { effort: lead.effort } : {}), ...(metaCard ? { meta: metaCard.tag } : {}) };
+      const settings = { ...asking, loop, ...(holdParallel ? { subagents: { parallelize: false } } : {}), ...(Object.keys(modelSettings).length ? { model: modelSettings } : {}) };
+      // Its own branch (the owner's design of 11-30: two threads editing the same files is the real risk): one its
+      // starter's folder would hold works in a worktree of its own. One that may only read (including a read-only
+      // orchestrator such as Bug Hunter) shares the folder and reads uncommitted edits while preserving `readsAs`; one
+      // run as a Custom agent works in the starter's mode, whatever its card's level.
+      const reads = loop.permissions === "read-only" || holdsToReading(metaCard);
+      const separate = !place.named && there.ok && !reads;
+      const own = !place.setId && separate && deps.places ? await ownTree(folder, title) : null;
+      /** @type {ThreadTree | null} */
+      let tree = own?.tree ?? null;
+      const shares = place.named ? (place.own ? "named" : null) : reads ? "reads" : (own?.shares ?? null);
+      let cwd = tree ? tree.cwd : folder;
+      /** The project made with the chat, for a folder no project held: null where one held it, or none is there now. */
+      const projectMade = () => {
+        if (place.known) return null;
+        try {
+          const p = deps.sessions.folderProject(cwd);
+          return p.known ? p.projectId : null;
+        } catch {
+          return null;
         }
-        // Its call answers that it started: from here a restart that finds no turn of it posts its brief again.
-        kept = { ...kept, answered: true };
-        keepStart(chat.id, kept);
-        deps.started?.(starter.id, chat.id);
-        // A post refused past its wait takes the thread back and tells its starter (`briefLost`); one refused as
-        // Filament stops, or one cut by it, stays kept for the next start.
-        const late = (/** @type {{ status: number, body: any }} */ r) => {
-          if (restarting(r)) owed.delete(chat.id);
-          else void briefLost(chat.id, { starter: starter.id, title }, refusalOf(r), treeKept, madeKept);
-        };
-        if (debt) {
-          // A post cut with no answer — Filament stopping as it went, its socket dropped — may have begun its turn all
-          // the same: its reply stays owed, here as its turn lets go and kept for a restart, as one refused as Filament
-          // stops is (`restarting`).
-          void posting.then(
-            (r) => {
-              if (r.status >= 300) late(r);
-            },
-            (e) => log("warn", `threads: ${chat.id}'s brief's post was cut with no answer (${e?.message || e}); its first reply stays owed`),
-          );
-          debt.starting = false;
-          if (debt.let) sendOwed(chat.id);
-        } else
-          void posting.then(
-            (r) => {
-              if (r.status < 300) keepStart(chat.id, undefined);
-              else late(r);
-            },
-            () => {},
-          );
-        log("info", `threads: ${starter.id} started thread ${chat.id}${metaCard ? ` as ${metaCard.tag}` : ""} on ${lead.name} in ${cwd}${made ? " (made)" : ""}${tree ? ` on its branch ${tree.branch}` : ""}`);
-        return { id: chat.id, title, model: lead.name, effort: lead.effort, ...(metaCard ? { meta: { tag: metaCard.tag, name: metaCard.name } } : {}), folder: cwd, branch: tree?.branch ?? null, shares, made: made || !place.known, asked, notify };
+      };
+      /** @type {{ id: string }} */
+      let chat;
+      try {
+        const args = { model: lead.name, title, settings, thread: starter.id };
+        if (place.setId) {
+          if (!deps.worktreeSets) throw refused(409, "Worktree sets are unavailable.");
+          const sets = deps.worktreeSets();
+          if (separate) {
+            const child = await sets.derive(place.setId, folder, threadBranch(title, Date.now()), {
+              signal: ctx.signal,
+              bind: (set) => deps.sessions.create({ ...args, cwd: set.root, worktreeSet: set }).id,
+            });
+            chat = { id: child.owner };
+            cwd = child.root;
+            tree = { main: folder, folder: cwd, branch: child.name, cwd, place: folder, setId: child.id };
+          } else {
+            const set = await sets.ready(place.setId, folder);
+            chat = deps.sessions.create({ ...args, cwd: set.root, worktreeSet: set });
+          }
+        } else chat = deps.sessions.create({ ...args, cwd });
       } catch (e) {
-        deps.letters.threadDropped(stands.rests);
+        await takeBackTree(tree);
+        await takeBackMade({ ...ours, project: projectMade() });
         throw e;
       }
+      ours.project = projectMade();
+      const madeKept = ours.dirs.length || ours.project ? ours : null;
+      const notify = input.notify === true;
+      const content = [briefBlock({ from: starter.id, title: starter.title || "", brief })];
+      // Its worktree, kept on its chat for as long as the chat is (`threadTree`), apart from its start's record, which
+      // goes once the start is settled: what archiving the thread puts away and bringing it back makes again
+      // (app/thread-archive.js). A chat with none shares a folder that is not Filament's to put away.
+      if (tree && !tree.setId)
+        try {
+          deps.archive().mergeMeta(chat.id, { threadTree: { main: tree.main, folder: tree.folder, branch: tree.branch, place: tree.place } });
+        } catch (/** @type {any} */ e) {
+          log("warn", `threads: ${chat.id}'s worktree could not be kept on its chat, so archiving it leaves its folder (${e?.message || e})`);
+        }
+      // Pin read-only protection on a shared-folder read-only orchestrator thread so it stays fail-closed even if the
+      // custom orchestrator card is later deleted or edited to `may: "edit"`.
+      if (holdsToReading(metaCard))
+        try {
+          deps.archive().mergeMeta(chat.id, { readOnlyMeta: true });
+        } catch (/** @type {any} */ e) {
+          log("warn", `threads: ${chat.id}'s readOnlyMeta pin could not be kept (${e?.message || e})`);
+        }
+      // Kept before the brief is posted, the reply owed before its turn can end: a turn that ends within the post's
+      // wait, and a restart, find both.
+      const treeKept = tree ? { main: tree.main, folder: tree.folder, branch: tree.branch, ...(tree.setId ? { setId: tree.setId } : {}) } : null;
+      /** @type {{ starter: string, title: string, notify: boolean, content: unknown[], answered?: boolean, tree?: { main: string, folder: string, branch: string }, made?: ThreadMade }} */
+      let kept = { starter: starter.id, title, notify, content, ...(treeKept ? { tree: treeKept } : {}), ...(madeKept ? { made: madeKept } : {}) };
+      keepStart(chat.id, kept);
+      // Its project's template copied in, as a new chat's worktree has it: its first turn waits for the copy. One that
+      // cannot begin leaves the thread on the branch as made.
+      if (tree && !tree.setId)
+        try {
+          deps.places?.template?.(chat.id, tree);
+        } catch (/** @type {any} */ e) {
+          log("warn", `threads: ${chat.id}'s worktree template was not copied in (${e?.message || e})`);
+        }
+      const debt = notify ? { starter: starter.id, title, starting: true, let: false } : null;
+      if (debt) owed.set(chat.id, debt);
+      const posting = deps.postTurn(chat.id, { content, by: "thread" });
+      // A brief its thread refuses at once (a model that cannot answer) takes the thread back and says why.
+      const early = await Promise.race([posting.catch((/** @type {any} */ e) => ({ status: 502, body: { error: String(e?.message || e) } })), wait(STARTS_MS).then(() => null)]);
+      if (early && (early.status < 200 || early.status >= 300)) {
+        owed.delete(chat.id);
+        // Its template still copying in ends first: the worktree is taken back from under no copy.
+        if (tree) await Promise.resolve(deps.places?.untemplate?.(chat.id, "its thread could not start")).catch(() => {});
+        const gone = await deps.remove(chat.id).then(
+          () => true,
+          (/** @type {any} */ e) => (log("warn", `threads: a thread that could not start stays (${e?.message || e})`), false),
+        );
+        if (gone) {
+          await takeBackTree(tree);
+          await takeBackMade(madeKept);
+        }
+        throw refused(early.status >= 400 && early.status < 500 ? early.status : 502, `the thread could not start: ${String(early.body?.error || `HTTP ${early.status}`)}`);
+      }
+      // Its call answers that it started: from here a restart that finds no turn of it posts its brief again.
+      kept = { ...kept, answered: true };
+      keepStart(chat.id, kept);
+      deps.started?.(starter.id, chat.id);
+      // A post refused past its wait takes the thread back and tells its starter (`briefLost`); one refused as
+      // Filament stops, or one cut by it, stays kept for the next start.
+      const late = (/** @type {{ status: number, body: any }} */ r) => {
+        if (restarting(r)) owed.delete(chat.id);
+        else void briefLost(chat.id, { starter: starter.id, title }, refusalOf(r), treeKept, madeKept);
+      };
+      if (debt) {
+        // A post cut with no answer — Filament stopping as it went, its socket dropped — may have begun its turn all
+        // the same: its reply stays owed, here as its turn lets go and kept for a restart, as one refused as Filament
+        // stops is (`restarting`).
+        void posting.then(
+          (r) => {
+            if (r.status >= 300) late(r);
+          },
+          (e) => log("warn", `threads: ${chat.id}'s brief's post was cut with no answer (${e?.message || e}); its first reply stays owed`),
+        );
+        debt.starting = false;
+        if (debt.let) sendOwed(chat.id);
+      } else
+        void posting.then(
+          (r) => {
+            if (r.status < 300) keepStart(chat.id, undefined);
+            else late(r);
+          },
+          () => {},
+        );
+      log("info", `threads: ${starter.id} started thread ${chat.id}${metaCard ? ` as ${metaCard.tag}` : ""} on ${lead.name} in ${cwd}${made ? " (made)" : ""}${tree ? ` on its branch ${tree.branch}` : ""}`);
+      return { id: chat.id, title, model: lead.name, effort: lead.effort, ...(metaCard ? { meta: { tag: metaCard.tag, name: metaCard.name } } : {}), folder: cwd, branch: tree?.branch ?? null, shares, made: made || !place.known, asked, notify };
+    },
+    /**
+     * A thread the person starts of a chat themselves (the owner's of 12-19, the chat's menu › New child thread…): empty,
+     * its first message theirs to write, on its lead's model and effort and asking as its lead does (`askingOf`), in its
+     * lead's own folder — on its branch or in its worktree, never one of its own (the owner's word). Refused where its
+     * lead starts no thread: a team's chat, one Filament keeps but does not run, another machine's agents', one that
+     * runs on another machine, an archived one, or one at the deepest level threads go. Its agent is told nothing here:
+     * its caller says whose thread it is.
+     * @param {string} leadId @param {{ title?: unknown }} [input]
+     * @returns {Promise<{ id: string, title: string, model: string, effort: string | null, folder: string }>}
+     */
+    async child(leadId, input = {}) {
+      const a = deps.archive();
+      const id = String(leadId || "");
+      const lead = a?.chainHead?.(id) ?? a?.getChain?.(id);
+      if (!lead) throw refused(404, "no such session");
+      if (lead.kind === "team") throw refused(400, "a team's chat starts no thread: its main chat does");
+      if (lead.native === false) throw refused(400, "a chat Filament keeps but does not run starts no thread");
+      const theirs = a.metaOf?.(lead.id, ["agentDevice", "remoteThread", "archived"]) || {};
+      if (typeof theirs.agentDevice === "string") throw refused(403, "a chat of another machine's agents starts no thread on this machine");
+      if (theirs.remoteThread && typeof theirs.remoteThread === "object")
+        throw refused(403, `this thread runs on ${String(theirs.remoteThread.machine?.name || "another machine")}: start its threads there`);
+      if (theirs.archived) throw refused(409, "this chat is archived: bring it back first");
+      const stands = standingOf(a, lead.id);
+      if (stands.depth >= THREAD_LIMITS.depth) throw refused(403, `threads go ${THREAD_LIMITS.depth} levels deep, and this chat is a thread at the deepest`);
+      const title = String(input.title ?? "").replace(/\s+/g, " ").trim().slice(0, THREAD_LIMITS.title);
+      const info = deps.sessions.launchInfo(lead.id) || {};
+      const folder = String(info.cwd || "");
+      if (!folder) throw refused(400, "this chat has no folder for its thread to work in");
+      const model = String(info.full || info.model || "");
+      if (!model) throw refused(400, "this chat has no model for its thread to start on");
+      const main = mainEffortOf(lead.id, model);
+      const on = main && main.level !== "model" ? deps.chatEffortOf(model, main.level, main.asked) : { name: model, effort: null };
+      const asking = askingOf(lead.id, stands.depth + 1 >= THREAD_LIMITS.depth);
+      const settings = { ...asking, ...(on.effort ? { model: { effort: on.effort } } : {}) };
+      const args = { model: on.name, ...(title ? { title } : { autoTitle: true }), settings, thread: lead.id };
+      /** @type {{ id: string }} */
+      let chat;
+      let cwd = folder;
+      if (info.worktreeSet) {
+        if (!deps.worktreeSets) throw refused(409, "The worktree set this chat works in is unavailable.");
+        const set = await deps.worktreeSets().ready(info.worktreeSet, folder);
+        cwd = set.root;
+        chat = deps.sessions.create({ ...args, cwd, worktreeSet: set });
+      } else chat = deps.sessions.create({ ...args, cwd });
+      deps.started?.(lead.id, chat.id);
+      log("info", `threads: the person started thread ${chat.id} of ${lead.id} on ${on.name} in ${cwd}`);
+      return { id: chat.id, title, model: on.name, effort: on.effort, folder: cwd };
     },
   };
 }

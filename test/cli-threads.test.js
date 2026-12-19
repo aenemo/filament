@@ -249,6 +249,84 @@ describe("filament threads, against a running Filament", () => {
     assert.deepEqual(promptsWith("Second word.").filter((p) => p.includes(line)), [], "not again");
   });
 
+  /** The words of a thread's note of its lead, as core/threads.js says it. @param {string} lead @param {string} title */
+  const leadLine = (lead, title) =>
+    `[Filament: the person made this chat a thread of the chat "${title}" (${lead}). The two chats are linked: write that chat with Filament's envelope tool (to: "${lead}"), no tag needed, and it may write you.]`;
+  /**
+   * How often words stand in the message a loop turn on `words` sent its model, and in all it sent.
+   * @param {string} words @param {string} line @returns {number[]}
+   */
+  const told = (words, line) => {
+    const call = up.received.findLast((c) => c.kind === "anthropic" && c.body?.tools?.length && JSON.stringify(c.body.messages.at(-1)).includes(words));
+    assert.ok(call, `a turn sent ${words}`);
+    const quoted = JSON.stringify(line).slice(1, -1);
+    return [JSON.stringify(call.body.messages.at(-1)).split(quoted).length - 1, JSON.stringify(call.body.messages).split(quoted).length - 1];
+  };
+
+  // (fails before: yes — the owner's of 12-19, "as a user i can do it myself": only an agent's thread tool, or the command
+  // line in its name, started a thread, with a brief; the person had no thread of their own to write the first message in)
+  test("threads new: an empty thread in its lead's own folder on its model, told whose it is with its first message; its lead told only with --tell", async () => {
+    const lead = chat("By hand");
+    const quiet = await run(["threads", "new", lead]);
+    assert.equal(quiet.code, 0, quiet.text);
+    const [q] = threadsOf(lead);
+    /** Where a chat works and on what. @param {string} id */
+    const facts = (id) => {
+      const i = app().sessions.launchInfo(id);
+      return [i.cwd, i.full || i.model];
+    };
+    assert.deepEqual(facts(q), facts(lead), "its lead's folder and model");
+    assert.equal(quiet.text, `Thread ${q} of chat ${lead} started, empty, in ${facts(lead)[0]} on ${facts(lead)[1]}: filament chat --chat ${q} writes its first message.`);
+    assert.equal(app().memory.archive.metaOf(q, ["autoTitle"])?.autoTitle, true, "named by its first message, as a new chat is");
+    assert.equal(Number(app().memory.archive.newestTurnN(q)) || 0, 0, "no turn: its first message is the person's");
+    const said = await run(["threads", "new", lead, "--title", "Hand made", "--tell", "--json"]);
+    assert.equal(said.code, 0, said.text);
+    const done = JSON.parse(said.out.join("\n"));
+    const t = done.thread.id;
+    assert.deepEqual([done.ok, done.told, done.thread.title, threadsOf(lead).toSorted()], [true, true, "Hand made", [q, t].toSorted()]);
+    // Its first message carries whose thread it is, once.
+    assert.equal((await run(["chat", "--chat", t, "Begin here."])).code, 0);
+    assert.deepEqual(told("Begin here.", leadLine(lead, "By hand")), [1, 1]);
+    // Its lead hears of it with its next message, with --tell alone.
+    const made = `[Filament: the person started a thread of this chat, "Hand made" (${t}), in this chat's folder; its first message is theirs to write.`;
+    assert.equal((await run(["chat", "--chat", lead, "Next."])).code, 0);
+    assert.deepEqual(told("Next.", made), [1, 1]);
+    assert.deepEqual(told("Next.", `(${q})`), [0, 0], "the quiet one is not said");
+    // Threads go two levels deep: a thread of a thread starts none, by hand either.
+    const deep = await run(["threads", "new", t]);
+    assert.equal(deep.code, 0, deep.text);
+    const [d] = threadsOf(t);
+    const deeper = await run(["threads", "new", d]);
+    assert.notEqual(deeper.code, 0);
+    assert.match(deeper.text, /threads go 2 levels deep, and this chat is a thread at the deepest/);
+  });
+
+  // (fails before: yes — as above, for a coding agent: what is new in Filament reaches every agent it drives)
+  test("a coding agent's thread made by hand is told whose it is in its first prompt, and its lead of it with --tell", async () => {
+    const lead = String(app().sessions.create({ cwd: repo, model: "claude/haiku", title: "Coder hand", preset: "plain" }).id);
+    const said = await run(["threads", "new", lead, "--tell"]);
+    assert.equal(said.code, 0, said.text);
+    const [t] = threadsOf(lead);
+    /** The prompts the agent was sent that hold these words. @param {string} words @returns {string[]} */
+    const promptsWith = (words) => readFileSync(claudeLog, "utf8").trim().split("\n").map((l) => String(JSON.parse(l).prompt)).filter((x) => x.includes(words));
+    assert.equal((await run(["chat", "--chat", t, "Begin by hand."])).code, 0);
+    assert.equal(promptsWith("Begin by hand.").filter((x) => x.includes(leadLine(lead, "Coder hand"))).length, 1);
+    assert.equal((await run(["chat", "--chat", lead, "Lead word."])).code, 0);
+    assert.equal(promptsWith("Lead word.").filter((x) => x.includes(`started a thread of this chat (${t}), in this chat's folder`)).length, 1);
+  });
+
+  // (fails before: yes — the owner's of 12-19, "drag another threads into any other thread which will just make it a
+  // child of that thread": no chat became another's thread once made)
+  test("a chat made a thread of another is told whose with its next message", async () => {
+    const lead = chat("Drop target");
+    const other = chat("Dropped");
+    const done = await run(["chats", "attach", other, "--to", lead]);
+    assert.equal(done.code, 0, done.text);
+    assert.deepEqual(threadsOf(lead), [other]);
+    assert.equal((await run(["chat", "--chat", other, "Carry on there."])).code, 0);
+    assert.deepEqual(told("Carry on there.", leadLine(lead, "Drop target")), [1, 1]);
+  });
+
   // (fails before: yes — as above)
   test("the letters between a chat and its threads, each with whom and which way", async () => {
     const lead = chat("Writer");

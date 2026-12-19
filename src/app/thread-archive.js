@@ -10,7 +10,8 @@
 // A chat brought back, however it was, brings back with it the threads its Archive all archived with it
 // (`archivedWith`), each folder made again; a thread archived or brought back on its own stays as it is.
 // A folder Filament did not make for the thread — one it shares with its lead — is never put away. Detach (`detach`)
-// takes a thread from its lead: a chat of its own.
+// takes a thread from its lead: a chat of its own; Attach (`attach`) makes a chat the thread of another (the owner's
+// of 12-19: a chat dragged onto another in the left bar).
 //
 // A folder goes as the places' Remove takes a worktree away (places.js `removeWorktree`): moved aside, git's record of
 // it dropped by `git worktree remove`, then the folder deleted with each link inside taken as a link. git's own remove
@@ -22,6 +23,7 @@
 // records that places.js joins (worktree-records.js).
 import { existsSync } from "node:fs";
 import { normalizeCwd } from "../core/project-id.js";
+import { attachProblem, leadNotice } from "../core/threads.js";
 import { placeInfo } from "../adapters/git/inspect.js";
 import { heldBack, madeFrom, putBack, readWorktree, removeWorktree, worktreesOf } from "../adapters/git/places.js";
 
@@ -65,12 +67,20 @@ const refused = (status, message, extra) => Object.assign(new Error(message), { 
  */
 
 /**
+ * A chat made a thread of another: it, its new lead, and the lead it was a thread of before, null for none.
+ * @typedef {{ id: string, lead: string, from: string | null }} Relinked
+ */
+
+/**
  * @param {{
  *   archive: () => any,
  *   worktreeSets?: () => ReturnType<typeof import("./worktree-sets.js").createWorktreeSets>,
  *   cwdOf: (id: string) => string | null,
  *   setArchived: (id: string, on: boolean) => { errors: string[] },
  *   unlink: (id: string) => { id: string, lead: string } | null,
+ *   attach: (id: string, lead: string) => Relinked,
+ *   relinked?: (done: Relinked) => void,
+ *   tell?: (id: string, text: string) => void,
  *   chatsIn: (folders: string[]) => Map<string, { id: string, name: string, home: boolean }[]>,
  *   projects?: () => string[],
  *   atWork?: () => Set<string>,
@@ -81,7 +91,10 @@ const refused = (status, message, extra) => Object.assign(new Error(message), { 
  *   `archive`: memory's, read at each call (chats, their meta, the thread links); `cwdOf`: the folder a chat works in;
  *   `setArchived`: the chat put in the archive or brought back as the page's Archive writes it (memory's
  *   `patchSessionSettings`), which says so to the server, whose hook calls `archived` or `unarchived` here; `unlink`:
- *   the thread's link to its lead taken away (memory's `detachThread`); `chatsIn`: the chats not archived whose folder
+ *   the thread's link to its lead taken away (memory's `detachThread`); `attach`: a chat made a thread of another, its
+ *   link to the lead it had given way (memory's `attachThread`); `relinked`: a chat made a thread of another, by
+ *   `attach` or by its move to its new lead's project (sessions/project-move.js `lead`), for the server to say again
+ *   what each lead waits on; `tell`: a notice of Filament's to a chat's agent at its next turn; `chatsIn`: the chats not archived whose folder
  *   is in each folder, or whose agents wrote there (memory's); `projects`: the projects' folders; `atWork`: the chats at
  *   work now; `template` and `untemplate`: its project's template copied into its folder made again, and a copy still
  *   running into it ended (sessions/copies.js)
@@ -93,6 +106,12 @@ export function createThreadArchive(deps) {
   const titleOf = (id) => {
     const c = deps.archive().getChain(id);
     return String(c?.title || c?.preview || "");
+  };
+  /** @param {Relinked} done */
+  const relinked = (done) => {
+    ownAgain(done.id);
+    deps.relinked?.(done);
+    deps.tell?.(done.id, leadNotice({ id: done.lead, title: titleOf(done.lead) }));
   };
   /** @param {string} id */
   const archivedOf = (id) => !!deps.archive().metaOf(id, ["archived"])?.archived;
@@ -462,6 +481,36 @@ export function createThreadArchive(deps) {
       if (DETACH_PUTS_FOLDER_AWAY) await inTurn(chainId, () => putAway(chainId, () => true), null);
       return done;
     },
+    /**
+     * A chat made a thread of another (`lead`), as Detach's inverse: refused in words where it cannot be
+     * (core/threads.js `attachProblem`, with `cannot`), and where the two are in different projects (`move`, with its lead's
+     * `project`): it moves to that project with its lead named (sessions/project-move.js), which makes it the thread in
+     * the same step. Already its thread, nothing changes (`already`). Its folder stays where it works.
+     * @param {string} id @param {string} lead @returns {Relinked & { already?: true }}
+     */
+    attach(id, lead) {
+      const chainId = String(id || "");
+      const to = String(lead || "");
+      const a = deps.archive();
+      if (!a.hasChain(chainId) || !a.hasChain(to)) throw refused(404, "no such session");
+      if (a.threadsOf(chainId).from === to) return { id: chainId, lead: to, from: to, already: true };
+      const problem = attachProblem(a, chainId, to);
+      // `cannot`: told apart from a 409 of a chat another tab writes in, which a command line reads as busy.
+      if (problem) throw refused(409, `it cannot be made a thread of that chat: ${problem}`, { cannot: true });
+      const project = a.chainHead(to)?.project_id ?? null;
+      if (a.chainHead(chainId)?.project_id !== project)
+        throw refused(409, "it is in another project than its new lead: move it to that project with its lead named, which makes it the thread", { move: true, project });
+      const done = deps.attach(chainId, to);
+      log("info", `threads: ${chainId} made a thread of ${to}${done.from ? ` (a thread of ${done.from} before)` : ""}`);
+      relinked(done);
+      return done;
+    },
+    /**
+     * A chat made a thread of another, here or by its move to its lead's project: its own again where an Archive all of
+     * the lead it had archived it, what each lead waits on said again, and its agent told whose thread it is now and
+     * how to write it, at its next turn (core/threads.js `leadNotice`). @param {Relinked} done
+     */
+    relinked: (done) => relinked(done),
     /**
      * The server heard a chat archived, otherwise than by `archive`: archived on its own, no chat brings it back with
      * itself; its folder put away where it is a thread's. @param {string} id

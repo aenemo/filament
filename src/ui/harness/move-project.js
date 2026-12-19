@@ -1,5 +1,7 @@
 // @ts-check
-// One preview for the chat menu, dropping on a project and returning a chat to its previous folder.
+// One preview for the chat menu, dropping on a project and returning a chat to its previous folder. A chat dropped on
+// another chat's row becomes its thread (the owner's of 12-19): in one project at once (`attach`), from another by this
+// preview with the lead named, which moves it there and makes it the thread in one step.
 import { h } from "../lib/dom.js";
 import { api } from "./lib/api.js";
 import { ICONS } from "./lib/icons.js";
@@ -26,10 +28,13 @@ const count = (/** @type {number} */ n) => n === 1 ? "1 memory" : n + " memories
 
 /** @param {any} plan */
 function effects(plan) {
+  const lead = plan.lead ? [h("dt", {}, "Becomes"), h("dd", {}, "A thread of ", h("strong", {}, plan.lead.title || "untitled"),
+    plan.leaves ? ", no more of the chat it was a thread of" : "", ". No Undo: a thread moves with its lead.")] : [];
   const from = MODES.find((m) => m.id === plan.fromPermissions);
   const mode = MODES.find((m) => m.id === plan.permissions);
   const changes = from && mode && from !== mode;
   return h("dl", {},
+    ...lead,
     h("dt", {}, "Moves"), h("dd", {}, plan.items ? h("details", {},
       h("summary", {}, "This chat and " + count(plan.items)),
       ...plan.memories.map((/** @type {any} */ m) => h("p", {}, h("strong", {}, m.kind + " "), m.text))) : "Just this chat. No memories move."),
@@ -62,15 +67,24 @@ function exactReturn(plan, back) {
 /**
  * @param {{ allowed: () => boolean, session: (id: string) => any, spaces: () => Set<string>,
  *   menu: (s: any, anchor: HTMLElement) => void, pending: (id: string) => boolean,
- *   moved: (r: any, submitted: any) => void }} o
+ *   moved: (r: any, submitted: any) => void, threadable?: (s: any) => boolean,
+ *   leadProblem?: (s: any, lead: any) => string | null, attach?: (s: any, lead: any) => void }} o
+ *   `threadable`: whether a chat may be dragged onto another to become its thread; `leadProblem`: why it would not
+ *   become that one's, in the words its row says (lib/thread-drop.js `dropProblem`); `attach`: it dropped there.
  */
 export function createProjectMoves(o) {
   let arrival = { id: "", project: "", until: 0 };
   const returning = new Set();
-  /** @param {any} s */
-  const eligible = (s) => !!(o.allowed() && s?.native && s.project && s.project !== "none" && s.cwd &&
-    !s.archived && !s.threadOf && !s.threads && !s.continues && !s.fromAgents && !s.remoteThread &&
+  /** A local chat of this machine's that a move may take, its links aside. @param {any} s */
+  const local = (s) => !!(o.allowed() && s?.native && s.project && s.project !== "none" && s.cwd &&
+    !s.archived && !s.continues && !s.fromAgents && !s.remoteThread &&
     !s.there && !s.beside && (!s.kind || s.kind === "interactive" || s.kind === "fork"));
+  /** @param {any} s */
+  const eligible = (s) => local(s) && !s.threadOf && !s.threads;
+  /** With a lead named, a thread moves too, its link giving way; a chat with threads never. @param {any} s @param {any} [lead] */
+  const eligibleFor = (s, lead) => (lead ? local(s) && !s.threads : eligible(s));
+  /** Whether a row is dragged: to a project, or onto a chat. @param {any} s */
+  const draggable = (s) => eligible(s) || (o.allowed() && !!o.threadable?.(s));
 
   /** @param {any} result @param {any} submitted @param {any} plan */
   function finish(result, submitted, plan) {
@@ -79,7 +93,8 @@ export function createProjectMoves(o) {
     const live = o.session(result.id);
     if (live && live.project !== result.to) return toast(changed, "err");
     const what = result.items ? count(result.items) + " went with it." : "No memories moved.";
-    toast(`${result.undo ? "Moved" : "Moved back"} to ${result.name}. ${what} Files stayed in ${plan.fromCwd}.`, "", result.undo ? {
+    const how = result.relinked ? `Moved to ${result.name} and made a thread of ${plan.lead?.title || "its lead"}` : `${result.undo ? "Moved" : "Moved back"} to ${result.name}`;
+    toast(`${how}. ${what} Files stayed in ${plan.fromCwd}.`, "", result.undo ? {
       action: { label: "Undo", onClick: () => void undoNow(plan, result.undo) },
     } : {});
   }
@@ -110,12 +125,15 @@ export function createProjectMoves(o) {
     }
   }
 
-  /** @param {any} s @param {string | undefined} [target] @param {string} [undo] @param {any} [review] */
-  function open(s, target, undo, review) {
+  /**
+   * @param {any} s @param {string | undefined} [target] @param {string} [undo] @param {any} [review]
+   * @param {any} [lead]  the chat it becomes a thread of, in `target`, its project
+   */
+  function open(s, target, undo, review, lead) {
     const id = String(s.id);
     const here = () => {
       const live = o.session(id);
-      return eligible(live) && live.project === s.project && live.cwd === s.cwd && (!undo || live.projectMove === undo);
+      return eligibleFor(live, lead) && live.project === s.project && live.cwd === s.cwd && (!undo || live.projectMove === undo);
     };
     if (!here()) return toast(changed, "err");
     const choices = moveChoices(s, o.spaces());
@@ -125,21 +143,21 @@ export function createProjectMoves(o) {
       ...choices.map((p) => h("option", { value: p.id, label: p.cwd ? p.name + " · " + p.cwd : p.name }, p.name)));
     select.value = target ?? "*";
     const details = h("div", { class: "move-details", "aria-live": "polite" });
-    const body = h("div", { class: "move-body" }, undo ? null : select, details);
+    const body = h("div", { class: "move-body" }, undo || lead ? null : select, details);
     let saving = false, request = 0;
     /** @type {any} */
     let ready = null;
     const sheet = dialog({
-      title: undo ? "Undo move" : "Move to project", body, cls: "move-project",
+      title: undo ? "Undo move" : lead ? "Move and make a thread" : "Move to project", body, cls: "move-project",
       description: s.title || s.preview || "Untitled chat", glyph: h("span", { class: "move-glyph", html: ICONS.folder }),
       guard: () => !saving, onClose: () => { request++; },
       actions: [
         { label: "Cancel", variant: "outline", onClick: () => sheet.close() },
-        { label: undo ? "Undo move" : "Move chat", onClick: () => void apply() },
+        { label: undo ? "Undo move" : lead ? "Move and make a thread" : "Move chat", onClick: () => void apply() },
       ],
     });
     const confirm = /** @type {HTMLButtonElement} */ (sheet.el.querySelector(".zc-dialog-foot")?.lastElementChild);
-    if (!undo) select.focus();
+    if (!undo && !lead) select.focus();
     const problem = (/** @type {any} */ e) => {
       ready = null;
       confirm.disabled = true;
@@ -158,12 +176,12 @@ export function createProjectMoves(o) {
       const choice = choices.find((p) => p.id === select.value);
       if (!undo && !choice) return problem("Add another project first.");
       if (o.pending(id)) return problem(pending);
-      const input = undo ? { undo } : choice?.outside ? { outside: true } : { to: choice?.id };
+      const input = undo ? { undo } : choice?.outside ? { outside: true } : { to: choice?.id, ...(lead ? { lead: String(lead.id) } : {}) };
       details.replaceChildren(h("p", {}, "Checking the working folder…"));
       try {
         const plan = initial ?? await post(id, { ...input, preview: true });
         if (asked !== request) return;
-        if (!here() || plan.id !== id || plan.from !== s.project || (undo ? plan.undo !== undo : choice?.id && plan.to !== choice.id))
+        if (!here() || plan.id !== id || plan.from !== s.project || (undo ? plan.undo !== undo : choice?.id && plan.to !== choice.id) || (lead && plan.lead?.id !== String(lead.id)))
           return problem(changed);
         details.replaceChildren(effects(plan));
         ready = { plan, body: undo ? input : { ...input, version: plan.version } };
@@ -209,16 +227,27 @@ export function createProjectMoves(o) {
   // Only a drag that started on a local chat in this bar may claim a drop. No file or chat text is put on the drag.
   const type = "application/x-filament-chat-move";
   const strip = h("div", { class: "project-drops hidden" });
-  /** @type {{ source: any, ids: Set<string> } | null} */
+  /** @type {{ source: any, ids: Set<string>, thread: boolean } | null} */
   let drag = null;
   /** @type {HTMLElement | null} */
   let lit = null;
-  /** @param {HTMLElement | null} el */
-  function highlight(el) {
-    if (lit === el) return;
-    lit?.classList.remove("move-over");
-    lit = el;
-    el?.classList.add("move-over");
+  /**
+   * The place under the drag marked: a project's drop lit, or a chat's row with whether the chat dragged becomes its
+   * thread there (`data-drop`) and, where not, why (`data-drop-why`, which its row shows).
+   * @param {HTMLElement | null} el @param {string | null} [why]
+   */
+  function highlight(el, why = null) {
+    if (lit !== el) {
+      lit?.classList.remove("move-over");
+      lit?.removeAttribute("data-drop");
+      lit?.removeAttribute("data-drop-why");
+      lit = el;
+    }
+    if (!el) return;
+    if (el.hasAttribute("data-move-to")) return void el.classList.add("move-over");
+    el.setAttribute("data-drop", why ? "no" : "ok");
+    if (why) el.setAttribute("data-drop-why", why);
+    else el.removeAttribute("data-drop-why");
   }
   function end() {
     if (!drag) return;
@@ -231,22 +260,39 @@ export function createProjectMoves(o) {
   /** @param {DragEvent} e */
   function over(e) {
     if (!drag || !e.dataTransfer?.types.includes(type)) return;
-    const el = /** @type {HTMLElement} */ (e.target)?.closest?.("[data-move-to]");
+    const target = /** @type {HTMLElement} */ (e.target);
+    const el = target?.closest?.("[data-move-to]");
     const to = el?.getAttribute("data-move-to");
-    if (to == null || (to !== "*" && !drag.ids.has(to))) return highlight(null);
+    if (to != null && (to === "*" || drag.ids.has(to))) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      highlight(/** @type {HTMLElement} */ (el));
+      if (e.type === "drop") {
+        const source = drag.source;
+        end();
+        open(source, to === "*" ? undefined : to);
+      }
+      return;
+    }
+    // A chat's row: the chat dragged becomes its thread, or the row says why not.
+    const row = drag.thread && to == null ? /** @type {HTMLElement | null} */ (target?.closest?.("[data-chain]")) : null;
+    const lead = row ? o.session(String(row.getAttribute("data-chain"))) : null;
+    if (!row || !lead || String(lead.id) === String(drag.source.id)) return highlight(null);
+    const why = o.leadProblem?.(drag.source, lead) ?? null;
+    highlight(row, why);
+    if (why) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = "move";
-    highlight(/** @type {HTMLElement} */ (el));
     if (e.type === "drop") {
       const source = drag.source;
       end();
-      open(source, to === "*" ? undefined : to);
+      o.attach?.(source, lead);
     }
   }
   /** @param {string} id */
   function row(id) {
     const session = o.session(id);
-    if (!eligible(session)) return null;
+    if (!draggable(session)) return null;
     return {
       attrs: {
         draggable: "true",
@@ -254,21 +300,23 @@ export function createProjectMoves(o) {
         ondragstart: (/** @type {DragEvent} */ e) => {
           end();
           const s = o.session(id);
-          if (!eligible(s) || !e.dataTransfer) return e.preventDefault();
-          const choices = moveChoices(s, o.spaces());
-          if (!choices.length) return e.preventDefault();
+          if (!draggable(s) || !e.dataTransfer) return e.preventDefault();
+          const choices = eligible(s) ? moveChoices(s, o.spaces()) : [];
+          const thread = o.allowed() && !!o.threadable?.(s);
+          if (!choices.length && !thread) return e.preventDefault();
           e.dataTransfer.setData(type, "move");
           e.dataTransfer.effectAllowed = "move";
-          drag = { source: s, ids: new Set(choices.map((p) => p.id)) };
+          drag = { source: s, ids: new Set(choices.map((p) => p.id)), thread };
           for (const event of ["dragend", "drop", "pointerdown", "blur"]) addEventListener(event, end);
           const outside = choices.find((p) => p.outside);
           if (choices.some((p) => !p.outside)) strip.append(h("div", { "data-move-to": "*" }, "Choose project…"));
           if (outside) strip.append(h("div", { "data-move-to": outside.id }, "No Project"));
-          strip.classList.remove("hidden");
+          if (choices.length) strip.classList.remove("hidden");
         },
         ondragend: end,
       },
-      button: h("button", {
+      // The menu's own button, where the row moved to a project before a drop could make it a thread.
+      button: eligible(session) ? h("button", {
         type: "button", class: "ghost icon chat-more", "aria-label": "Chat actions", "aria-haspopup": "menu", html: ICONS.ellipsis,
         onkeydown: (/** @type {KeyboardEvent} */ e) => e.stopPropagation(),
         onclick: (/** @type {MouseEvent} */ e) => {
@@ -276,7 +324,7 @@ export function createProjectMoves(o) {
           const s = o.session(id);
           if (s) o.menu(s, /** @type {HTMLElement} */ (e.currentTarget));
         },
-      }),
+      }) : null,
     };
   }
   /** @param {string} ref */
@@ -293,5 +341,10 @@ export function createProjectMoves(o) {
     open(s, target.id);
   }
 
-  return { row, items, eligible, review, strip, over, leave: () => highlight(null) };
+  /**
+   * A chat dropped on a chat of another project: this preview, the lead named, moves it there and makes it the thread.
+   * @param {any} s @param {any} lead
+   */
+  const moveUnder = (s, lead) => open(s, String(lead.project), undefined, undefined, lead);
+  return { row, items, eligible, draggable, review, strip, over, moveUnder, leave: () => highlight(null) };
 }

@@ -49,7 +49,7 @@ import { listVersions } from "../../core/list-since.js";
 import { driverOf } from "./browser.js";
 import { fullControl, grantEnds, machineIdOf } from "../../services/devices.js";
 import { cleanName } from "../../services/machine.js";
-import { THREAD_LIMITS } from "../../core/threads.js";
+import { THREAD_LIMITS, leadNotice, madeNotice } from "../../core/threads.js";
 import { folderKeyOf, inFolder } from "../../services/copies.js";
 import { AGENTS_PAGE } from "../../core/folded-cards.js";
 import { heldRuns, stopRuns } from "../../app/sessions/turn-stop.js";
@@ -1859,6 +1859,45 @@ export function sessionRoutes(a) {
       "POST",
       "/sessions/:id/detach",
       guard(writes(async (r) => sendJson(r.res, 200, await threadArchiveOf().detach(r.params.id)))),
+    ],
+    [
+      // A chat made a thread of another (the owner's of 12-19: a chat dragged onto another in the left bar), as Detach's
+      // inverse (app/thread-archive.js `attach`): refused in words where it cannot be; one in another project with
+      // `move` and its lead's `project`, for the move that names the lead (/memory/sessions/:id/move, `lead`).
+      "POST",
+      "/sessions/:id/attach",
+      guard(writes(async (r) => {
+        const b = await r.json();
+        if (!b || typeof b !== "object" || typeof b.lead !== "string" || !b.lead.trim()) return sendJson(r.res, 400, { error: "a JSON object is required: { lead }" });
+        return sendJson(r.res, 200, threadArchiveOf().attach(r.params.id, b.lead.trim()));
+      })),
+    ],
+    [
+      // A thread the person starts of the chat themselves (the owner's of 12-19, its menu › New child thread…): empty, in
+      // its lead's own folder, its first message theirs (app/threads.js `child`). The thread is told whose it is with
+      // that message; with `tell`, the chat's agent is told of it too, with its next one, its id to write it.
+      "POST",
+      "/sessions/:id/child",
+      guard(writes(async (r) => {
+        const b = await r.json();
+        if (!b || typeof b !== "object" || (b.title != null && typeof b.title !== "string") || (b.tell != null && typeof b.tell !== "boolean"))
+          return sendJson(r.res, 400, { error: "a JSON object is required: { title?, tell? }" });
+        if (!a.threadTool?.child) return sendJson(r.res, 503, { error: "threads are not wired in this Filament" });
+        if (memory.archive && !memory.archive.hasChain(r.params.id)) return sendJson(r.res, 404, { error: "no such session" });
+        const t = await a.threadTool.child(r.params.id, { title: b.title });
+        const lead = memory.archive?.getChain?.(r.params.id);
+        /** A notice of Filament's to a chat's agent; the thread stands whether or not it could be kept. @param {string} id @param {string} text */
+        const tell = (id, text) => {
+          try {
+            subagents?.notice(id, { text, description: "a thread the person started" });
+          } catch (/** @type {any} */ e) {
+            log("warn", `threads: chat ${id}'s agent was not told of the thread ${t.id} the person started: ${e?.message || e}`);
+          }
+        };
+        tell(t.id, leadNotice({ id: r.params.id, title: String(lead?.title || lead?.preview || "") }));
+        if (b.tell === true) tell(r.params.id, madeNotice(t));
+        return sendJson(r.res, 200, { ok: true, thread: t, told: b.tell === true });
+      })),
     ],
     [
       // The person's Bring back for a thread on another machine (app/remote-threads.js `bringBack`): what it changed in

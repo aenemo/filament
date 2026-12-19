@@ -111,7 +111,7 @@ test("all five tools fit with parameter help, including the paired machine field
 const rules = {
   agent: [/stop: true/, /overlap/, /send_back/, /100 MB/, /3.75 MB/, /twice/, /list_models/, /saved_agent/, /commit/, /sync/, /under its name/],
   tasks: [/200,000/, /10 MB/, /acceptance/, /reopen/, /parallel/, /checkpoint/, /under/, /found_by/, /side_by_side/, /names what can run together/],
-  thread: [/last commit/, /uncommitted/, /folder/, /notify/, /5 per/, /2 levels/, /first copy/, /standard agent/, /this chat's mode/, /this chat's model/],
+  thread: [/last commit/, /uncommitted/, /folder/, /notify/, /you can track/, /2 levels/, /first copy/, /standard agent/, /this chat's mode/, /this chat's model/],
   browser: [/ref/, /snapshot/, /20 steps/, /read-only/i, /1280/, /390/, /sign-ins/, /secret/, /scaled/, /resizes/],
 };
 
