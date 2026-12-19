@@ -866,8 +866,8 @@ export function sessionRoutes(a) {
       "/sessions/:id/goal",
       guard((r) => {
         if (!memory.archive) throw new Error(`no archive: ${memory.archiveWhy()}`);
-        const meta = memory.archive.metaOf(String(r.params.id), ["goal", "pinned"]);
-        return meta ? sendJson(r.res, 200, { goal: goalOf(meta.goal), pinned: !!meta.pinned }) : sendJson(r.res, 404, { error: "no such session" });
+        const meta = memory.archive.metaOf(String(r.params.id), ["goal", "pinned", "archived"]);
+        return meta ? sendJson(r.res, 200, { goal: goalOf(meta.goal), pinned: !!meta.pinned, archived: !!meta.archived }) : sendJson(r.res, 404, { error: "no such session" });
       }),
     ],
     // Who runs a turn in the session now, as its transcript says it (`live`), its turns unread: what a page asks again

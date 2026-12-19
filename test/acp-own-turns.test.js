@@ -469,9 +469,10 @@ describe("a coding agent's own turns (HarnessV3-ACP AC3-9)", () => {
     const mark = prompts().length;
     await on("back to you", "claude/haiku");
     const back = String(prompts().slice(mark).at(-1)?.text || "");
-    // Plain is another login of the same fake agent: carried as any switch is (the owner's of 12-19), its turn Folded and
-    // the files it read handed over after the message.
-    assert.match(back, /^Meanwhile, this conversation continued with another assistant[\s\S]*### User\nover to you[\s\S]*Latest user message:\n\nback to you\n\n\[Filament handed these over as this chat moved to you from Plain: the files the work used most recently/);
+    // Plain is another login of the same fake agent, and Claude's own session is up: what it missed is within the instant
+    // line, so it goes on in it, handed that turn Whole (the owner's of 12-19) — its tool call and its reply as they were,
+    // the files it read among them, none handed over after the message.
+    assert.match(back, /^Meanwhile, this conversation continued with another assistant[\s\S]*### User\nover to you\n\n### Assistant\n\[called tool read with \{"input":"README\.md"\}\][\s\S]*Latest user message:\n\nback to you$/);
     assert.ok(!back.includes("and check the docs") && !back.includes("A background task ended"), back);
   });
 

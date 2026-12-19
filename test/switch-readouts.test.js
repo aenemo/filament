@@ -83,51 +83,51 @@ describe("what the pickers say while a turn runs", () => {
   const sw = (/** @type {any} */ pending) => /** @type {any} */ ({ on: ON, pending, move: null });
 
   test("nothing running, or nothing said of what it runs on: no line", () => {
-    assert.equal(switchRunsLine({ runs: null, agent: false, sw: null }), null);
-    assert.equal(switchRunsLine({ runs: "", agent: false, sw: { on: null, pending: null, move: null } }), null);
+    assert.equal(switchRunsLine({ runs: null, sw: null }), null);
+    assert.equal(switchRunsLine({ runs: "", sw: { on: null, pending: null, move: null } }), null);
   });
 
-  // (fails before: yes — a coding agent's turn was said to take a change of its model or effort at its next turn alone,
-  // whatever its engine: Codex, Claude Code and Cursor's CLI follow one at the turn's next step)
-  test("no change made: how one would reach the turn, on the loop and on a coding agent as its switch says it follows", () => {
-    const step = "This turn runs on Claude Sonnet 5.5. A change you pick here can reach it at its next step or wait for its next turn: the card over the box asks.";
-    const later = "This turn runs on Claude Sonnet 5.5. A change of its model or effort reaches its next turn; a move to another engine can end it at its next step.";
-    assert.equal(switchRunsLine({ runs: "claude-opus-5-5", agent: false, sw: null }), "This turn runs on Claude Opus 5.5. A change you pick here can reach it at its next step or wait for its next turn: the card over the box asks.");
+  // (fails before: yes — the owner's of 12-19, "no need to show this line": with no change made the pickers said what
+  // the turn runs on and how a change would reach it, the card over the box asking once one is)
+  test("no change made: no line, on the loop and on a coding agent", () => {
+    assert.equal(switchRunsLine({ runs: "claude-opus-5-5", sw: null }), null);
     const agentOn = /** @type {any} */ ({ upstream: "cc", agent: true, agentKey: "cc", base: "claude-sonnet-5-5", effort: null, fast: false, flex: false, name: "cc/claude-sonnet-5-5" });
-    assert.equal(switchRunsLine({ runs: "claude-sonnet-5-5", agent: true, sw: { on: agentOn, takes: ["model", "effort"], pending: null, move: null } }), step, "an agent that follows its own model and effort inside the turn");
-    assert.equal(switchRunsLine({ runs: "claude-sonnet-5-5", agent: true, sw: { on: agentOn, takes: [], pending: null, move: null } }), later, "one that follows none");
-    assert.equal(switchRunsLine({ runs: "claude-sonnet-5-5", agent: true, sw: null }), step, "nothing heard yet of what its engine follows: the card says it once a change is made");
-    assert.equal(switchRunsLine({ runs: null, agent: false, sw: sw(null) }), `This turn runs on ${prettyModel(ON.name)}. A change you pick here can reach it at its next step or wait for its next turn: the card over the box asks.`, "the server's word where the run said none");
+    assert.equal(switchRunsLine({ runs: "claude-sonnet-5-5", sw: { on: agentOn, takes: ["model", "effort"], pending: null, move: null } }), null);
+    assert.equal(switchRunsLine({ runs: "claude-sonnet-5-5", sw: { on: agentOn, takes: [], pending: null, move: null } }), null);
+    assert.equal(switchRunsLine({ runs: null, sw: sw(null) }), null);
   });
 
+  // (fails before: yes — the Product review of 12-14: "this turn goes on on Claude Opus 5.5 to its end")
   test("a change made: at the next step once chosen, else from the next turn, the card's step offered while unanswered", () => {
     const runs = "claude-opus-5-5";
-    assert.equal(switchRunsLine({ runs, agent: false, sw: sw(EFFORT) }), "You changed the effort from High to Low: this turn goes on on Claude Opus 5.5 to its end, and the next runs on it. Choose its next step on the card over the box to switch sooner.");
-    assert.equal(switchRunsLine({ runs, agent: false, sw: sw({ ...EFFORT, follows: true }) }), "You changed the effort from High to Low: this turn takes it at its next step.");
-    assert.equal(switchRunsLine({ runs, agent: false, sw: sw({ ...EFFORT, follows: false }) }), "You changed the effort from High to Low: this turn goes on on Claude Opus 5.5 to its end, and the next runs on it.");
-    for (const why of [{ stays: "cc-a takes a change of its model or effort at its next turn" }, { cannot: "its provider refused" }, { problem: "no route takes it" }])
-      assert.equal(switchRunsLine({ runs, agent: false, sw: sw({ ...EFFORT, follows: true, ...why }) }), "You changed the effort from High to Low: this turn goes on on Claude Opus 5.5 to its end, and the next runs on it.", `none at its step: ${Object.keys(why)[0]}`);
+    assert.equal(switchRunsLine({ runs, sw: sw(EFFORT) }), "You changed the effort from High to Low: this turn finishes on Claude Opus 5.5, and the next turn takes the change. Choose its next step on the card over the box to switch sooner.");
+    assert.equal(switchRunsLine({ runs, sw: sw({ ...EFFORT, follows: true }) }), "You changed the effort from High to Low: this turn takes it at its next step.");
+    assert.equal(switchRunsLine({ runs, sw: sw({ ...EFFORT, follows: false }) }), "You changed the effort from High to Low: this turn finishes on Claude Opus 5.5, and the next turn takes the change.");
+    for (const why of [{ stays: "cc-a takes a change of its model or effort at its next turn" }, { cannot: "its provider refused" }, { problem: "no route takes it" }]) {
+      assert.equal(switchRunsLine({ runs, sw: sw({ ...EFFORT, follows: true, ...why }) }), "You changed the effort from High to Low: this turn finishes on Claude Opus 5.5, and the next turn takes the change.", `none at its step: ${JSON.stringify(why)}`);
+      assert.equal(switchRunsLine({ runs, sw: sw({ ...EFFORT, ...why }) }), "You changed the effort from High to Low: this turn finishes on Claude Opus 5.5, and the next turn takes the change.", `unanswered, none at its step to offer: ${JSON.stringify(why)}`);
+    }
   });
 
   test("a move to another engine: the turn ends at its next step once chosen, else runs to its end", () => {
     const runs = "claude-opus-5-5";
-    assert.equal(switchRunsLine({ runs, agent: false, sw: sw({ ...ENGINE, follows: true }) }), "You changed the model from Claude Opus 5.5 to Claude Sonnet 5.5: this turn ends at its next step, and the next starts there.");
-    assert.equal(switchRunsLine({ runs, agent: false, sw: sw(ENGINE) }), "You changed the model from Claude Opus 5.5 to Claude Sonnet 5.5: this turn goes on on Claude Opus 5.5 to its end, and the next runs on it. Choose its next step on the card over the box to move sooner.");
+    assert.equal(switchRunsLine({ runs, sw: sw({ ...ENGINE, follows: true }) }), "You changed the model from Claude Opus 5.5 to Claude Sonnet 5.5: this turn ends at its next step, and the next starts there.");
+    assert.equal(switchRunsLine({ runs, sw: sw(ENGINE) }), "You changed the model from Claude Opus 5.5 to Claude Sonnet 5.5: this turn finishes on Claude Opus 5.5, and the next turn takes the change. Choose its next step on the card over the box to move sooner.");
   });
 
   test("the model chip and the tuning chip carry the line on their titles, the chips' faces the setting's", () => {
     const model = createModelSelect({});
     model.set("claude-opus-5-5");
     const plain = model.el.title;
-    model.setRunning("This turn runs on Claude Opus 5.5.");
-    assert.equal(model.el.title, `${plain}\nThis turn runs on Claude Opus 5.5.`);
+    model.setRunning("You changed the effort from High to Low: this turn takes it at its next step.");
+    assert.equal(model.el.title, `${plain}\nYou changed the effort from High to Low: this turn takes it at its next step.`);
     model.setRunning(null);
     assert.equal(model.el.title, plain);
     const tune = createEffortControl({});
     const btn = /** @type {any} */ (tune.el).querySelector(".effort-btn");
     const was = btn.title;
-    tune.setRunning("This turn runs on Claude Opus 5.5.");
-    assert.equal(btn.title, `${was}\nThis turn runs on Claude Opus 5.5.`);
+    tune.setRunning("You changed the effort from High to Low: this turn takes it at its next step.");
+    assert.equal(btn.title, `${was}\nYou changed the effort from High to Low: this turn takes it at its next step.`);
     tune.setRunning(null);
     assert.equal(btn.title, was);
   });
@@ -175,9 +175,9 @@ describe("the composer's figures follow the running turn", () => {
   test("the line reaches both pickers", () => {
     const { c, host } = box();
     c.setModel("brain-model");
-    c.setRunsLine("This turn runs on Brain Model.");
-    assert.match(host.querySelector(".model-chip").title, /\nThis turn runs on Brain Model\.$/);
-    assert.match(host.querySelector(".effort-btn").title, /\nThis turn runs on Brain Model\.$/);
+    c.setRunsLine("You changed the effort from High to Low: this turn takes it at its next step.");
+    assert.match(host.querySelector(".model-chip").title, /\nYou changed the effort from High to Low: this turn takes it at its next step\.$/);
+    assert.match(host.querySelector(".effort-btn").title, /\nYou changed the effort from High to Low: this turn takes it at its next step\.$/);
     c.setRunsLine(null);
     assert.doesNotMatch(host.querySelector(".model-chip").title, /This turn runs/);
   });
@@ -241,8 +241,8 @@ describe("the page: what a running turn runs on, as its run says it", () => {
     const painted = seen.lines.length;
     app.meterHears(c1, live, { type: "switched", round: 5, kind: "model", changed: ["model"], model: "other-model", words: "the model from brain-model to other-model" });
     assert.equal(app.runningModelOf(c1), "other-model");
-    assert.equal(seen.lines.length, painted + 1, "the switch it took is said on the pickers at once");
-    assert.equal(seen.lines.at(-1), `This turn runs on ${prettyModel("other-model")}. A change you pick here can reach it at its next step or wait for its next turn: the card over the box asks.`);
+    assert.equal(seen.lines.length, painted + 1, "the pickers' line drawn again at once");
+    assert.equal(seen.lines.at(-1), null, "no change waits: none");
     app.meterHears(c1, live, { type: "window", window: 100_000, source: "operator", usable: 85_000 });
     assert.deepEqual(seen.windows.at(-1), { window: 100_000, source: "operator", usable: 85_000 });
     // Another chat's run: kept on its turn, said once it is shown.
@@ -271,7 +271,7 @@ describe("the page: what a running turn runs on, as its run says it", () => {
     const c1 = chat("c1", { live: { runKind: "coding-agent", model: "claude-opus-4-1-20250805", upstream: "cc-a", agent: "Claude Code" } });
     assert.equal(app.runningModelOf(c1), "cc-a/opus", "the shown chat's setting, as the composer has it");
     app.paintRunsLine(c1);
-    assert.equal(seen.lines.at(-1), `This turn runs on ${prettyModel("cc-a/opus")}. A change you pick here can reach it at its next step or wait for its next turn: the card over the box asks.`);
+    assert.equal(seen.lines.at(-1), null, "no change waits: none");
     c1.switching = { on: { name: "cc-a/sonnet" }, pending: null, move: null };
     assert.equal(app.runningModelOf(c1), "cc-a/sonnet", "a change made since: what the server says it runs on");
     const c2 = chat("c2", { model: "cc-a/haiku", live: { runKind: "coding-agent", model: "claude-haiku-4-5", upstream: "cc-a" } });
@@ -319,9 +319,9 @@ describe("the page: what a running turn runs on, as its run says it", () => {
     const c1 = chat("c1", { live: { runKind: "coding-agent", model: "gpt-6", upstream: "cx", agent: "Codex" } });
     const on = { upstream: "cx", agent: true, agentKey: "codex", base: "gpt-6", effort: null, fast: false, flex: false, window: null, name: "cx/gpt-6" };
     app.switchHeard(c1, { type: "switch", on, takes: ["model", "effort"], pending: null, moving: null });
-    assert.equal(seen.lines.at(-1), `This turn runs on ${prettyModel("cx/gpt-6")}. A change you pick here can reach it at its next step or wait for its next turn: the card over the box asks.`);
+    assert.deepEqual([c1.switching.takes, seen.lines.at(-1)], [["model", "effort"], null]);
     app.switchHeard(c1, { type: "switch", on: { ...on, upstream: "gk", agentKey: "grok", name: "gk/grok-4" }, takes: [], pending: null, moving: null });
-    assert.equal(seen.lines.at(-1), `This turn runs on ${prettyModel("gk/grok-4")}. A change of its model or effort reaches its next turn; a move to another engine can end it at its next step.`);
+    assert.deepEqual([c1.switching.takes, seen.lines.at(-1)], [[], null]);
     app.switchHeard(c1, { type: "switch", ended: true, on: null, pending: null, moving: null });
     assert.equal(c1.switching.takes, null, "its end: what the next turn's engine follows is its own to say");
   });
@@ -334,7 +334,7 @@ describe("the page: what a running turn runs on, as its run says it", () => {
     c1.live = { runKind: "agent-turn", model: "claude-opus-5-5" };
     c1.switching = { on: ON, pending: EFFORT, move: null };
     app.runMoved();
-    assert.match(String(seen.lines.at(-1)), /^You changed the effort from High to Low: this turn goes on on Claude Opus 5\.5 to its end/);
+    assert.match(String(seen.lines.at(-1)), /^You changed the effort from High to Low: this turn finishes on Claude Opus 5\.5, and the next turn takes the change/);
     c1.live = { runKind: null };
     app.paintRunsLine(c1);
     assert.equal(seen.lines.at(-1), null, "its run not known yet");
@@ -352,7 +352,7 @@ describe("the page: what a running turn runs on, as its run says it", () => {
     assert.deepEqual(seen.refreshed, []);
     app.switchHeard(c1, { type: "switch", switched: { id: 3, kind: "effort", name: EFFORT.name }, on: { ...ON, effort: "low" }, pending: null, moving: null });
     assert.deepEqual(seen.refreshed, ["c1"]);
-    assert.match(String(seen.lines.at(-1)), /^This turn runs on Claude Opus 5\.5\./);
+    assert.equal(seen.lines.at(-1), null, "the change taken: none waits");
     const c2 = chat("c2", { live: { runKind: "agent-turn", model: "brain-model" } });
     const lines = seen.lines.length;
     app.switchHeard(c2, { type: "switch", switched: { id: 1, kind: "effort", name: "brain-model-low" }, on: ON, pending: null, moving: null });

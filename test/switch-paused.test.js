@@ -51,7 +51,7 @@ const setModel = async (app, id, model) => {
   const r = await app.api(`/api/sessions/${encodeURIComponent(id)}/settings`, { method: "PATCH", body: { patch: { model } } });
   assert.equal(r.status, 200, await r.clone().text());
 };
-const LEFT = "agent: 1 thinking block of brain-model's left out: the turn paused on it and goes on on other-model, which cannot read it";
+const LEFT = "agent: 1 thinking block of brain-model's left out: the turn paused on it and goes on with other-model, which cannot read it";
 
 describe("a paused turn answered after the chat's model was switched", () => {
   /** @type {Awaited<ReturnType<typeof fakeUpstream>>} */
@@ -151,7 +151,7 @@ test("after a restart, from the archived pause, to another model through the sam
     const rounds = up.received.filter((c) => c.kind === "anthropic" && (c.body.tools || []).length).map((c) => c.body);
     assert.deepEqual(rounds.map((b) => b.model), ["brain-two"]);
     assert.deepEqual(thoughts(rounds[0]), []);
-    assert.ok((rec.changes || []).includes("agent: 1 thinking block of brain-model's left out: the turn paused on it and goes on on brain-two, which cannot read it"), (rec.changes || []).join("\n"));
+    assert.ok((rec.changes || []).includes("agent: 1 thinking block of brain-model's left out: the turn paused on it and goes on with brain-two, which cannot read it"), (rec.changes || []).join("\n"));
   } finally {
     if (!firstStopped) await first.stop();
     await second?.stop();

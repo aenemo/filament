@@ -7027,7 +7027,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * may follow, with the person's answer; the move to another engine the turn ends at this step for, from the step its
    * engine said so (`moving`), with what it carries; the parts of a change of its own model or effort its engine follows
    * inside the turn (`takes`: a coding agent's, none where it follows none, `takesOf`), null where it follows every change
-   * (Filament's loop), which the pickers' line says before any change is made (ui interaction.js `switchRunsLine`); a
+   * (Filament's loop), which the card over the box weighs a change by (ui interaction.js `switchNowCard`); a
  * move says the side model picked for its side summary (`sideModel`) and whether it goes into Filament's loop (`loop`,
  * where its `fold` is the copy folded first, not a form a coding agent's session carries). A
    * change says the settings it moves (`set`, each by its path with its new value), which a command that set one of them

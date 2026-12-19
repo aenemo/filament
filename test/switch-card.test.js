@@ -124,6 +124,7 @@ describe("the card over the running turn", () => {
     assert.deepEqual(wordsOf(el), ["Switch now, or from the next turn?", "You changed the effort from High to Low while this turn runs on Claude Opus 5.5."]);
     assert.deepEqual(rowsOf(el), [["At its next step", "true", null, "Recommended"], ["From its next turn", "false", null, ""]]);
     assert.deepEqual(actsOf(el), ["Switch at its next step"]);
+    assert.equal(actOf(el, "Switch at its next step").title, "The turn takes the change at its next step");
     assert.equal(el.querySelector(".ix-switch-waits").textContent, "Its next step comes once the call running now ends. If the turn finishes first, a message held for the switch starts the next turn. Without one, your next message runs on the change.");
     await tick();
     assert.deepEqual(el.querySelectorAll(".ix-ask-fact").map((/** @type {any} */ f) => f.textContent), ["This turn holds ≈84K", "Claude Opus 5.5: its line at 170K of 200K"]);

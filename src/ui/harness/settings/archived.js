@@ -7,7 +7,7 @@ import { api, readEvery } from "../lib/api.js";
 import { routeFor } from "../lib/router.js";
 import { button } from "../lib/ui.js";
 import { sessionAge } from "../lib/labels.js";
-import { threadsBackWords } from "../lib/thread-archive.js";
+import { unarchivedWords } from "../lib/thread-archive.js";
 import { WORDS } from "../lib/words.js";
 
 /** What the page says with nothing archived. */
@@ -64,11 +64,8 @@ export function renderArchived(body, cb = {}, io = {}) {
         label: "Unarchive", variant: "outline", size: "sm",
         // A chat brought back brings back the threads its Archive all archived with it (`threadsBack`), said by name, and
         // each folder git did not make again (`foldersNotMade`).
-        onClick: () => bringBack(() => call(`/sessions/${encodeURIComponent(s.id)}/settings`, { method: "PATCH", body: { patch: { display: { archived: false } } } }), (r) => {
-          const n = Array.isArray(r?.threadsBack) ? r.threadsBack.length : 0;
-          const back = threadsBackWords(s.title || s.preview || "untitled", n, Array.isArray(r?.foldersNotMade) ? r.foldersNotMade : []);
-          return back ? `${back} — the sidebar lists ${n ? "them" : "it"} again` : "chat unarchived — the sidebar lists it again";
-        }),
+        onClick: () => bringBack(() => call(`/sessions/${encodeURIComponent(s.id)}/settings`, { method: "PATCH", body: { patch: { display: { archived: false } } } }),
+          (r) => unarchivedWords(s.title || s.preview || "untitled", r)),
       })));
     const projectRow = (/** @type {any} */ p) => h("div", { class: "settings-row arch-row" },
       h("div", { class: "settings-row-text" },

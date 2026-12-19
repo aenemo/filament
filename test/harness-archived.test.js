@@ -4,6 +4,7 @@
 // words when nothing is archived. Built on the stub document over a scripted admin API that keeps the archive's state.
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { stubDocument } from "./helpers/dom-stub.js";
 import { renderArchived, NOTHING_ARCHIVED, chatMeta, projectMeta } from "../src/ui/harness/settings/archived.js";
 import { DESCRIPTIONS, SECTIONS } from "../src/ui/harness/settings/page.js";
@@ -135,6 +136,59 @@ test("a chat brought back whose folder git did not make again says so, where and
   body.querySelectorAll(".arch-row")[0].querySelector("button").dispatch("click");
   await settle();
   assert.deepEqual(toasts, ["Fix the tray is back, but git did not make a folder again — app-thread-tray on thread/tray (fatal: invalid reference: thread/tray): a message there tries again — the sidebar lists it again"]);
+});
+
+// (fails before: yes — X6's follow-up: an archived chat opened from Settings › Archived offered Archive in its header's
+// menu, which had nothing left to do, and no way back but Settings)
+test("an open archived chat's header menu offers Unarchive: it brings the chat back and says so, then offers Archive", async () => {
+  const real = globalThis.fetch;
+  /** @type {[string, string, any][]} */
+  const asked = [];
+  globalThis.fetch = /** @type {any} */ (async (/** @type {string} */ url, /** @type {any} */ init = {}) => {
+    const method = init.method || "GET";
+    asked.push([method, String(url), init.body ? JSON.parse(init.body) : null]);
+    // What archiving would do (no threads to ask about), the archive done, and the chat brought back with its thread.
+    const answer = /\/archive$/.test(String(url)) ? (method === "GET" ? { lead: { id: "s1", title: "Fix the tray" }, threads: [] } : { archived: ["s1"] }) : { ok: true, threadsBack: ["t1"] };
+    return { ok: true, status: 200, json: async () => answer };
+  });
+  try {
+    const { createHeader } = await import("../src/ui/harness/header.js");
+    /** @type {string[]} */
+    const toasts = [];
+    let moved = 0;
+    const noop = () => {};
+    const hd = /** @type {any} */ (createHeader(/** @type {any} */ ({ onFork: noop, onReload: noop, onRenamed: noop, onArchived: () => void moved++, getChat: () => null, onToast: (/** @type {string} */ m) => toasts.push(m), platform: () => "win32", onOpenFolder: noop })));
+    doc.document.body.append(hd.el);
+    const chat = { chainId: "s1", archived: true };
+    hd.setChat(chat);
+    hd.titleEl.textContent = "Fix the tray";
+    /** The chat menu's labels, the menu opened. */
+    const items = () => {
+      hd.el.querySelector(".c-title-btn").dispatch("keydown", { key: "Enter", preventDefault() {} });
+      return /** @type {any[]} */ (doc.document.body.querySelectorAll(".zc-menu").at(-1)?.querySelectorAll(".zc-menu-item") || []);
+    };
+    // An item with no description is its label alone.
+    const label = (/** @type {any} */ i) => i.querySelector(".zc-menu-label-line")?.textContent ?? i.textContent;
+    const unarchive = items().find((i) => label(i) === "Unarchive");
+    assert.ok(unarchive, "Unarchive in the menu of an archived chat");
+    unarchive.dispatch("click");
+    await settle();
+    assert.deepEqual(asked.find(([m]) => m === "PATCH")?.slice(2), [{ patch: { display: { archived: false } } }]);
+    assert.match(String(asked.find(([m]) => m === "PATCH")?.[1]), /\/sessions\/s1\/settings$/);
+    assert.deepEqual([toasts.at(-1), moved, chat.archived], ["Fix the tray and its thread are back — the sidebar lists them again", 1, false]);
+    const back = items();
+    assert.deepEqual(back.map(label).filter((l) => /archive/i.test(String(l))), ["Archive"], "brought back: Archive again");
+    // Archived again from the same menu: the chat holds it, and the menu offers Unarchive once more.
+    back.find((i) => label(i) === "Archive").dispatch("click");
+    await settle();
+    assert.deepEqual([asked.at(-1)?.[0], chat.archived, moved], ["POST", true, 2]);
+    assert.deepEqual(items().map(label).filter((l) => /archive/i.test(String(l))), ["Unarchive"]);
+    // The page reads whether the chat shown is archived with its goal, as the server says it (GET /sessions/:id/goal).
+    const app = readFileSync(new URL("../src/ui/harness/app.js", import.meta.url), "utf8");
+    assert.match(app, /const truth = await apiShared\(`\/sessions\/\$\{encodeURIComponent\(chainId\)\}\/goal`[^\n]*\n[^]{0,400}?\n    chat\.archived = !!truth\?\.archived;\n/);
+  } finally {
+    globalThis.fetch = real;
+  }
 });
 
 // (fails before: yes — the bug hunt of 10-30, the archived list's Low: the page read the newest 200 archived chats alone, so every one past them was on no page)

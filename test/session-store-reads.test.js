@@ -305,8 +305,8 @@ describe("the goal", () => {
     const sessions = sessionsWith();
     const id = chatWith(2, sessions);
     const get = routesOf({ memory, usage, ops, sessions, config });
-    assert.deepEqual((await get(`/sessions/${id}/goal`)).json, { goal: null, pinned: false });
-    archive.mergeMeta(id, { goal: { status: "active", text: "Ship it", slice: "s", estimate: { sizeClass: "M" }, totals: { spentUsd: 1.25, turns: 3 }, createdAt: 7, acceptedAt: 8, ledger: [{ usd: 1 }] }, pinned: 1 });
+    assert.deepEqual((await get(`/sessions/${id}/goal`)).json, { goal: null, pinned: false, archived: false });
+    archive.mergeMeta(id, { goal: { status: "active", text: "Ship it", slice: "s", estimate: { sizeClass: "M" }, totals: { spentUsd: 1.25, turns: 3 }, createdAt: 7, acceptedAt: 8, ledger: [{ usd: 1 }] }, pinned: 1, archived: true });
     const truth = (await get(`/sessions/${id}`)).json;
     const real = memory.sessionTruth.bind(memory);
     let truths = 0;
@@ -314,7 +314,9 @@ describe("the goal", () => {
     try {
       const read = spied("getTurns", () => get(`/sessions/${id}/goal`));
       const goal = await read.value;
-      assert.deepEqual(goal, { status: 200, json: { goal: truth.inForce.goal, pinned: truth.inForce.pinned } });
+      // (fails before: yes — X6's follow-up: the page could not tell an open chat was archived, whose header menu offers
+      // Unarchive then)
+      assert.deepEqual(goal, { status: 200, json: { goal: truth.inForce.goal, pinned: truth.inForce.pinned, archived: true } });
       assert.equal(goal.json.goal.text, "Ship it");
       assert.equal(truths + read.calls.length, 0, "no truth built, no turn read");
     } finally {

@@ -197,7 +197,7 @@ function stepLines(q) {
   const cache = q.kind === "effort" ? (q.cache === "keeps" ? ", its cache kept" : ", its cache written once more") : "";
   const change = q.kind === "engine"
     ? `The running turn ends at its next step, and Filament starts the next turn on ${q.name}${q.carry ? `, carrying ${q.carry}${q.sideModel ? ` written by ${q.sideModel}` : ""}` : ""}.`
-    : `The running turn goes on on ${q.name} from its next step${cache}.`;
+    : `The running turn takes ${q.name} at its next step${cache}.`;
   return ["Pending messages follow the switch. Check their delivery in the chat before resending.", ...(q.kind === "engine" ? ["The unanswered message and pictures continue on the new model. Only earlier turns can go in a summary."] : []), change];
 }
 

@@ -5452,8 +5452,9 @@ your folder), your answer to the card that suggested tasks to run side by side �
 what it waited for came. Its `wait` says the same when one of them ends it.
 
 A chat you archived takes no turn Filament starts by itself, whenever it would: a command's end, a report, a letter,
-its come-back, its check-in, a goal's next round each wait for the chat's next turn. Bringing it back (**Unarchive**)
-starts nothing for what waited: your next message in it carries that, and from then on it is woken as any chat is.
+its come-back, its check-in, a goal's next round each wait for the chat's next turn. Bringing it back (**Unarchive**, in
+Settings › Archived chats, the left bar's row menu, or the open chat's own menu on its name) starts nothing for what
+waited: your next message in it carries that, and from then on it is woken as any chat is.
 Writing in an archived chat brings it back too — the chat is in use again —, and that message carries what waited; a
 turn Filament sends never brings one back. A watcher that wakes a chat you archived fails once and is paused by
 Filament, and guidance for an archived chat is refused (Watchers). An archived thread's own worktree is put away, its

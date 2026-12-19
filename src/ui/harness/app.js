@@ -1841,14 +1841,14 @@ function runMoved() {
   paintRunsLine(chatOf(state.currentId));
 }
 /**
- * The pickers' line while the shown chat's turn runs (interaction.js `switchRunsLine`): what it runs on, as its run says
- * it, and when a change picked reaches it; none with no turn running, its run not known yet, or on a view-only device's
- * page, which changes nothing. @param {any} chat
+ * The pickers' line while the shown chat's turn runs (interaction.js `switchRunsLine`): when a change picked reaches
+ * it; none with no change made, no turn running, its run not known yet, or on a view-only device's page, which changes
+ * nothing. @param {any} chat
  */
 function paintRunsLine(chat) {
   if (!chat || chat !== chatOf(state.currentId)) return;
   const live = chat.live;
-  composer.setRunsLine(live?.runKind && !viewOnlyPage() ? switchRunsLine({ runs: runningModelOf(chat) || null, agent: live.runKind === "coding-agent", sw: chat.switching || null }) : null);
+  composer.setRunsLine(live?.runKind && !viewOnlyPage() ? switchRunsLine({ runs: runningModelOf(chat) || null, sw: chat.switching || null }) : null);
 }
 /**
  * The model a chat's running turn runs on, as Filament names it ("" with no turn running or its run not known yet; the
@@ -5995,7 +5995,11 @@ onBus((msg) => {
 onBus((msg) => {
   if (msg?.type === "waits" && msg.chainId) setThreadWaits(String(msg.chainId), msg.waits);
   if (msg?.type === "there" && msg.chainId) thereHeard(String(msg.chainId), msg.there || null);
-  if (msg?.type === "settings" && msg.chainId && (msg.archived === true || msg.unarchived === true)) threadArchivedNow(String(msg.chainId), msg.archived === true);
+  if (msg?.type === "settings" && msg.chainId && (msg.archived === true || msg.unarchived === true)) {
+    threadArchivedNow(String(msg.chainId), msg.archived === true);
+    const shown = chatByChain(String(msg.chainId));
+    if (shown) shown.archived = msg.archived === true;
+  }
   if (msg?.type === "thread-cards" && Array.isArray(msg.chainIds)) for (const id of new Set(msg.chainIds.map(String))) void readThreadCards(chatByChain(id));
   // The Threads pane on screen reads its cards of them again too: a thread's last letter, one started.
   if (msg?.type === "thread-cards" && Array.isArray(msg.chainIds)) threadCardsHeard(msg.chainIds.map(String));
@@ -10148,6 +10152,8 @@ async function loadGoal(chat) {
     if (chat.goalRead !== read || chat.chainId !== chainId) return;
     // A pin saved while this read was in flight is newer than its answer.
     if (chat.pinChangedAt === since) chat.pinned = !!truth?.pinned;
+    // Whether it is archived: the header's menu offers Unarchive then.
+    chat.archived = !!truth?.archived;
     const goal = truth?.goal || null;
     if (!goal && !chat.goal) return;
     chat.goal = goal ? {

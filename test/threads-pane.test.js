@@ -781,7 +781,7 @@ test("a thread archived or brought back, as the feed says it: the chats naming i
   assert.equal(holdArchived([lead], "t9", true), false, "a chat none names: nothing to paint");
 
   const app = readFileSync("src/ui/harness/app.js", "utf8");
-  assert.match(app, /\n  if \(msg\?\.type === "settings" && msg\.chainId && \(msg\.archived === true \|\| msg\.unarchived === true\)\) threadArchivedNow\(String\(msg\.chainId\), msg\.archived === true\);\n/);
+  assert.match(app, /\n  if \(msg\?\.type === "settings" && msg\.chainId && \(msg\.archived === true \|\| msg\.unarchived === true\)\) \{\n    threadArchivedNow\(String\(msg\.chainId\), msg\.archived === true\);\n    const shown = chatByChain\(String\(msg\.chainId\)\);\n    if \(shown\) shown\.archived = msg\.archived === true;\n  \}\n/, "the chats naming it hold it so, and the chat itself, whose header's menu offers Archive or Unarchive by it");
   assert.match(app, /\nfunction threadArchivedNow\(chain, archived\) \{\n  if \(holdArchived\(\/\*\* @type \{any\} \*\/ \(state\.chats\.values\(\)\), chain, archived\)\) paintThreads\(chatOf\(state\.currentId\)\);\n\}/, "the header's chip, the Threads button and pane painted again");
   assert.match(app, /\nfunction paintThreads\(chat\) \{\n[^]*?\n  threadsSoon\(\);\n\}/, "the button and pane with the chip");
   assert.match(app, /\nfunction threadArchived\(chains\) \{\n  for \(const chain of chains\) threadArchivedNow\(chain, true\);\n  void sidebar\.load\(\);\n\}/, "the pane's own Archive, one or one with its own: held so at once, the list read again");

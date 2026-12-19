@@ -76,6 +76,7 @@ import { api } from "./lib/api.js";
  * @property {any} [settings]  the effective settings document at the last hydrate (the fork dialog reads `fork.*`)
  * @property {any | null} [paused]  the parked question the server reports for this session
  * @property {boolean} [muted]  memory stays out of this session's window (`memory.enabled: false`)
+ * @property {boolean} [archived]  its session is archived, as the goal's read or the feed last said: the header's menu offers Unarchive
  * @property {string} [forkNote]  the head note of a fork opened here
  * @property {string} [loadTitle]  the title of the session a new task loads as material
  * @property {Record<string, any>} [held]  the Start board's changes over your defaults (D15, HarnessV3-NewTask), flat dotted paths, held until the first send

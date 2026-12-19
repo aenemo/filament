@@ -132,7 +132,7 @@ describe("filament set while a chat's turn runs", () => {
       assert.equal(plain.code, EXIT.ok, plain.text);
       assert.match(plain.out.join("\n"), /Pending messages follow the switch/);
       assert.doesNotMatch(said.out.join("\n"), /Pending messages follow the switch/);
-      assert.match(plain.out.join("\n"), /\nThe running turn goes on on \S+ from its next step, its cache written once more\.$/);
+      assert.match(plain.out.join("\n"), /\nThe running turn takes \S+ at its next step, its cache written once more\.$/);
       const now = await run(["set", "model.effort", "high", "--chat", id, "--now", "--json"]);
       assert.equal(now.code, EXIT.ok, now.text);
       const j = JSON.parse(now.out.join("\n"));
@@ -200,7 +200,7 @@ describe("filament set while a chat's turn runs", () => {
         assert.equal(page.status, 200, await page.clone().text());
         const both = await run(["set", "model.effort", "low", "--chat", id, "--now"]);
         assert.equal(both.code, EXIT.ok, both.text);
-        assert.match(both.out.join("\n"), /\nThe running turn goes on on \S+ from its next step\.$/);
+        assert.match(both.out.join("\n"), /\nThe running turn takes \S+ at its next step\.$/);
         assert.equal((await switchOf(id))?.pending?.follows, true);
       });
     } finally {

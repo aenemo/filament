@@ -1811,7 +1811,7 @@ export function createAgentLoopTurn(deps) {
       if (left) {
         resume = { ...resume, paused: { ...resume.paused, convo } };
         const was = readModelName(cfg, pausedOn).base;
-        const where = sameBase ? `through ${pausedThrough || "no provider"} and goes on through ${goesThrough || "no provider"}` : `and goes on on ${readModelName(cfg, model).base}`;
+        const where = sameBase ? `through ${pausedThrough || "no provider"} and goes on through ${goesThrough || "no provider"}` : `and goes on with ${readModelName(cfg, model).base}`;
         (rec.changes ||= []).push(`agent: ${unboundWords(left)} of ${was}'s left out: the turn paused on it ${where}, which cannot read ${left === 1 ? "it" : "them"}`);
       }
     } else if (resume && compactedPause >= 0) history.omit(resume.paused.convo, compactedPause, "compaction");

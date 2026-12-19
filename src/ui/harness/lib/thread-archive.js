@@ -90,3 +90,14 @@ export function threadsBackWords(name, n, notMade = []) {
   const which = notMade.map((f) => `${String(f.folder).split(/[\\/]/).pop()} on ${f.branch} (${f.error})`).join("; ");
   return `${head}, but git did not make ${notMade.length === 1 ? "a folder" : `${notMade.length} folders`} again — ${which}: a message there tries again`;
 }
+
+/**
+ * What the page says once a chat is unarchived (Settings › Archived, the chat's header menu), from the settings
+ * PATCH's answer: who came back with it, and that the sidebar lists it again.
+ * @param {string} name  the chat's, as the page names it @param {any} r  the answer
+ */
+export function unarchivedWords(name, r) {
+  const n = Array.isArray(r?.threadsBack) ? r.threadsBack.length : 0;
+  const back = threadsBackWords(name, n, Array.isArray(r?.foldersNotMade) ? r.foldersNotMade : []);
+  return back ? `${back} — the sidebar lists ${n ? "them" : "it"} again` : "chat unarchived — the sidebar lists it again";
+}

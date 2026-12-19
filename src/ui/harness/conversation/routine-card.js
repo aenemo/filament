@@ -281,7 +281,7 @@ export function routineCard(p, callId) {
         ? [`${kind} `, named(r), ` is paused${r.pausedWhy ? `: ${r.pausedWhy}` : ""}.`]
         : r.trigger
           ? [`${kind} `, named(r), ` listens: ${r.words.when}.`]
-          : [`${kind} `, named(r), ` is on: ${r.words.when}${r.words.next ? `, next ${r.words.next}` : ""}.`];
+          : [`${kind} `, named(r), ` is on: ${r.words.when}${r.words.next ? `, ${r.words.next}` : ""}.`];
       return only(line(glyphOf(r), words, [btn("What it does", () => { mode = "what"; paint(); }), ...toSpace(r)], r.paused ? "quiet" : "on"), "is-on");
     }
     // Proposed, in another chat than the one that made it: where it is switched on.

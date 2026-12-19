@@ -25,6 +25,7 @@ import { machineChip } from "./lib/machine-chip.js";
 import { THREAD_TAG } from "./lib/thread-head.js";
 import { openChatThere, opensThere } from "./lib/chat-open.js";
 import { archiveChat } from "./archive-chat.js";
+import { unarchivedWords } from "./lib/thread-archive.js";
 
 /** A mouse's single press on the title waits this long for a second one, which renames instead of opening the menu. */
 const DOUBLE_PRESS_MS = 240;
@@ -37,6 +38,7 @@ const DOUBLE_PRESS_MS = 240;
  *   watchable?: () => true | "project" | "make" | "deleted", onWatch?: () => void,
  *   threadsListed?: () => boolean, onShowThreads?: () => void,
  *   onBack?: () => void, onMore?: (anchor: HTMLElement) => void }} cb
+ *   `onArchived`: the chat shown was archived or unarchived from its menu, which the left bar reads again;
  *   `onBack`, `onMore`: a narrow page's ← and ⋮ (shell.js width class), the page back a step and its views and panes;
  *   `threadsListed`: whether the Threads pane lists a thread of the chat shown, which the linked
  *   chats' chip's Show in the Threads pane opens (`onShowThreads`);
@@ -160,7 +162,9 @@ export function createHeader(cb) {
     titleMenu = menu([
       { label: isPinned ? "Unpin" : "Pin", icon: "pin", disabled: !has, onClick: () => { if (c === chat) void togglePinned(!isPinned); } },
       { label: "Rename", icon: "pencil", disabled: !has, onClick: () => rename() },
-      { label: "Archive", icon: "archive", disabled: !has, onClick: () => archive() },
+      c?.archived
+        ? { label: "Unarchive", icon: "archive", disabled: !has, onClick: () => void unarchive() }
+        : { label: "Archive", icon: "archive", disabled: !has, onClick: () => archive() },
       { type: "separator" },
       ...copies,
       { type: "separator" },
@@ -226,8 +230,25 @@ export function createHeader(cb) {
 
   /** Archive, asking first where the chat has threads whether they go with it (archive-chat.js). */
   async function archive() {
-    if (!chat?.chainId) return;
-    if (await archiveChat({ id: String(chat.chainId), name: chatTitleText() }, (text, kind) => cb.onToast(text, kind))) cb.onArchived();
+    const c = chat;
+    if (!c?.chainId) return;
+    if (!(await archiveChat({ id: String(c.chainId), name: chatTitleText() }, (text, kind) => cb.onToast(text, kind)))) return;
+    c.archived = true;
+    cb.onArchived();
+  }
+
+  /** Unarchive, as Settings › Archived does: the threads its Archive all archived with it come back too, said so. */
+  async function unarchive() {
+    const c = chat;
+    if (!c?.chainId) return;
+    try {
+      const r = await api(`/sessions/${encodeURIComponent(c.chainId)}/settings`, { method: "PATCH", body: { patch: { display: { archived: false } } } });
+      c.archived = false;
+      cb.onToast(unarchivedWords(chatTitleText(), r));
+      cb.onArchived();
+    } catch (e) {
+      cb.onToast(String(/** @type {any} */ (e)?.message || e), "err");
+    }
   }
 
   // --- the place chip (proposal_ux M2: one chip for the branch, "now in" and "also") ---

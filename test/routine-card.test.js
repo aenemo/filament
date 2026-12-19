@@ -113,6 +113,14 @@ describe("the card under the call", () => {
     assert.deepEqual(wrote.at(-1), ["space", "p1", true]);
   });
 
+  // (fails before: yes — Space task t1021: the card read "is on: daily at 02:00, next next: tomorrow 02:00.")
+  test("a routine switched on says when it runs next once", async () => {
+    now = row({ trigger: null, when: "daily 02:00", state: "on", words: { ...row().words, when: "daily at 02:00", next: "next: tomorrow 02:00" } });
+    const el = cardFor();
+    await settle();
+    assert.equal(lineOf(el), "Routine “Main moved” is on: daily at 02:00, next: tomorrow 02:00.");
+  });
+
   // (fails before: yes — the same)
   test("the Space moving is heard: paused, removed, gone — each a line", async () => {
     now = row({ state: "on" });
