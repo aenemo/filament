@@ -894,17 +894,24 @@ describe("the switch's parts, one at a time (HarnessV3-ACP AC3-2)", () => {
   // (fails before: yes — `cat secret.txt` run in another folder ran as a read of the chat's; `cat ../notes.md` run in
   // its src asked; a worker's command run in the developer's folder ran under Auto; a read in `.git` of another
   // machine's agents' chat ran)
-  test("a command run in the folder its call names is judged there: past the chat's folder it asks, inside it reads from there; a worker's run in the developer's folder is refused, and another machine's agents' run in `.git` is no read", () => {
+  // (changed with the owner's of 12-19: a read lands anywhere, in every mode — past the folder, short of Full access,
+  // but for a key's or a secret's file)
+  test("a command run in the folder its call names is judged there: past the chat's folder it reads there as inside, but a secret's file asks; a worker's run in the developer's folder is refused, and another machine's agents' run in `.git` is no read", () => {
     const chat = join(root, "chat-cwd");
     const elsewhere = join(root, "elsewhere");
     for (const d of [join(chat, "src"), join(chat, ".git"), elsewhere]) mkdirSync(d, { recursive: true });
     writeFileSync(join(chat, "notes.md"), "n\n");
     writeFileSync(join(elsewhere, "secret.txt"), "s\n");
+    writeFileSync(join(elsewhere, ".env"), "KEY=s\n");
     /** Antigravity's command off Windows, as the switch is handed it. @param {string} command @param {string} cwd */
     const agy = (command, cwd) => /** @type {any[]} */ (loopCalls({ toolCallId: "c1", kind: "execute", status: "pending", title: command, rawInput: { CommandLine: command, Cwd: cwd } }, "antigravity-acp", "linux"));
     const past = at("edit").judge(agy("cat secret.txt", elsewhere), chat);
-    assert.equal(past.verdict, "ask", JSON.stringify(past));
-    assert.match(String(/** @type {any} */ (past).reason ?? /** @type {any} */ (past).question), /it runs in .*elsewhere/);
+    assert.deepEqual([past.verdict, /** @type {any} */ (past).how], ["run", "ran without asking: it only reads"], JSON.stringify(past));
+    const env = at("edit").judge(agy("cat .env", elsewhere), chat);
+    assert.equal(env.verdict, "ask", JSON.stringify(env));
+    assert.match(String(/** @type {any} */ (env).reason ?? /** @type {any} */ (env).question), /\.env is in a secret's file by its name, which a read past the working folder reaches only in Full access/);
+    assert.equal(at("read-only").judge(agy("cat .env", elsewhere), chat).verdict, "refuse");
+    assert.equal(at("auto").judge(agy("cat .env", elsewhere), chat).verdict, "run", "in Full access, as before");
     assert.equal(at("edit").judge(agy("cat ../notes.md", join(chat, "src")), chat).verdict, "run", "read from its own folder");
     assert.equal(at("edit").judge(agy("cat notes.md", chat), chat).verdict, "run");
     // A worker held to its worktree: a command, PowerShell's too, run in the developer's folder outside it.
@@ -1660,7 +1667,10 @@ test("another machine's agents' chat without Full control: a coding agent's read
     assert.equal(theirs().judge([{ name: "read", input: { path: "src/a.js" } }], root).verdict, "run");
     assert.equal(theirs().judge([{ name: "read", input: { path: join(added, "notes.md") } }], root).verdict, "run", "a folder added to it");
     assert.equal(theirs("auto").judge([{ name: "read", input: { path: key } }], root).verdict, "run", "Auto: their device runs without asking, as the person's");
-    assert.equal(createAgentPermits({ rules: [], modeNow: () => /** @type {const} */ ("edit"), learned: null }).judge([{ name: "read", input: { path: key } }], root).verdict, "run", "the person's own chat");
+    // (changed with the review of 12-19: the person's own agent's read of a key past its folder asks in Edit)
+    const mine = createAgentPermits({ rules: [], modeNow: () => /** @type {const} */ ("edit"), learned: null });
+    assert.equal(mine.judge([{ name: "read", input: { path: key } }], root).verdict, "ask", "the person's own chat: a key");
+    assert.equal(mine.judge([{ name: "grep", input: { pattern: "BEGIN", path: join(base, "home") } }], root).verdict, "run", "the person's own chat: a search past it");
   } finally {
     await removeDirs(base);
   }

@@ -1642,7 +1642,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * @param {any} settings @param {any} eff
    */
   const lostFormOf = (settings, eff) => (settings.sources["context.carry"] !== "default" ? carryOf(eff) : "plain");
-  const compactor = createCompactor({ memory, config, ops, log, subagents, calibFactorFor, costOfRequest: (id) => records?.detail(id)?.cost ?? null, speedOf: (model) => records?.speedOf?.(model) || null, timeOf: (model, kind) => records?.callTimeOf?.(model, kind) || null, graphKept, graphWhere, stillOpen, skillsLoaded: (id) => skillsLoaded(id), now });
+  const compactor = createCompactor({ memory, config, ops, log, subagents, agentsFenced, calibFactorFor, costOfRequest: (id) => records?.detail(id)?.cost ?? null, speedOf: (model) => records?.speedOf?.(model) || null, timeOf: (model, kind) => records?.callTimeOf?.(model, kind) || null, graphKept, graphWhere, stillOpen, skillsLoaded: (id) => skillsLoaded(id), now });
   /**
    * How a coding agent's session makes room now (HarnessV3-ACP AC5-3 to AC5-5): the session's way — `chosen`, for this
    * once — with the agent as the summary's writer where that way is Self (the agent writing Filament's summary of the
@@ -2185,7 +2185,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * @param {{ turns: any[], compactions: any[], window: number, others: boolean, whole: number, recall: boolean, from: string, after: number, read?: import("./reattach.js").BroughtBack | null }} o
    */
   const handoverOfChat = (chain, eff, { turns, compactions, window, others, whole, recall, from, after, read }) =>
-    handoverFor({ doc: eff, turns: copyTurns(turns, compactions), head: compactionHead(compactions), root: loopRootOf(chain), window, graph: chain.meta?.graph, kept: graphKept?.(chain.id) ?? null, where: graphWhere ? () => graphWhere(chain.id, { starting: true }) : null, open: stillOpen?.lines(chain.id, { others }) ?? null, owed: Object.keys(chain.meta?.letters?.asks || {}), from, whole, after, recall, read });
+    handoverFor({ doc: eff, turns: copyTurns(turns, compactions), head: compactionHead(compactions), root: loopRootOf(chain), fenced: !!agentsFenced?.(chain.id), window, graph: chain.meta?.graph, kept: graphKept?.(chain.id) ?? null, where: graphWhere ? () => graphWhere(chain.id, { starting: true }) : null, open: stillOpen?.lines(chain.id, { others }) ?? null, owed: Object.keys(chain.meta?.letters?.asks || {}), from, whole, after, recall, read });
 
   /** Weigh the exact handover with the form that needs it. A fold may already carry some of the files.
    * @param {any} chain @param {any} eff
@@ -9366,7 +9366,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       const split = !!rest && rest !== fell;
       const turns = adaptForCompose(split ? [...raw, { ...rest, n: Number(cut?.during) + 1 }] : raw, eff, chain, compactions);
       const window = (inner && sessionWindowFor(config.get(), inner, eff.model?.window).tokens) || ASSUMED_WINDOW;
-      return backAfterSummary({ doc: eff, turns, toTurn: split ? Number(cut?.during) : toTurn, head: compactionHead(compactions), root: loopRootOf(chain), window, graph: chain.meta?.graph, kept: graphKept?.(chain.id) ?? null, where: graphWhere ? () => graphWhere(chain.id) : null, open: stillOpen?.lines(chain.id) ?? null, owed: Object.keys(chain.meta?.letters?.asks || {}), pointer: cut?.pointer === true });
+      return backAfterSummary({ doc: eff, turns, toTurn: split ? Number(cut?.during) : toTurn, head: compactionHead(compactions), root: loopRootOf(chain), fenced: !!agentsFenced?.(chain.id), window, graph: chain.meta?.graph, kept: graphKept?.(chain.id) ?? null, where: graphWhere ? () => graphWhere(chain.id) : null, open: stillOpen?.lines(chain.id) ?? null, owed: Object.keys(chain.meta?.letters?.asks || {}), pointer: cut?.pointer === true });
     } catch (/** @type {any} */ e) {
       log("warn", `sessions: session ${id}: the block after the agent's own summary was not read (${e?.message || e})`);
       return null;
@@ -10079,7 +10079,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       return w.text;
     };
     /** What comes back after the summary of the turns up to `to` (HarnessV3-AtHome AH-D9 b), read from the loop's folder. */
-    const backAfter = (/** @type {number} */ to) => backAfterSummary({ doc: eff, turns: [...byN.values()], toTurn: to, head: headRow, root: loopRootOf(chain), window: windowTokens, graph: chain.meta?.graph, kept: graphKept?.(chain.id) ?? null, where: graphWhere ? () => graphWhere(chain.id) : null, open: stillOpen?.lines(chain.id) ?? null, owed: Object.keys(chain.meta?.letters?.asks || {}) });
+    const backAfter = (/** @type {number} */ to) => backAfterSummary({ doc: eff, turns: [...byN.values()], toTurn: to, head: headRow, root: loopRootOf(chain), fenced: !!agentsFenced?.(chain.id), window: windowTokens, graph: chain.meta?.graph, kept: graphKept?.(chain.id) ?? null, where: graphWhere ? () => graphWhere(chain.id) : null, open: stillOpen?.lines(chain.id) ?? null, owed: Object.keys(chain.meta?.letters?.asks || {}) });
     // What the folder holds, read while the summary is written: the block after it says it.
     void stillOpen?.refresh?.(chain.id);
     /** What the next request weighs with this summary and its block standing — composed, not guessed, and nothing written. */

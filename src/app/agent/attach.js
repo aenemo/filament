@@ -7,11 +7,12 @@
 // rules, its folder's fence: `readJudge`), and its redaction runs over the text. Some places are kept from attachments
 // whoever asks — Filament's data folder, a repository's own .git, a secret's file, a credentials folder, a private key
 // — since what is attached leaves for another conversation, maybe another machine.
+import { realpathSync } from "node:fs";
 import { readFile, realpath, stat, open } from "node:fs/promises";
 import { basename, relative, resolve, sep } from "node:path";
 import { IMAGE_LABELS, IMAGE_MAX_BYTES, imageTypeOf, sizeWords } from "../../core/media.js";
 import { credentialFolderOf, privateKeyIn, secretFileOf } from "../../core/secret-files.js";
-import { inGitFolder, resolveInside } from "../../adapters/tools/fs-fence.js";
+import { inFilamentFolder, inGitFolder, resolveInside } from "../../adapters/tools/fs-fence.js";
 import { asksFirst, describeRule, ruleFor } from "./rules.js";
 
 /**
@@ -85,21 +86,30 @@ const within = (x, base) => {
 };
 
 /** A folder where the filesystem has it, or as named where it has none. @param {string} p */
-const realOf = (p) => realpath(p).catch(() => resolve(p));
+const realOf = (p) => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return resolve(p);
+  }
+};
 
 /**
- * Why a file is kept from attachments, in words; "" where it is not. By its path as named and again where the
- * filesystem resolves it, so a link opens nothing its own name would not.
- * @param {string} abs @param {string} real @param {AttachFrom} from
+ * Why Filament keeps a file from what it reads of its own accord — an attachment, a file brought back after a summary
+ * (app/sessions/reattach.js) —, in words; "" where it does not. By its path as named and again where the filesystem
+ * resolves it, so a link opens nothing its own name would not. `folders`: the folders its reader reads; `dataDir`:
+ * Filament's data folder, where the caller names one, beside those the fence was told (fs-fence.js `keptFolders`).
+ * @param {string} abs @param {string} real @param {{ dataDir?: string | null, folders?: readonly string[] }} from
  */
-async function keptWhy(abs, real, from) {
+export function keptWhy(abs, real, from) {
+  if (inFilamentFolder(abs) || inFilamentFolder(real)) return "in Filament's data folder";
   if (from.dataDir) {
     const data = resolve(from.dataDir);
-    if (within(abs, data) || within(real, await realOf(data))) return "in Filament's data folder";
+    if (within(abs, data) || within(real, realOf(data))) return "in Filament's data folder";
   }
   const folders = (from.folders || []).map((f) => resolve(f));
   if (inGitFolder(abs, folders)) return "in a repository's own .git folder";
-  for (const [p, bases] of /** @type {const} */ ([[abs, folders], [real, await Promise.all(folders.map(realOf))]])) {
+  for (const [p, bases] of /** @type {const} */ ([[abs, folders], [real, folders.map(realOf)]])) {
     const base = bases.filter((b) => within(p, b)).sort((a, b) => b.length - a.length)[0];
     // In a folder it reads, a project's settings (`.claude`, `.cargo`) attach and its secrets' files do not; outside any,
     // every credentials folder is kept, and a secret's file by its name.
@@ -139,7 +149,7 @@ async function readOne(item, from) {
   } catch {
     throw new Error(`no such file (${abs})`);
   }
-  const kept = await keptWhy(abs, real, from);
+  const kept = keptWhy(abs, real, from);
   if (kept) throw new Error(`${kept}, which is kept from attachments: ${OWN_READ}`);
   const st = await stat(real);
   if (st.isDirectory()) throw new Error("a folder: attach the files in it");

@@ -380,6 +380,18 @@ describe("a Codex turn with Filament's hooks (s4-midturn)", () => {
     assert.equal(lines(logs.seen).slice(from).filter((s) => s.what === "permission").length, 1, "its approval judged it");
   });
 
+  // (fails before: yes — the owner's of 12-19: ZSwarm's /plan turn, read-only, had its read of the project it planned
+  // for, in another folder, refused at this hook: "H:\UnityProjects\ZSwarm is outside the working folder")
+  test("a Read-only chat's command that only reads a file in another folder passes Codex's hook, and its approval runs it", async () => {
+    mkdirSync(join(root, "far"), { recursive: true });
+    writeFileSync(join(root, "far", "a.txt"), "far\n");
+    const id = await session(undefined, { loop: { permissions: "read-only" } });
+    const from = lines(logs.seen).length;
+    const t = await turn(id, "~ps-far-read-approve");
+    assert.equal(await words(t.res), "decision: accept");
+    assert.deepEqual(hooksSaid(from), [], "its hook let it by");
+  });
+
   // (fails before: yes — the person's pre-tool, post-tool and turn-end hooks never ran on Codex's calls)
   test("the person's own hooks run on Codex's commands by Filament's names: a pre-tool block refuses one in the loop's words", async () => {
     fresh();

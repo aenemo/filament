@@ -158,6 +158,27 @@ test("the MCP server's Write and Edit keep to the chat's folder as the loop's ow
   assert.deepEqual([readFileSync(join(folder, "new.txt"), "utf8"), readFileSync(join(folder, "own.txt"), "utf8")], ["made\n", "changed\n"]);
 });
 
+// (fails before: yes — the review of 12-19: Filament's Grep and Glob for a coding agent found a secret's file past its
+// folder short of Full access, where the loop's own leave it out)
+test("the MCP server's Grep and Glob past the chat's folder leave out what a read past it keeps short of Full access; in Full access they find it", async () => {
+  const folder = join(dir, "mine");
+  const far = join(dir, "far");
+  mkdirSync(folder);
+  mkdirSync(far);
+  // Not hidden by its name: rg passes over a hidden one in every mode.
+  writeFileSync(join(far, "secrets.json"), '{"token":"kfind"}\n');
+  writeFileSync(join(far, "notes.txt"), "kfind\n");
+  for (const [mode, found] of /** @type {[string, boolean][]} */ ([["edit", false], ["auto", true]])) {
+    const turn = { done: false, conv: { cwd: folder }, clientTools: { has: () => false }, emit: () => {}, sayer: () => () => {}, permits: createAgentPermits({ rules: [], modeNow: () => /** @type {any} */ (mode), learned: null }) };
+    const ctx = { turn, cwd: folder, upstream, native: true, chat: true, modeNow: () => mode };
+    const srv = new McpToolServer({ bridge: Object.assign(new TurnBridge(), { contextForMcpToken: () => ({ ...ctx, settled: async () => ctx }) }) });
+    const grep = String((await mcpCall(srv, "Grep", { pattern: "kfind", path: far })).result.content[0].text);
+    const glob = String((await mcpCall(srv, "Glob", { pattern: "*", path: far })).result.content[0].text);
+    assert.deepEqual([grep.includes("secrets.json"), grep.includes("notes.txt")], [found, true], `${mode}: ${grep}`);
+    assert.deepEqual([glob.includes("secrets.json"), glob.includes("notes.txt")], [found, true], `${mode}: ${glob}`);
+  }
+});
+
 // (fails before: yes — Filament's own hands were allowed once with nothing said)
 test("under ask, with nobody to ask, what Filament does for the agent is allowed once and said, as the agent's own requests are", async () => {
   const tb = new TurnBridge();

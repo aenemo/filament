@@ -531,6 +531,7 @@ export function chooseWriter({ cfg, doc, sessionModel, refused = null, cheapMode
  * @param {{ memory: any, config: { get: () => any }, ops: { record: (kind: string, title: string, o?: any) => any },
  *   log: (level: string, msg: string) => void,
  *   subagents?: { forkCall: (chainId: string, instruction: string, o?: any) => Promise<any>, cacheOf: (chainId: string) => any } | null,
+ *   agentsFenced?: ((chainId: string) => boolean) | null,
  *   costOfRequest?: (id: string) => number | null,
  *   calibFactorFor?: ((cfg: any, model: string) => number | null) | null,
  *   speedOf?: ((model: string) => { ttftMs: number, tps: number, calls: number } | null) | null,
@@ -543,7 +544,8 @@ export function chooseWriter({ cfg, doc, sessionModel, refused = null, cheapMode
  *   The plan's "about how long" is counted from the request log: `timeOf`, how long that model's summaries have taken,
  *   whole; else `speedOf`, its measured speed (its first byte, its tokens a second) — which
  *   leaves out what it thinks before it writes. With neither, or for a model the log has no finished call of, the
- *   plan says none. A session's open tasks come back after a summary in its planner's words. `graphKept`: what is kept
+ *   plan says none. `agentsFenced`: whether a chat is another machine's agents' short of Full control, whose files
+ *   come back after a summary from inside its folder alone. A session's open tasks come back after a summary in its planner's words. `graphKept`: what is kept
  *   behind each of their tasks (E33), marked. `graphWhere`: where the planner stands, the running and paused tasks'
  *   checkpoints in it (E41 P1), after the graph. `stillOpen`: what is
  *   still open in the chat for its main agent (agent/still-open.js), last — its main agent hears it once the summary
@@ -554,7 +556,7 @@ export function chooseWriter({ cfg, doc, sessionModel, refused = null, cheapMode
  *   its head, the newest first (service.js): what its own compaction may take with it, owed to it with what is still
  *   open (`own`, agent/skills-back.js).
  */
-export function createCompactor({ memory, config, ops, log, subagents = null, costOfRequest = () => null, calibFactorFor = null, speedOf = null, timeOf = null, graphKept = null, graphWhere = null, stillOpen = null, skillsLoaded = null, now = Date.now }) {
+export function createCompactor({ memory, config, ops, log, subagents = null, agentsFenced = null, costOfRequest = () => null, calibFactorFor = null, speedOf = null, timeOf = null, graphKept = null, graphWhere = null, stillOpen = null, skillsLoaded = null, now = Date.now }) {
   // One call reserves its reply inside the writer's window. Only the slice pass limits each slice.
   /** @param {any} cfg @param {string} model @param {ReturnType<typeof summaryReadings>} source @param {boolean} [instant] */
   function readingFor(cfg, model, source, instant = false) {
@@ -662,7 +664,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, co
     // summary's stand-in here, read again when the summary is written (`backAfter`, each time it is asked).
     /** @param {number} toTurn */
     const backAfter = (toTurn) =>
-      backAfterSummary({ doc, turns, toTurn, head, root, window: win || ASSUMED_WINDOW, graph: chain?.meta?.graph, kept: chain ? graphKept?.(chain.id) ?? null : null, where: chain && graphWhere ? () => graphWhere(chain.id) : null, open: chain ? stillOpen?.lines(chain.id) ?? null : null, owed: Object.keys(chain?.meta?.letters?.asks || {}) });
+      backAfterSummary({ doc, turns, toTurn, head, root, fenced: !chain || !!agentsFenced?.(chain.id), window: win || ASSUMED_WINDOW, graph: chain?.meta?.graph, kept: chain ? graphKept?.(chain.id) ?? null : null, where: chain && graphWhere ? () => graphWhere(chain.id) : null, open: chain ? stillOpen?.lines(chain.id) ?? null : null, owed: Object.keys(chain?.meta?.letters?.asks || {}) });
     const last = inWindow[inWindow.length - 1];
     // Weighed as `run` writes it: over a pointer, with the line that says its turns are not in the copy (A11) — but by
     // the session that holds them, from where the pointer's row starts (what was sealed before it in another session

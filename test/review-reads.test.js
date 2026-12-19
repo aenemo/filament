@@ -60,6 +60,8 @@ describe("through the app: a Reviewer reads where its chat reads (the owner's of
   /** A folder of the person's outside the chat's, and outside every root Filament lists. */
   const away = realpathSync(mkdtempSync(join(tmpdir(), "filament-review-away-")));
   const notes = join(away, "notes.txt");
+  /** A key there, in a credentials folder by its name: what a read past the folder reaches only in Full access. */
+  const key = join(away, ".ssh", "id_test");
   /** What each run's calls got back, by the mark its task carries, then by call. @type {Map<string, Record<string, any>>} */
   const got = new Map();
   /** The calls each run makes first, by the mark its task carries. @type {Map<string, any[]>} */
@@ -78,6 +80,8 @@ describe("through the app: a Reviewer reads where its chat reads (the owner's of
     mkdirSync(folder);
     writeFileSync(join(folder, "a.txt"), "the project's note\n");
     writeFileSync(notes, "the far note\n");
+    mkdirSync(join(away, ".ssh"));
+    writeFileSync(key, "the key\n");
     up = await fakeUpstream(async (call) => {
       const first = opening(call);
       // The newest mark first: a sub-agent's task may show it the words of the turn that launched it.
@@ -168,47 +172,70 @@ describe("through the app: a Reviewer reads where its chat reads (the owner's of
     nothingMade();
   });
 
-  // (fails before: yes — read-only refused its cat flatly, so the person was never asked)
-  test("in Edit, from the Agents tab: its cat outside asks the person, and their yes runs it; its read stays in the folder, as the chat's agent's does", async () => {
+  // (fails before: yes — read-only refused its cat flatly, so the person was never asked; changed with the owner's of
+  // 12-19: its read and its cat land anywhere, as the chat's agent's do, and a key's file past the folder is what asks;
+  // and with the review of 12-19: its read of one asks as its cat does)
+  test("in Edit, from the Agents tab: its read and cat outside run; its cat and its read of a key's file there each ask the person, and their yes runs each", async () => {
     const id = await chat("agent/brain-model", "edit");
-    plans.set("MARK-EDIT", [toolUse("ct", "bash", { command: `cat ${fw(notes)}` }), toolUse("rd", "read", { path: notes })]);
+    plans.set("MARK-EDIT", [toolUse("ct", "bash", { command: `cat ${fw(notes)}` }), toolUse("rd", "read", { path: notes }), toolUse("kc", "bash", { command: `cat ${fw(key)}` }), toolUse("kr", "read", { path: key })]);
     const sid = await fire(id, "MARK-EDIT: read the far notes too.");
-    const asking = await until(async () => (await rows(id)).find((r) => r.id === sid)?.progress?.asking || null, "its question");
-    assert.match(String(asking.question), /outside the working folder/, JSON.stringify(asking));
-    const yes = await shim.api(at(id, `/subagents/${sid}/answer`), { method: "POST", body: { answer: "yes", allow: true, ask: asking.n } });
-    assert.equal(yes.status, 200, await yes.clone().text());
-    assert.equal((await ended(id, sid)).status, "done");
+    /** @type {any[]} */
+    const asked = [];
+    for (;;) {
+      const now = /** @type {{ asking?: any, row?: any }} */ (await until(async () => {
+        const row = (await rows(id)).find((r) => r.id === sid);
+        const asking = row?.progress?.asking;
+        if (asking && !asked.some((a) => a.n === asking.n)) return { asking };
+        return row && row.status !== "running" ? { row } : null;
+      }, "its question or its end", { timeoutMs: 20_000 }));
+      if (now.row) {
+        assert.equal(now.row.status, "done");
+        break;
+      }
+      asked.push(now.asking);
+      const yes = await shim.api(at(id, `/subagents/${sid}/answer`), { method: "POST", body: { answer: "yes", allow: true, ask: now.asking.n } });
+      assert.equal(yes.status, 200, await yes.clone().text());
+    }
+    assert.equal(asked.length, 2, JSON.stringify(asked));
+    for (const a of asked) assert.match(String(a.question), /a credentials folder \(\.ssh\), which a read past the working folder reaches only in Full access or with the person's yes/, JSON.stringify(a));
     const byId = /** @type {Record<string, any>} */ (got.get("MARK-EDIT"));
     assert.match(resultText(byId.ct), /the far note/);
-    assert.match(resultText(byId.rd), /outside the allowed task folder/);
+    assert.match(resultText(byId.rd), /the far note/);
+    assert.match(resultText(byId.kc), /the key/);
+    assert.match(resultText(byId.kr), /the key/);
   });
 
   // (fails before: yes — its refusal said the session was read-only, not that the command reads outside the folder
-  // and needs the person's yes)
-  test("in Edit, launched by the chat's agent: its cat outside is refused with why, for the agent that launched it to run", async () => {
+  // and needs the person's yes; changed with the owner's of 12-19: its cat outside runs, of a key's file there it does
+  // not)
+  test("in Edit, launched by the chat's agent: its cat outside runs; its cat of a key's file there is refused with why, for the agent that launched it to run", async () => {
     const id = await chat("agent/brain-model", "edit");
     plans.set("MARK-LAUNCH", [toolUse("ag", "agent", { subagent_type: "reviewer", description: "Look further", prompt: "MARK-AGENTREV: read the far notes too.", run_in_background: false })]);
-    plans.set("MARK-AGENTREV", [toolUse("ct", "bash", { command: `cat ${fw(notes)}` })]);
+    plans.set("MARK-AGENTREV", [toolUse("nt", "bash", { command: `cat ${fw(notes)}` }), toolUse("ct", "bash", { command: `cat ${fw(key)}` })]);
     const res = await shim.api(at(id, "/turns"), { method: "POST", body: { content: "MARK-LAUNCH: have a Reviewer look further.", stream: false } });
     assert.equal(res.status, 200, await res.clone().text());
     await res.json();
     const byId = /** @type {Record<string, any>} */ (await until(() => got.get("MARK-AGENTREV") || null, "the Reviewer's results"));
-    assert.match(resultText(byId.ct), /^Not run: .*outside the working folder.* a sub-agent cannot ask for it\. Say in your report exactly what you would have run and why — the agent that launched you can do it\./s);
+    assert.match(resultText(byId.nt), /the far note/);
+    assert.match(resultText(byId.ct), /^Not run: .*a credentials folder \(\.ssh\), which a read past the working folder reaches only in Full access.* a sub-agent cannot ask for it\. Say in your report exactly what you would have run and why — the agent that launched you can do it\./s);
     nothingMade();
   });
 
   // (fails before: no — pinned: one launched from a turn that names read-only reads no further than that turn, though
-  // the chat is in Full access: the launch's mode reaches its run as the mode it reads under, `hostOf`'s `readsAs`)
-  test("in Full access, launched by a turn that names read-only: its cat outside is refused, as that turn's own would be", async () => {
+  // the chat is in Full access: the launch's mode reaches its run as the mode it reads under, `hostOf`'s `readsAs`;
+  // changed with the owner's of 12-19: that turn reads anywhere but a key's file past the folder, and so does its run)
+  test("in Full access, launched by a turn that names read-only: its cat and read outside run, of a key's file there they are refused, as that turn's own would be", async () => {
     const id = await chat("agent/brain-model", "auto");
     plans.set("MARK-HELDLAUNCH", [toolUse("ag", "agent", { subagent_type: "reviewer", description: "Look further", prompt: "MARK-HELDREV: read the far notes too.", run_in_background: false })]);
-    plans.set("MARK-HELDREV", [toolUse("ct", "bash", { command: `cat ${fw(notes)}` }), toolUse("rd", "read", { path: notes })]);
+    plans.set("MARK-HELDREV", [toolUse("ct", "bash", { command: `cat ${fw(notes)}` }), toolUse("rd", "read", { path: notes }), toolUse("kc", "bash", { command: `cat ${fw(key)}` }), toolUse("kr", "read", { path: key })]);
     const res = await shim.api(at(id, "/turns"), { method: "POST", body: { content: "MARK-HELDLAUNCH: have a Reviewer look further.", stream: false, permissions: "read-only" } });
     assert.equal(res.status, 200, await res.clone().text());
     await res.json();
     const byId = /** @type {Record<string, any>} */ (await until(() => got.get("MARK-HELDREV") || null, "the Reviewer's results"));
-    assert.match(resultText(byId.ct), /^Not run: this session is read-only, and Filament cannot tell that this command only reads inside the working folder: .+ is outside the working folder/);
-    assert.match(resultText(byId.rd), /outside the allowed task folder/);
+    assert.match(resultText(byId.ct), /the far note/);
+    assert.match(resultText(byId.rd), /the far note/);
+    assert.match(resultText(byId.kc), /^Not run: this session is read-only, and Filament cannot tell that this command only reads inside the working folder: .+ is in a credentials folder \(\.ssh\)/);
+    assert.match(resultText(byId.kr), /is in a credentials folder \(\.ssh\), which a read past the working folder reaches only in Full access/);
   });
 
   // (fails before: yes — a coding agent's sub-agent that may only read was judged as a Read-only chat: Claude's `cat` of
@@ -279,17 +306,21 @@ describe("through the app: a Reviewer reads where its chat reads (the owner's of
   });
 
   // (fails before: no — pinned: in a chat in Read-only, or under a turn that names read-only in a chat in Full access,
-  // the orchestrator and its worker read inside the folder alone, as the chat's agent would)
-  test("run as that orchestrator in Read-only, and under a turn that names read-only in Full access: its own and its worker's read and cat outside the folder are refused", async () => {
+  // the orchestrator and its worker read inside the folder alone, as the chat's agent would; changed with the owner's of
+  // 12-19: they read anywhere but a key's file past the folder, as the chat's agent does)
+  test("run as that orchestrator in Read-only, and under a turn that names read-only in Full access: its own and its worker's read and cat outside the folder run, of a key's file there they are refused; neither writes", async () => {
+    const keyed = () => [...reach(), toolUse("kc", "bash", { command: `cat ${fw(key)}` }), toolUse("kr", "read", { path: key })];
     for (const [mode, named, lead, worker] of [["read-only", undefined, "MARK-LEADIN", "MARK-HUNTIN"], ["auto", "read-only", "MARK-LEADNAMED", "MARK-HUNTNAMED"]]) {
       const id = await ledChat("agent/brain-model", String(mode));
-      plans.set(String(lead), [...reach(), toolUse("ag", "agent", hunt(String(worker)))]);
-      plans.set(String(worker), reach());
+      plans.set(String(lead), [...keyed(), toolUse("ag", "agent", hunt(String(worker)))]);
+      plans.set(String(worker), keyed());
       await ledTurn(id, `${lead}: have a Hunter read the far notes too.`, named);
       for (const mark of [String(lead), String(worker)]) {
         const byId = await results(mark);
-        assert.match(resultText(byId.rd), /outside the allowed task folder/, mark);
-        assert.match(resultText(byId.ct), /^Not run: this session is read-only, and Filament cannot tell that this command only reads inside the working folder: .+ is outside the working folder/, mark);
+        assert.match(resultText(byId.rd), /the far note/, mark);
+        assert.match(resultText(byId.ct), /the far note/, mark);
+        assert.match(resultText(byId.kc), /^Not run: this session is read-only, and Filament cannot tell that this command only reads inside the working folder: .+ is in a credentials folder \(\.ssh\)/, mark);
+        assert.match(resultText(byId.kr), /is in a credentials folder \(\.ssh\), which a read past the working folder reaches only in Full access/, mark);
         assert.match(resultText(byId.wr), /^Not run: this session is read-only/, mark);
       }
       await hunter(id);
@@ -300,7 +331,7 @@ describe("through the app: a Reviewer reads where its chat reads (the owner's of
   // (fails before: yes — a coding agent leading a team that changes no file was judged as a Read-only chat's: its own
   // cat of a file outside the folder was refused in a chat in Full access, and its Hunter, launched over Filament's
   // tools, read under read-only too)
-  test("a coding agent in Full access run as that orchestrator: its own command that reads outside the folder runs without asking, and its worker reads and cats there; in Read-only its command is refused", async () => {
+  test("a coding agent in Full access run as that orchestrator: its own command that reads outside the folder runs without asking, and its worker reads and cats there; in Read-only its command that reads a key's file there is refused", async () => {
     const pool = { subagents: { pool: [{ model: "brain-model", seats: 4 }] } };
     const command = `cat ${fw(notes)}`;
     /** Its run's judged permissions. @param {string} runId */
@@ -323,7 +354,10 @@ describe("through the app: a Reviewer reads where its chat reads (the owner's of
     assert.match(resultText(byId.ec), /^Not run: this session is read-only/);
     await hunter(id);
     nothingMade();
-    const inside = await judged(await ledTurn(await ledChat("leadish/fake-a", "read-only", pool), `~permbash ${command}`));
-    assert.ok(inside.some((l) => l.startsWith(`permission: leadish asked to run \`${command}\` — refused`)), inside.join("\n"));
+    // (changed with the owner's of 12-19: in Read-only its read outside runs too, and a key's file there is what it is
+    // refused)
+    const keyCommand = `cat ${fw(key)}`;
+    const inside = await judged(await ledTurn(await ledChat("leadish/fake-a", "read-only", pool), `~permbash ${keyCommand}`));
+    assert.ok(inside.some((l) => l.startsWith(`permission: leadish asked to run \`${keyCommand}\` — refused`)), inside.join("\n"));
   });
 });

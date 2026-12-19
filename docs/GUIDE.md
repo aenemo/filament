@@ -5140,8 +5140,9 @@ choosing **Discard**. The project list shows the path to each repository in the 
 If you only need to read another repository from an ordinary chat, you can keep the existing layout.
 
 - **Settings › Permissions › Folders it may also read** lists the other repositories, for every chat or for this
-  project alone (*Applies to*). The agent reads, greps and globs there without asking; Claude Code and Antigravity get
-  them as their sessions' added folders, and Codex is told them in words.
+  project alone (*Applies to*). Filament's agent reads anywhere already (see *How far the hands reach*); Claude Code
+  and Antigravity get these as their sessions' added folders, Codex is told them in words, and another machine's
+  agents' chat may read there beside its own folder.
 - **A write in one of them** is a write outside the project folder: in *edit* and *ask* it asks first, each time, and
   in Full access it asks nothing (see *How far the hands reach*). A command runs in a real shell, so `git` run with
   `-C` or after a `cd` works in each repository as it would for you.
@@ -5697,18 +5698,24 @@ Code's edits over the bridge show the same way; a Codex edit outside git names o
 A call that failed opens on its error, never on a change it did not make. An old turn read back from the archive
 opens the same way.
 
-**How far the hands reach.** `read`, `write`, `edit`, `grep` and `glob` stay inside the project folder. A read, grep or
-glob may also reach the folders the project or your defaults add for reading (`loop.addedFolders`; a run that only
-reads, its repository's worktrees too), and beyond them is refused. A write or an
-edit that resolves outside the project folder asks first in *edit* and *ask*, through a symlink or junction too, and the check is
-case-insensitive on Windows; such a yes is never learned. Under *auto* (Full access) both fences are off: a read reaches
-past the added folders, and a write outside the folder asks nothing. A sub-agent that only reads because its card or its
-launch says so — the Reviewer, one launched with *May* lowered to reading — changes nothing in any mode, and reads where the chat's mode lets the chat's own agent read (where the turn that launched it
-was held to a mode, that turn's): in a chat in Full access its read, grep and glob reach anywhere, and its commands
-that only read run wherever they read; in *edit* and *ask* such a command outside the folder asks you, on its card when
-you launched it, and one your agent launched says in its report what it would have run; in a chat in *read-only* it
-reads inside the folder. An orchestrator that changes no file (Bug Hunter) leading a chat reads the same way: it and
-every worker it launches change nothing, and read where the chat's mode lets your agent read. `bash` is different by
+**How far the hands reach.** A `read`, `grep` or `glob` reaches anywhere, in every mode, and a command that only reads
+runs unasked in every mode wherever it reads: the project a chat works on may lie outside its folder, and a `/plan`
+turn, read-only, reads it as the chat's other turns do. Short of Full access, past the folder, Filament's data folder
+(its keys), the credentials folders (`~/.ssh`, `~/.aws`, the coding agents' sign-ins, a browser's profile; a package
+cache's sign-ins alone; another project's `.claude` or `.cursor` is its settings, and read) and a secret's file by
+its name (`~/.netrc`, another project's `.env`) are the exception: such a read — a `read`, a coding agent's own, a
+command's, a search whose tree holds one, a wildcard that picks one — asks first in *edit* and *ask*, a yes letting
+that one through and never learned, and is refused in *read-only*. Filament's own `grep` and `glob` leave such files
+out of what they find, and run unasked. `git` is the
+other: its reading forms run only in the chat's own repository — in a run that only reads, its worktrees too — since a
+repository's config can run commands. `write` and
+`edit` stay inside the project folder: one that resolves outside it asks first in *edit* and *ask*, through a symlink or
+junction too, and the check is case-insensitive on Windows; such a yes is never learned. Under *auto* (Full access) a
+write outside the folder asks nothing. Another machine's agents' chat short of Full control reads inside its folder and
+the folders added for reading (`loop.addedFolders`) alone, and a worker in its worktree never reads your folder,
+whose files differ from its copy — by its path, nor by a search from a folder that holds it. A sub-agent that only reads because its card or its launch says so — the
+Reviewer, one launched with *May* lowered to reading — changes nothing in any mode, and neither does an orchestrator
+that changes no file (Bug Hunter) leading a chat, nor any worker it launches. `bash` is different by
 nature: it runs a real shell with *your* user rights, starting in the folder, so a command can `cd ..` and reach anything you could reach. It does not inherit your environment whole (next
 paragraph). A long output keeps its tail, where errors live, and the whole of it goes to a temp file that is deleted
 after 30 minutes; every cut says how to read on.
@@ -9044,7 +9051,9 @@ older rounds, keeping the newest three or just one. When that alone would leave 
 at the same time by the chat's chosen method. A warm cache lets the same model read both summaries' source material
 from the running turn. The history writer reads through the current request and leaves that request out of
 the summary. When a turn resumes, it includes the work before the pause. The pending call stays with its answer.
-Files brought back take at most a tenth of the line and half of what the summary freed.
+Files brought back take at most a tenth of the line and half of what the summary freed. They come back from wherever
+the agent's reads reach; outside the chat's folder, a file in Filament's data folder, a repository's `.git` or a
+credentials folder, a secret's file and a private key are only named.
 A rounds summary needs a tenth of the line in work it can replace. If the attempt fails, Filament waits for
 another tenth before trying again. Past the model's window it tries with any older work available.
 

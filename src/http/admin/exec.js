@@ -255,7 +255,9 @@ export function execRoutes(a) {
     const fenced = device !== null && !fullControl(a.devices, device);
     // Nor does a command of theirs touch Filament's data folder, in any mode, as their chat's bash never does (s0d).
     if (fenced && filamentFolderNamed({ name: "bash", input }, root)) return { mode, redact: redactorOf(doc?.privacy?.redact), verdict: /** @type {const} */ ("refuse"), text: FOLDER_REFUSED, rule: null };
-    const readsOnly = (/** @type {string} */ c) => readOnlyCommand(c, { root, shell: SHELL, env: safeEnv(), agentsDevice: fenced });
+    // The person's own reads land anywhere, but outside Full access none of the keys and secrets past the folder
+    // (fs-fence.js `keptPast`), as their chats' commands do (the owner's of 12-19).
+    const readsOnly = (/** @type {string} */ c) => readOnlyCommand(c, { root, shell: SHELL, env: safeEnv(), agentsDevice: fenced, anywhere: !fenced, past: mode !== "auto" });
     const g = gate(mode, "bash", input, null, undefined, readsOnly, root);
     return { mode, redact: redactorOf(doc?.privacy?.redact), ...ruled(g, ruleFor(rulesFrom(doc), "bash", input, { root, shell: SHELL.kind }), "bash", input, root, (c) => !!readsOnly(c)?.ok) };
   };

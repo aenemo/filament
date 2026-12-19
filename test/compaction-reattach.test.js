@@ -19,6 +19,7 @@ import { resolveSettings } from "../src/services/session-settings.js";
 import { applyTasks, openGraphText, showText } from "../src/core/task-graph.js";
 import { compactionFacts, roundCompactionWords } from "../src/ui/harness/lib/labels.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
+import { keepFromAgents } from "../src/adapters/tools/fs-fence.js";
 
 const use = (/** @type {string} */ id, /** @type {string} */ name, /** @type {any} */ input) => ({ type: "tool_use", id, name, input });
 const said = (/** @type {any[]} */ blocks) => ({ role: "assistant", content: blocks });
@@ -287,6 +288,39 @@ describe("AH-D9 step 3: the block", () => {
     // binary file as text)
     const more = reattachBlock({ files: ["wordy.txt", "blob.dat"], plan: null, root, rules: [], redact: null, window: 200_000 });
     assert.deepEqual(more.files.map((f) => [f.path, f.why ?? "shown"]), [["wordy.txt", "29 KB: too big to bring back whole"], ["blob.dat", "a binary file"]]);
+  });
+
+  // (fails before: yes — the owner's of 12-19: a chat whose agent works on a project outside its folder (ZSwarm's) got
+  // that project's files named "outside the session's folder" after each compaction, though its own reads reach there)
+  test("outside the folder, a file comes back where the agent's reads reach; what Filament never reads of its own accord is named why; fenced, none comes back", () => {
+    const ssh = join(outside, ".ssh");
+    mkdirSync(ssh, { recursive: true });
+    writeFileSync(join(ssh, "config"), "Host far\n");
+    writeFileSync(join(outside, ".env"), "TOKEN=abc123\n");
+    writeFileSync(join(outside, "deploy.txt"), "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\n");
+    const data = join(outside, "filament-data");
+    mkdirSync(data, { recursive: true });
+    writeFileSync(join(data, "config.json"), "{}\n");
+    const files = [join(outside, "far.js"), join(ssh, "config"), join(outside, ".env"), join(outside, "deploy.txt"), join(data, "config.json")];
+    const release = keepFromAgents(data);
+    try {
+      const b = reattachBlock({ files, plan: null, root, rules: [], redact: null, window: 200_000, fenced: false });
+      assert.deepEqual(b.files.map((f) => f.why ?? "shown"), ["shown", "in a credentials folder (.ssh)", "a secret's file by its name", "a private key", "in Filament's data folder"]);
+      assert.ok(b.text.includes("far away") && !b.text.includes("abc123") && !b.text.includes("Host far"), b.text);
+      // A file inside the folder comes back as it did, its secrets redacted where the session redacts them.
+      assert.deepEqual(reattachBlock({ files: ["secret.env"], plan: null, root, rules: [], redact: null, window: 200_000, fenced: false }).files, [{ path: "secret.env", shown: true }]);
+      const fenced = reattachBlock({ files, plan: null, root, rules: [], redact: null, window: 200_000, fenced: true });
+      assert.deepEqual(fenced.files.map((f) => f.why ?? "shown"), files.map(() => "outside the session's folder"));
+      // (fails before: yes — the review of 12-19: inside its folder, another machine's agents' chat had a repository's own
+      // .git file back after a summary, which its read of was refused)
+      mkdirSync(join(root, "vendor", ".git"), { recursive: true });
+      writeFileSync(join(root, "vendor", ".git", "config"), "[remote]\n");
+      const theirs = reattachBlock({ files: ["vendor/.git/config", "secret.env"], plan: null, root, rules: [], redact: null, window: 200_000, fenced: true });
+      assert.deepEqual(theirs.files.map((f) => f.why ?? "shown"), ["in a repository's own .git folder", "shown"]);
+      assert.deepEqual(reattachBlock({ files: ["vendor/.git/config"], plan: null, root, rules: [], redact: null, window: 200_000, fenced: false }).files, [{ path: "vendor/.git/config", shown: true }], "the person's own, as before");
+    } finally {
+      release();
+    }
   });
 
   // (fails before: yes — there was no reattach module)

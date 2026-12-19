@@ -7,7 +7,7 @@
 // that shares the folder are not fenced: they keep their mode.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, sep } from "node:path";
 import { runAgentTurn } from "../src/app/agent/loop.js";
@@ -143,6 +143,22 @@ test("a worker on Filament's loop in its own worktree, under Auto: a path of you
 });
 
 // (fails before: yes — the same)
+// (fails before: no — a guard: a worker reads elsewhere as the chat's agent does (the owner's of 12-19), and its fence
+// alone keeps it off the developer's folder, whose files differ from its copy)
+test("a worker's command that only reads, named into your folder by its path, is refused; one that reads elsewhere runs", async () => {
+  const { folder, worktree } = places();
+  writeFileSync(join(folder, "value.js"), "export const v = 1;\n");
+  const away = mkdtempSync(join(tmpdir(), "filament-loop-away-"));
+  made.push(away);
+  writeFileSync(join(away, "notes.txt"), "a note\n");
+  const mine = `cat "${fwd(join(folder, "value.js"))}"`;
+  const theirs = `cat "${fwd(join(away, "notes.txt"))}"`;
+  const { ran, answers } = await turn([{ name: "bash", input: { command: mine } }, { name: "bash", input: { command: theirs } }], { root: worktree, fence: { folder } });
+  assert.deepEqual(ran, [["bash", theirs]]);
+  assert.equal(answers[0].text, strayWords({ command: mine }, worktree, folder));
+  assert.deepEqual(answers.map((a) => a.error), [true, false]);
+});
+
 test("a background command that climbs out of the worktree, and a delegated read of your folder, are refused too; a delegated read of the worktree runs", async () => {
   const { folder, worktree } = places();
   const mine = join(folder, "value.js");

@@ -29,15 +29,15 @@
 //   the folders' links it walks into too.
 import { readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, delimiter, isAbsolute, join, relative, resolve } from "node:path";
-import { holdsKept, keptFromAgents, keptWords, resolveInside } from "./fs-fence.js";
-import { DEVICE, NOT_READ_BY_THEM, outsideWords, readOnlyGit, reaches, readsAt, within } from "./read-only-commands.js";
+import { PAST_KEPT_WORDS, holdsKept, keptFromAgents, keptPast, keptWords, resolveInside, walksIntoPast } from "./fs-fence.js";
+import { DEVICE, NOT_READ_BY_THEM, outsideWords, pickedPast, readOnlyGit, reaches, readsAt, within } from "./read-only-commands.js";
 
 /** @typedef {import("./read-only-commands.js").Verdict} Verdict */
 /** A word as the cmdlet receives it; `quoted` when it was written in quotes (never a parameter's name). @typedef {{ text: string, quoted: boolean }} Word */
 /** Where the script stands: the working folder (and its real path), the folder it runs in, whether this is Windows,
  * the folders added to it that a read may also land in, whether it runs for another machine's agents (`theirs`), and
  * whether its reads land anywhere (`anywhere`).
- * @typedef {{ root: string, realRoot: string, cwd: string, win: boolean, reads: readonly import("./read-only-commands.js").Added[], theirs: boolean, anywhere: boolean }} Place */
+ * @typedef {{ root: string, realRoot: string, cwd: string, win: boolean, reads: readonly import("./read-only-commands.js").Added[], theirs: boolean, anywhere: boolean, past: boolean }} Place */
 /** What a parameter's value is: a path that may hold wildcards, a path read by its letters, any text, a count, or one of a few words. @typedef {"path" | "literal" | "text" | "int" | readonly string[]} Kind */
 /**
  * What a cmdlet may take: `switches` alone, `values` each with one value, `alias` other names of either, `positional`
@@ -185,7 +185,10 @@ function place(text, at) {
     named = true;
   }
   const abs = resolve(at.cwd, text);
-  if (at.anywhere) return { ok: true, abs };
+  if (at.anywhere) {
+    const kept = at.past ? keptPast(abs, [at.root, ...at.reads.map((r) => r.dir)]) : "";
+    return kept ? no(`${text} is in ${keptWords(kept)}, ${PAST_KEPT_WORDS}`) : { ok: true, abs };
+  }
   try {
     resolveInside(at.root, abs, { reads: at.reads.map((r) => r.dir), theirs: at.theirs });
   } catch (/** @type {any} */ e) {
@@ -215,7 +218,9 @@ function wild(text, at) {
   } catch {
     return no(`${text}: its folder cannot be read`);
   }
-  return folder;
+  // PowerShell's `*` picks a name that starts with `.`.
+  const picked = pickedPast(folder.abs, text.slice(cut + 1), at, true);
+  return picked ? no(`${text} picks ${picked.at}, in ${keptWords(picked.kept)}, ${PAST_KEPT_WORDS}`) : folder;
 }
 
 /**
@@ -415,6 +420,11 @@ function command(spec, args, at, first, piped = false) {
       // credentials folder — where it starts, or below it where it recurses (fs-fence.js `keptFromAgents`).
       const kept = at.theirs && piped ? keptIn(dir, at, deep) : null;
       if (kept) return no(`${name}: ${kept}`);
+      // For the person's own agent outside Full access, none of what a read past the working folder keeps where it
+      // starts, or below it (fs-fence.js `walksIntoPast`).
+      const past = at.past && piped ? walksIntoPast(dir, [at.root, ...at.reads.map((r) => r.dir)], { deep, follow: true }) : null;
+      if (past === "many") return no(`${name}: it lists too many folders to check here for a key or a secret's file, ${PAST_KEPT_WORDS}`);
+      if (past) return no(`${name}: it lists ${past.at}, in ${keptWords(past.kept)}, ${PAST_KEPT_WORDS}`);
     }
   }
   return YES;
@@ -523,15 +533,16 @@ function runner(program, env, at) {
  * Whether a PowerShell `script` only reads, run in the working folder `root` — or in `cwd` inside it — with `env`
  * (the hands' `safeEnv()`): yes, or no with the reason. Anything this reader cannot read is a no.
  * @param {string} script
- * @param {{ root: string, cwd?: string | null, program?: string | null, env?: Record<string, string | undefined>, platform?: string, reads?: readonly string[], agentsDevice?: boolean, anywhere?: boolean }} o
+ * @param {{ root: string, cwd?: string | null, program?: string | null, env?: Record<string, string | undefined>, platform?: string, reads?: readonly string[], agentsDevice?: boolean, anywhere?: boolean, past?: boolean }} o
  *   `cwd`: the folder the script runs in, when the agent names another than the working folder; `program`: the
  *   PowerShell the agent names (`runner`); `reads`: the folders added to the working folder, where a path it reads
  *   may land too; `agentsDevice`: the script runs for another machine's agents, for whom a path in a repository's own
  *   `.git` or a credentials folder is no read (read-only-commands.js `NOT_READ_BY_THEM`); `anywhere`: its reads may land
- *   anywhere (read-only-commands.js `readOnlyCommand`), never for another machine's agents
+ *   anywhere (read-only-commands.js `readOnlyCommand`), never for another machine's agents; `past`: with `anywhere`,
+ *   what fs-fence.js `keptPast` keeps stays out, for the person's own agent outside Full access
  * @returns {Verdict}
  */
-export function readOnlyPowerShell(script, { root, cwd = null, program = null, env = {}, platform = process.platform, reads = [], agentsDevice = false, anywhere = false }) {
+export function readOnlyPowerShell(script, { root, cwd = null, program = null, env = {}, platform = process.platform, reads = [], agentsDevice = false, anywhere = false, past = false }) {
   let realRoot = "";
   try {
     realRoot = realpathSync(root);
@@ -539,7 +550,7 @@ export function readOnlyPowerShell(script, { root, cwd = null, program = null, e
     return no("the working folder does not exist");
   }
   /** @type {Place} */
-  const at = { root, realRoot, cwd: resolve(root), win: platform === "win32", reads: readsAt(reads), theirs: agentsDevice, anywhere: anywhere && !agentsDevice };
+  const at = { root, realRoot, cwd: resolve(root), win: platform === "win32", reads: readsAt(reads), theirs: agentsDevice, anywhere: anywhere && !agentsDevice, past: past && anywhere && !agentsDevice };
   if (cwd) {
     // Inside, and with no link on the way: a path's leading `..` is read by its letters from it. Where its reads land
     // anywhere, any folder that is there.

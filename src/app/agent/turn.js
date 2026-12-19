@@ -996,6 +996,15 @@ export function createAgentLoopTurn(deps) {
     const metaReads = !fenced && metaReadOnly ? sessionMode({ config, archive: null, chain: null, sit: null, header: inboundHeaders["x-filament-permissions"] }).fixed : undefined;
     const readsAs = fenced ? undefined : host?.may === "read" ? (host.readsAs ?? null) : metaReads;
     const { fixed: fixedMode, docNow, modeNow, readsNow, held: heldReads } = sessionMode({ config, archive: archiveOf, chain: sessionChain || chainRef || null, sit: memState?.sit, header: metaReadOnly ? "read-only" : inboundHeaders["x-filament-permissions"], devices: deps.devices ?? null, device: agentDevice, readsAs });
+    /**
+     * Whether a read keeps to the folder and the folders added to it, short of Full access: in another machine's agents'
+     * chat. Anywhere else a read lands anywhere, in every mode (the owner's of 12-19) — a worker's too, whose fence keeps
+     * it out of the developer's folder — but outside Full access none of the keys and secrets past the folder
+     * (`readsPast`, fs-fence.js `keptPast`); a write keeps its fence.
+     */
+    const readsFenced = () => fenced && readsNow() !== "auto";
+    /** Whether a read past the folder keeps out of what fs-fence.js `keptPast` names: unfenced, short of Full access. */
+    const readsPast = () => !readsFenced() && readsNow() !== "auto";
     /** The mode the turn begins under: what its record, its run and the ops line say. */
     const mode = modeNow();
     // A run that only reads for the whole of its turn — its request names read-only, as a Reviewer's does — reads its
@@ -2188,12 +2197,14 @@ export function createAgentLoopTurn(deps) {
      * @type {import("./loop.js").LoopArgs["runHand"]}
      */
     const runHandFn = async (name, input, { root: r, signal, onOutput = null, movable = null, onMoved = null, mayAct = null, mayLook = null, outside = false, afterWrite = false, remote = null, ask = null }) => {
-      // A write outside the chat's folder the developer said yes to passes the fence, that call alone (A2b). In another
-      // machine's agents' chat without Full control the fence keeps a repository's own .git and a credentials folder from
-      // its read, grep and glob too (`theirs`, fs-fence.js `keptFromAgents`). Its read, grep and glob reach where its
-      // reads land (`readsNow`): a run held to reading in a chat in Full access reads anywhere, as the chat's agent does.
+      // A write outside the chat's folder the developer said yes to passes the fence, that call alone (A2b), as does a read
+      // of what a read past the folder keeps (tools.js `gate`'s `kept`). Its read,
+      // grep and glob reach anywhere in every mode, as a coding agent's own reads do (the owner's of 12-19: a /plan turn
+      // of a chat in Full access could not read the project it plans for). In another machine's agents' chat without
+      // Full control they keep to the folder, and the fence keeps a repository's own .git and a credentials folder from
+      // them (`theirs`, fs-fence.js `keptFromAgents`).
       const writes = name === "write" || name === "edit";
-      const take = { maxBytes: RESULT_BUDGET_BYTES, redact, fenced: (writes ? modeNow() : readsNow()) !== "auto" && !(outside && writes), theirs: fenced };
+      const take = { maxBytes: RESULT_BUDGET_BYTES, redact, fenced: writes ? modeNow() !== "auto" && !outside : readsFenced(), theirs: fenced, past: !writes && readsPast() && !outside };
       // A patch moves to a worktree for what needs a checkout, the call past its gate (the owner's plan of 11-09): a
       // command; the language server — after a write, only where one serves the file —; a page of the folder's in the
       // browser.
@@ -2304,7 +2315,7 @@ export function createAgentLoopTurn(deps) {
             let text;
             try {
               // The reader takes text: an image is the line that names it (TL-D17). A patch's reads come from its overlay.
-              const o = { redact, fenced: readsNow() !== "auto", theirs: fenced, reads: [...added.folders, ...worktreeReads, ...linksNow()], fetchLfs: host?.fetchLfs ?? null };
+              const o = { redact, fenced: readsFenced(), theirs: fenced, past: readsPast(), reads: [...added.folders, ...worktreeReads, ...linksNow()], fetchLfs: host?.fetchLfs ?? null };
               text = String(patchHands ? await patchHand("read", { path: p }, patchHands, { root: r, ...o }) : await hand("read", { path: p }, r, o));
             } catch (/** @type {any} */ e) {
               text = `(could not read: ${e.message})`;
@@ -2752,8 +2763,9 @@ export function createAgentLoopTurn(deps) {
           throw e;
         }
       },
-      // What comes back after a fold's summary (HarnessV3-AtHome AH-D9 b): read from this turn's folder, fenced to it
-      // whatever the mode, under the session's rules and redaction, within a tenth of the line — or of the one assumed when none is known — and within the `room` the fold names: half of what it freed.
+      // What comes back after a fold's summary (HarnessV3-AtHome AH-D9 b): read from wherever the agent's reads reach —
+      // its folder alone in another machine's agents' chat short of Full access —, under the session's rules and
+      // redaction, within a tenth of the line — or of the one assumed when none is known — and within the `room` the fold names: half of what it freed.
       // A side agent's: no files — its own summary says what it read — its plan and graph alone. Last, what is still
       // open for this agent: a side agent's own commands; the main agent's every command, and its sub-agents. A team's
       // lead — the session's loop leading its team, never the main agent of a session with none — hears its workers of
@@ -2777,6 +2789,7 @@ export function createAgentLoopTurn(deps) {
           root,
           rules,
           redact,
+          fenced: readsFenced(),
           window: compact.usable || profile.window || ASSUMED_WINDOW,
           open: open.lines,
           dismiss: !!openFor,
@@ -3000,7 +3013,7 @@ export function createAgentLoopTurn(deps) {
             // What its agent attaches is read as its own read tool reads (`runHandFn`'s fence, its read rules), at the call.
             attach: () => {
               const reads = [...added.folders, ...worktreeReads, ...linksNow()];
-              return { judge: readJudge({ root, rules, fenced: modeNow() !== "auto", reads, theirs: fenced }), redact, pictures: () => (knowsPictures ? [...openedWith, ...heardPictures] : null), folders: [...(root ? [root] : []), ...reads] };
+              return { judge: readJudge({ root, rules, fenced: readsFenced(), reads, theirs: fenced }), redact, pictures: () => (knowsPictures ? [...openedWith, ...heardPictures] : null), folders: [...(root ? [root] : []), ...reads] };
             },
           })
         : null;

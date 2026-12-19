@@ -11,7 +11,8 @@ import { existsSync, lstatSync, readdirSync, readlinkSync, realpath as realpathB
 import { lstat, mkdir, open, readlink, realpath, rename, unlink, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { basename, resolve, dirname, join, parse, relative, sep } from "node:path";
-import { credentialFolderOf } from "../../core/secret-files.js";
+import { homedir } from "node:os";
+import { CREDENTIAL_FOLDERS, SECRET_FILE, credentialFolderOf, keptPastOf } from "../../core/secret-files.js";
 
 /** The error a tool shows the model as its result line; a refused path reads like any other tool failure. */
 export class HandError extends Error {}
@@ -304,8 +305,8 @@ export function inGitFolder(path, bases) {
   return named(abs, bases.map((b) => resolve(b))) || named(resolvedPath(abs), bases.map((b) => resolvedPath(resolve(b))));
 }
 
-/** What `keptFromAgents` found, in words. @param {string} kept */
-export const keptWords = (kept) => (kept === ".git" ? "a repository's own .git folder" : kept === FILAMENT_KEPT ? "Filament's data folder" : `a credentials folder (${kept})`);
+/** What `keptFromAgents` or `keptPast` found, in words. @param {string} kept */
+export const keptWords = (kept) => (kept === ".git" ? "a repository's own .git folder" : kept === FILAMENT_KEPT ? "Filament's data folder" : kept === SECRET_FILE ? "a secret's file by its name" : `a credentials folder (${kept})`);
 /** Why a read of `asked` is refused another machine's agents, in words. @param {string} asked  as named @param {string} kept  `keptFromAgents`'s */
 export const keptRefusal = (asked, kept) =>
   kept === FILAMENT_KEPT
@@ -325,8 +326,61 @@ export function keptBelow(dir, bases) {
   return (file) => !!keptByNames(join(real, relative(at, resolve(file))), realBases);
 }
 
+/** Why a read is refused past the working folder (`keptPast`), after where it is. */
+export const PAST_KEPT_WORDS = "which a read past the working folder reaches only in Full access or with the person's yes";
+
+/**
+ * `keptPast` by a path's names as they stand: none inside `bases`; Filament's data folder; else secret-files.js
+ * `keptPastOf`. @param {string} p @param {readonly string[]} bases
+ */
+const pastByNames = (p, bases) => (bases.some((b) => contained(p, b)) ? "" : keptFolders().some((d) => contained(p, d)) ? FILAMENT_KEPT : keptPastOf(p, homedir()));
+
+/**
+ * What a read past the folders `bases` keeps the person's own agent out of outside Full access (the owner's of 12-19: a
+ * read lands anywhere, but a key read in Read-only or Edit could leave with the agent's next fetch): Filament's data
+ * folder, which holds its keys, a credentials folder or a secret's file (secret-files.js `keptPastOf`) — by the path's
+ * names, and again where the filesystem resolves it; "" for none. Inside the working folder and the folders added to
+ * it, nothing.
+ * @param {string} path  whole @param {readonly string[]} bases
+ */
+export function keptPast(path, bases) {
+  const abs = resolve(path);
+  return pastByNames(abs, bases.map((b) => resolve(b))) || pastByNames(resolvedPath(abs), bases.map((b) => resolvedPath(resolve(b))));
+}
+
+/**
+ * Whether a file a search found below `dir` is one `keptPast` keeps, `dir` resolved once for them all.
+ * @param {string} dir @param {readonly string[]} bases @returns {(file: string) => boolean}
+ */
+export function keptPastBelow(dir, bases) {
+  const at = resolve(dir);
+  const real = resolvedPath(at);
+  const realBases = bases.map((b) => resolvedPath(resolve(b)));
+  return (file) => !!pastByNames(join(real, relative(at, resolve(file))), realBases);
+}
+
+/**
+ * What a search that reads every file below `dir` walks into that `keptPast` keeps: `dir` is in one; it holds Filament's
+ * data folder or a credentials folder of the home folder, told without a walk; else the first such folder or secret's
+ * file its tree holds (`holdsKept`, `past`), or "many" where it holds too many folders to tell; null for none. `o`:
+ * `holdsKept`'s, for how the command walks.
+ * @param {string} dir @param {readonly string[]} bases @param {{ deep?: boolean, follow?: boolean, hidden?: (folder: string, name: string) => boolean }} [o]
+ * @returns {{ kept: string, at: string } | "many" | null}
+ */
+export function walksIntoPast(dir, bases, o = {}) {
+  const own = keptPast(dir, bases);
+  if (own) return { kept: own, at: resolve(dir) };
+  const at = [resolve(dir), resolvedPath(resolve(dir))].map((d) => d.toLowerCase());
+  const home = homedir();
+  /** @type {[string, string][]} */
+  const kept = [...keptFolders().map((d) => /** @type {[string, string]} */ ([d, FILAMENT_KEPT])), ...CREDENTIAL_FOLDERS.map((c) => /** @type {[string, string]} */ ([join(home, ...c), c.join("/")]))];
+  const holds = (/** @type {string} */ folder) => at.some((d) => folder.toLowerCase() === d || folder.toLowerCase().startsWith(d.endsWith(sep) ? d : d + sep));
+  const found = kept.find(([folder]) => holds(folder) && !bases.some((b) => contained(folder, resolve(b))));
+  return found ? { kept: found[1], at: found[0] } : holdsKept(dir, bases, { ...o, past: true });
+}
+
 /** How many folders `holdsKept` looks through before it says it cannot tell. */
-const HOLDS_MAX = 5000;
+export const HOLDS_MAX = 5000;
 /** Whether a path is a folder, through a link where it is one. @param {string} p */
 const isFolder = (p) => {
   try {
@@ -345,12 +399,14 @@ const isFolder = (p) => {
  * a file that names its git folder and holds no config, and a search of a worktree, or of a copy, would ask every time
  * for it. `deep` false: a listing of `dir` alone read file by file, so its links to what is no folder alone. `hidden`:
  * whether the walk goes into a folder whose name starts with `.` — by the folder it is in, its real path, and its name —,
- * for a command whose own walk passes over hidden names (rg's); without it, into every one.
+ * for a command whose own walk passes over hidden names (rg's); without it, into every one. `past`: what a read past the
+ * working folder keeps instead (`keptPast`), files among it — a secret's file by its name —, and no walk into `bases`:
+ * nothing in them is kept, and each of a big one's folders walked would leave a search from above it too many to tell.
  * @param {string} dir @param {readonly string[]} bases
- * @param {{ deep?: boolean, follow?: boolean, hidden?: (folder: string, name: string) => boolean }} [o]
+ * @param {{ deep?: boolean, follow?: boolean, hidden?: (folder: string, name: string) => boolean, past?: boolean }} [o]
  * @returns {{ kept: string, at: string } | "many" | null}
  */
-export function holdsKept(dir, bases, { deep = true, follow = false, hidden } = {}) {
+export function holdsKept(dir, bases, { deep = true, follow = false, hidden, past = false } = {}) {
   const realBases = bases.map((b) => resolvedPath(resolve(b)));
   const todo = [resolvedPath(resolve(dir))];
   const seen = new Set(todo.map(normCase));
@@ -364,16 +420,21 @@ export function holdsKept(dir, bases, { deep = true, follow = false, hidden } = 
       continue;
     }
     for (const e of entries) {
-      if (e.isFile() || (hidden && e.name.startsWith(".") && !hidden(todo[i], e.name))) continue;
+      if ((e.isFile() && !past) || (hidden && e.name.startsWith(".") && !hidden(todo[i], e.name))) continue;
       const p = join(todo[i], e.name);
+      if (e.isFile()) {
+        const kept = pastByNames(p, realBases);
+        if (kept) return { kept, at: p };
+        continue;
+      }
       const link = e.isSymbolicLink();
       if (!deep && !link) continue;
       const to = link ? resolvedPath(p) : p;
       const folder = link ? (follow || !deep) && isFolder(to) : e.isDirectory();
       if (!deep && folder) continue;
-      const kept = keptByNames(to, realBases);
+      const kept = past ? pastByNames(to, realBases) : keptByNames(to, realBases);
       if (kept) return { kept, at: p };
-      if (deep && folder && !seen.has(normCase(to))) {
+      if (deep && folder && !seen.has(normCase(to)) && !(past && realBases.some((b) => contained(to, b)))) {
         seen.add(normCase(to));
         todo.push(to);
       }
@@ -387,10 +448,11 @@ export function holdsKept(dir, bases, { deep = true, follow = false, hidden } = 
  * in (`loop.addedFolders`, HarnessV4_Overnight_Plan OV-D22; a run that only reads, its repository's worktrees too — the
  * owner's of 11-09), each held to the same two tests; a caller that writes passes none. `theirs`: the read is for
  * another machine's agents without Full control, and a path inside that `keptFromAgents` names is refused too, its
- * error's `kept` saying what it is in.
+ * error's `kept` saying what it is in. `past`: unfenced, a read of the person's own agent outside Full access, which a
+ * path `keptPast` names is refused, its `kept` the same.
  * @param {string | null | undefined} root
  * @param {unknown} p
- * @param {{ fenced?: boolean, reads?: readonly string[], theirs?: boolean }} [o]
+ * @param {{ fenced?: boolean, reads?: readonly string[], theirs?: boolean, past?: boolean }} [o]
  * @returns {string}
  */
 export function resolveInside(root, p, o = {}) {
@@ -411,10 +473,10 @@ const entryAt = (abs) => {
  * `resolveInside`'s judgement: the path as named, and where it lands (`landsAt`) — as named, unfenced. `entry`: where
  * the name itself stands (`entryAt`), for a delete.
  * @param {string | null | undefined} root @param {unknown} p
- * @param {{ fenced?: boolean, reads?: readonly string[], theirs?: boolean, entry?: boolean }} [o]
+ * @param {{ fenced?: boolean, reads?: readonly string[], theirs?: boolean, past?: boolean, entry?: boolean }} [o]
  * @returns {{ abs: string, real: string }}
  */
-function judged(root, p, { fenced = true, reads = [], theirs = false, entry = false } = {}) {
+function judged(root, p, { fenced = true, reads = [], theirs = false, past = false, entry = false } = {}) {
   if (!root) throw new HandError("no folder is configured for this session's file tools");
   const rootAbs = resolve(root);
   if (!existsSync(rootAbs)) throw new HandError(`the hands root does not exist: ${root}`);
@@ -423,6 +485,10 @@ function judged(root, p, { fenced = true, reads = [], theirs = false, entry = fa
     // A chat of theirs that reads where it says (Auto, where their device may run without asking) never reads
     // Filament's data folder all the same (s0d).
     if (theirs && inFilamentFolder(abs)) throw Object.assign(new HandError(keptRefusal(`"${p}"`, FILAMENT_KEPT)), { kept: FILAMENT_KEPT });
+    // The person's own agent outside Full access reads past its folder all but Filament's data folder and the
+    // credentials folders (`past`, `keptPast`).
+    const kept = past ? keptPast(abs, [rootAbs, ...reads]) : "";
+    if (kept) throw Object.assign(new HandError(`"${p}" is in ${keptWords(kept)}, ${PAST_KEPT_WORDS}`), { kept });
     return { abs, real: abs };
   }
   /** @param {string} base */

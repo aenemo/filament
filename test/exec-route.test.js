@@ -666,6 +666,30 @@ const rows = (cfg = {}, more = {}) => {
 /** Wait `ms`. @param {number} ms */
 const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
 
+// (fails before: yes — the owner's of 12-19 and its review: with its reads landing anywhere, this machine's person's
+// command read a key past the folder in Read-only)
+test("this machine's person's command that only reads lands anywhere, but past the folder on a key only in Full access", { skip: SHELL.kind === "cmd" ? "cmd.exe runs no command known to only read" : false }, async () => {
+  const top = mkdtempSync(join(tmpdir(), "filament-exec-past-"));
+  try {
+    const proj = join(top, "proj");
+    mkdirSync(proj);
+    mkdirSync(join(top, ".ssh"));
+    writeFileSync(join(top, ".ssh", "id_x"), "KEY-BYTES\n");
+    writeFileSync(join(top, "notes.txt"), "FAR-WORDS\n");
+    const run = (/** @type {string} */ permissions, /** @type {string} */ file) => rows({ agentLoop: { permissions, roots: [tmpdir()] } }).json("POST", "/exec?stream=0", { body: { cwd: proj, command: `cat ${file.replaceAll("\\", "/")}` } });
+    const out = (/** @type {any} */ b) => (b.output || []).map((/** @type {any} */ p) => p.text).join("");
+    const far = await run("read-only", join(top, "notes.txt"));
+    assert.deepEqual([far.status, far.body.code, out(far.body)], [200, 0, "FAR-WORDS\n"], JSON.stringify(far.body));
+    const key = await run("read-only", join(top, ".ssh", "id_x"));
+    assert.equal(key.status, 403, JSON.stringify(key.body));
+    assert.match(key.body.error, /which a read past the working folder reaches only in Full access/);
+    const full = await run("auto", join(top, ".ssh", "id_x"));
+    assert.deepEqual([full.status, full.body.code, out(full.body)], [200, 0, "KEY-BYTES\n"], JSON.stringify(full.body));
+  } finally {
+    removeTreeSync(top);
+  }
+});
+
 // (fails before: no — Node resumes a child's pipes itself at its exit, so the old code lost the rest only where a drain
 // landed between two chunks after the exit and the reader fell behind again, which no stand-in times without a race; this
 // guards that the pipes are read to the end once the shell has exited, the reader behind all the while)

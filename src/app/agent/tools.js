@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { HAND_TOOLS, isHandTool, isCommandHand, editsIn } from "../../adapters/tools/hands.js";
+import { PAST_KEPT_WORDS, keptPast, keptWords } from "../../adapters/tools/fs-fence.js";
 import { callShell } from "../../adapters/tools/shell.js";
 import { WEB_FETCH_TOOL, WEB_SEARCH_TOOL, isWebTool } from "../../adapters/tools/web-hands.js";
 import { isMcpTool } from "../../adapters/tools/mcp-client.js";
@@ -929,6 +930,17 @@ export const outsideRoot = (input, root = "") => {
 export const FOREGROUND_SHELLS = new Set(["bash", "powershell"]);
 
 /**
+ * What a read, a search or a listing names past the working folder and the folders added to it (`reads`) that a read
+ * past them keeps short of Full access (fs-fence.js `keptPast`), for `gate`'s `kept`; "" for none, and for a call that
+ * names no path, which works in its folder. Its path as the call says it, from `root`.
+ * @param {string} name @param {any} input @param {string} root @param {readonly string[]} reads
+ */
+export const keptPastIn = (name, input, root, reads) => {
+  const p = input?.path;
+  return (name === "read" || name === "grep" || name === "glob") && typeof p === "string" && p && root ? keptPast(resolve(root, p), [root, ...reads]) : "";
+};
+
+/**
  * The permission gate: what happens to a hand call under a mode, before it runs. The loop's own tools run in every
  * mode — `agent` included: its sub-agent runs under the same mode (read-only stays read-only), so the gate judges
  * the sub-agent's own calls, not the launch. `run` runs it, `ask` pauses the
@@ -965,13 +977,16 @@ export const FOREGROUND_SHELLS = new Set(["bash", "powershell"]);
  * @param {"git-bash" | "cmd" | "any"} [shell]  the shell a command of the `bash` hand's runs in where it is not that
  *   hand's own: a coding agent's (turn-bridge.js LoopCall's `shell`), whose words the link guard and a learned yes read
  *   as that shell's
+ * @param {((input: any) => string) | null} [kept]  what a read, a search or a listing past the working folder keeps
+ *   (`keptPastIn`, by the caller's folders): a key, a secret's file, Filament's data folder — none for a chat of another
+ *   machine's agents, whose reads keep to their folder
  * @returns {{ verdict: "run", learned?: true, readOnly?: true, grant?: string[], kept?: string[] } | { verdict: "ask", question: string, why?: string, outside?: true, sends?: true, links?: true } | { verdict: "refuse", text: string, why?: string }}
  *   `grant` is never the gate's own: the grants a worker's brief gives that turned its ask into a run, in the worker's
  *   own worktree (grants.js, HarnessV3-TaskGraph-v2 TG2-D44), as the loop and the session's switch say it; nor is
  *   `kept`: the commands the chat keeps always allowed that did the same for its own seat (chat-always.js); `sends` and
  *   `links` (a link made into the folder, or a deep delete through one), an ask no rule turns into a run (`ruled`)
  */
-export function gate(mode, name, input, learned = null, kind = undefined, readOnly = null, root = "", held = null, shell = undefined) {
+export function gate(mode, name, input, learned = null, kind = undefined, readOnly = null, root = "", held = null, shell = undefined, kept = null) {
   // An app's tool that reads (the owner's of 11-05) runs in every mode: the person kept it as one that reads, its command
   // whole and each argument checked. The rules still judge it after, as the command it runs.
   if (input?.press?.tool === true && input.press.effect === "reads") return { verdict: "run", readOnly: true };
@@ -985,6 +1000,16 @@ export function gate(mode, name, input, learned = null, kind = undefined, readOn
   const mutates = MUTATES.has(name);
   // A command is a command in every spelling: in the background, and in PowerShell (HarnessV3-Tools TL-D5).
   const command = isCommandHand(name) || mcp;
+  // A read, a search or a listing of what a read past the working folder keeps asks, its yes passing that call alone
+  // (`outside`) and never learned; in Read-only it is refused, save for a run held to reading under a mode that reads it.
+  const keeps = !mutates && !command && kept ? kept(input) : "";
+  if (keeps) {
+    const why = `${String(input?.path)} is in ${keptWords(keeps)}, ${PAST_KEPT_WORDS}`;
+    const as = mode === "read-only" ? (held?.mode ?? mode) : mode;
+    if (as === "auto") return { verdict: "run" };
+    if (as === "read-only") return { verdict: "refuse", text: readOnlyRefusal(name, { why }), why };
+    return { verdict: "ask", question: permissionQuestion(name, input, why, root), why, outside: true };
+  }
   if (!mutates && !command) return { verdict: "run" };
   const git = mutates && intoGit(input, root);
   // A link made into the folder from outside it, or a deep delete of a folder holding a link out of it, asks in every
@@ -1150,6 +1175,11 @@ export function permissionQuestion(name, input, why = null, root = "", risk = nu
   if (name === "bash_background")
     return `May I start this command in the background? \`${what}\` — ${said || "it keeps running across turns; answer"} /allow to start it, or say what to do instead.`;
   if (isMcpTool(name)) return `May I call ${name}${what ? ` with \`${what}\`` : ""}? Its server does not vouch for it as read-only — answer /allow to run it, or say what to do instead.`;
+  // A read, a search or a listing of what a read past the folder keeps (`gate`'s `kept`).
+  if (name === "read" || name === "grep" || name === "glob") {
+    const looks = name === "read" ? "read" : name === "grep" ? "search" : "list";
+    return `May I ${looks} ${what}?${why ? ` ${why.charAt(0).toUpperCase()}${why.slice(1)}.` : ""} Answer /allow to ${looks} it this once, or say what to do instead.`;
+  }
   const verb = name === "write" ? "write" : "edit";
   if (intoGit(input, root))
     return `May I ${verb} ${what}? It is in the repository's .git folder, where git keeps the commands it runs by itself (hooks, filters) — answer /allow to ${verb} it, or say what to do instead.`;

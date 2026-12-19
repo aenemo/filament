@@ -1613,6 +1613,33 @@ describe("the agent loop", () => {
     assert.ok(recs.filter((x) => x.agentOf === id && x.model === "brain-model").every((x) => x.source === "agent-tick"));
   });
 
+  // (fails before: yes — the owner's of 12-19 and its review: with its reads landing anywhere, the reader was handed a
+  // key past the folder in Edit)
+  test("delegate_read reads past the folder as the read hand does: a file elsewhere whole, a key there only in Full access", async () => {
+    const away = mkdtempSync(join(tmpdir(), "filament-agent-away-"));
+    try {
+      mkdirSync(join(away, ".ssh"));
+      writeFileSync(join(away, ".ssh", "id_t"), "KEY-BYTES\n");
+      writeFileSync(join(away, "notes.txt"), "FAR-WORDS\n");
+      await setConfig({ permissions: "edit" });
+      let prompt = "";
+      reader = (call) => {
+        const c = call.body.messages[0].content;
+        prompt = typeof c === "string" ? c : text(c);
+        return anthropicReply("read.", { model: call.body.model, usage: { input_tokens: 50, output_tokens: 2 } });
+      };
+      let round = 0;
+      brain = () => (++round === 1 ? reply([toolUse("d3", "delegate_read", { paths: [join(away, "notes.txt"), join(away, ".ssh", "id_t")], question: "what is in them?" })], "tool_use") : reply([{ type: "text", text: "Read." }]));
+      up.reset();
+      await (await ask({ messages: [{ role: "user", content: "read them" }] })).json();
+      assert.match(prompt, /FAR-WORDS/);
+      assert.doesNotMatch(prompt, /KEY-BYTES/);
+      assert.match(prompt, /could not read: .*which a read past the working folder reaches only in Full access/);
+    } finally {
+      removeTreeSync(away);
+    }
+  });
+
   // (fails before: yes — the harness article audit of 12-10: what a declined reader wrote before its refusal was its
   // answer)
   test("delegate_read: a reader its provider declined answers nothing; the call fails in the provider's words", async () => {
@@ -1661,6 +1688,36 @@ describe("the agent loop", () => {
     try {
       assert.equal(underRoots(link, [root]), false, "the link points outside the root");
       assert.equal(underRoots(link, [outside]), true, "and is under where it points");
+    } finally {
+      removeTreeSync(link);
+    }
+  });
+
+  // (fails before: no — a guard: the folder's reads past it were loosened (the owner's of 12-19), and a write keeps the
+  // hands' fence: a link in the folder that leads out is no way past it in Edit)
+  test("a write through a link in the folder that leads out of it is refused in Edit, and nothing is written there", async () => {
+    const link = join(root, "leak-hatch");
+    try {
+      symlinkSync(outside, link, process.platform === "win32" ? "junction" : "dir");
+    } catch {
+      return; // no link privilege on this machine
+    }
+    let round = 0;
+    /** @type {any} */
+    let res = null;
+    brain = (call) => {
+      round++;
+      if (round === 1) return reply([toolUse("w", "write", { path: "leak-hatch/leak.txt", content: "leaked\n" })], "tool_use");
+      res = lastResults(call.body.messages)[0];
+      return reply([{ type: "text", text: "refused" }]);
+    };
+    try {
+      up.reset();
+      const r = await ask({ messages: [{ role: "user", content: "write it" }] });
+      await expectOk(r);
+      assert.equal(res?.is_error, true, JSON.stringify(res));
+      assert.match(String(typeof res.content === "string" ? res.content : JSON.stringify(res.content)), /reaches outside the allowed task folder through a link/);
+      assert.equal(existsSync(join(outside, "leak.txt")), false);
     } finally {
       removeTreeSync(link);
     }

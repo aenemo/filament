@@ -19,7 +19,7 @@ import { resolve } from "node:path";
 import { redactSecrets } from "../../core/redact.js";
 import { whileDoing } from "../../core/doing.js";
 import { isMemoryTool, MEMORY_TOOLS_OFF } from "../memory-tools.js";
-import { ASK_TOOL, gate, ruled, isLoopTool, argSummary, shownCommand, shownChange, commandReason, readOnlyRefusal, unattendedAsk, NOBODY_ANSWERS, askOf, askText, plainSleepSeconds, stepsTaskOf, changesOrRuns, changesWhatFailed, ENVELOPE, FOREGROUND_SHELLS, SLEEP_REFUSAL, SLEEP_REFUSAL_REASON, SLEEP_REFUSE_SECONDS, WAIT_DEFAULT_SECONDS, WAIT_MAX_SECONDS } from "./tools.js";
+import { ASK_TOOL, gate, keptPastIn, ruled, isLoopTool, argSummary, shownCommand, shownChange, commandReason, readOnlyRefusal, unattendedAsk, NOBODY_ANSWERS, askOf, askText, plainSleepSeconds, stepsTaskOf, changesOrRuns, changesWhatFailed, ENVELOPE, FOREGROUND_SHELLS, SLEEP_REFUSAL, SLEEP_REFUSAL_REASON, SLEEP_REFUSE_SECONDS, WAIT_DEFAULT_SECONDS, WAIT_MAX_SECONDS } from "./tools.js";
 import { dismissAnswer, dismisses, envelopeAnswer, openedText, otherThanDismiss, pictureAnswer, sealedListText, sealedReminder, writesLetter } from "./envelopes.js";
 import { compose, READERS, textOf } from "./checkpoint.js";
 import { modeHeardIn, modeToSay, READ_ONLY_LIFTED_TEXT, READ_ONLY_TEXT } from "../../core/mode-words.js";
@@ -1056,31 +1056,47 @@ async function loopTurn(a, ctl) {
     return v;
   };
   /**
-   * Whether a command only reads, read as its hand will run it: this turn's folder and the folders added to it, the
-   * hand's shell — bash's, or the powershell hand's PowerShell (HarnessV4_Tasks C10) — and its environment
-   * (HarnessV3-Launch LD-D11); and when not, why, which the gate says (HarnessV3-AtHome AH-F2).
+   * Whether a command only reads, read as its hand will run it: in this turn's folder, its reads landing anywhere in
+   * every mode (the owner's of 12-19; in another machine's agents' chat the readers keep them to the folder and the
+   * folders added to it, and a worker's fence keeps it out of the developer's folder, `readsHere`), the hand's shell — bash's, or the powershell hand's PowerShell (HarnessV4_Tasks C10) — and
+   * its environment (HarnessV3-Launch LD-D11); and when not, why, which the gate says (HarnessV3-AtHome AH-F2).
    * @param {string} command @param {string} [name]  the hand: `bash`, or `powershell`
    */
-  const readsOnly = (command, name = "bash") => readerOf(command, name, false);
-  /** @param {string} command @param {string} name @param {boolean} anywhere  its reads may land anywhere (the readers' `anywhere`) */
-  const readerOf = (command, name, anywhere) =>
-    name === "powershell" ? readOnlyPowerShell(command, { root, program: POWERSHELL?.file ?? null, env: safeEnv(), reads: added, agentsDevice: a.agentsChat === true, anywhere }) : readOnlyCommand(command, { root, shell: SHELL, env: safeEnv(), reads: added, agentsDevice: a.agentsChat === true, anywhere });
+  const readsOnly = (command, name = "bash") => readerOf(command, name, true);
+  /**
+   * Whether a command only reads in this turn's folder and the folders added to it: a worker's fence (`strayed`), which
+   * keeps it to its worktree, never the developer's folder its files differ from.
+   * @param {string} command @param {string} [name]
+   */
+  const readsHere = (command, name = "bash") => readerOf(command, name, false);
+  /**
+   * @param {string} command @param {string} name @param {boolean} anywhere  its reads may land anywhere (the readers'
+   * `anywhere`) — but, outside Full access as its reads are judged, past the folder none of the keys and secrets
+   * fs-fence.js `keptPast` keeps (the readers' `past`), unless `keep` is false: a held run's second reading
+   * (`heldReads`), whose mode then asks or refuses
+   * @param {boolean} [keep]
+   */
+  const readerOf = (command, name, anywhere, keep = true) => {
+    const past = keep && anywhere && (a.readsAs ? a.readsAs() : modeNow()) !== "auto";
+    return name === "powershell" ? readOnlyPowerShell(command, { root, program: POWERSHELL?.file ?? null, env: safeEnv(), reads: added, agentsDevice: a.agentsChat === true, anywhere, past }) : readOnlyCommand(command, { root, shell: SHELL, env: safeEnv(), reads: added, agentsDevice: a.agentsChat === true, anywhere, past });
+  };
   /**
    * What a run its launch holds to reading reads under (`readsAs`), for the gate: the mode, and whether a command only
    * reads wherever its reads land. Null for any other run.
    * @returns {Parameters<typeof gate>[7]}
    */
-  const heldReads = () => (a.readsAs ? { mode: a.readsAs(), reads: (/** @type {string} */ command, /** @type {string} */ name) => readerOf(command, name, true) } : null);
+  const heldReads = () => (a.readsAs ? { mode: a.readsAs(), reads: (/** @type {string} */ command, /** @type {string} */ name) => readerOf(command, name, true, false) } : null);
   /**
-   * `readsOnly` for one call's judgement, each command read once: its fence, its gate and a review rule each ask it of
-   * the same command, and a reading looks at the disk (each path it names, PowerShell's folders walked).
+   * `readsOnly` for one call's judgement, each command read once: its gate and a review rule each ask it of the same
+   * command, and a reading looks at the disk (each path it names, PowerShell's folders walked). `here`: `readsHere`'s,
+   * for its fence.
    */
-  const readsOnce = () => {
+  const readsOnce = (here = false) => {
     /** @type {Map<string, ReturnType<typeof readsOnly>>} */
     const seen = new Map();
     return (/** @type {string} */ command, name = "bash") => {
       const key = `${name}\n${command}`;
-      if (!seen.has(key)) seen.set(key, readsOnly(command, name));
+      if (!seen.has(key)) seen.set(key, here ? readsHere(command, name) : readsOnly(command, name));
       return /** @type {ReturnType<typeof readsOnly>} */ (seen.get(key));
     };
   };
@@ -1146,7 +1162,7 @@ async function loopTurn(a, ctl) {
     // Another machine's agents' chat without Full control never touches Filament's data folder, in any mode (s0d).
     if (a.agentsChat === true && filamentFolderNamed(u, root)) return { verdict: /** @type {const} */ ("refuse"), text: FOLDER_REFUSAL };
     if (u.name === BROWSER) return browserGate(mode, u.input, { page: a.browser?.page() || "", allowed: (site) => !!a.browser?.allowed(site) });
-    const g = gate(mode, u.name, u.input, learned, kindOf(u.name), reads, root, heldReads());
+    const g = gate(mode, u.name, u.input, learned, kindOf(u.name), reads, root, heldReads(), undefined, a.agentsChat === true ? null : (input) => keptPastIn(u.name, input, root, added));
     // A routine's run acts through the connections' tools the person switched it on with, read-only or not (A2c), each
     // named as a Space calls it (`mcpCalled`): a tool that name does not mean is not among them; the rules still judge
     // it after: a deny refuses, an ask asks.
@@ -1196,10 +1212,10 @@ async function loopTurn(a, ctl) {
   /**
    * What a call of a worker in its own worktree would do outside it (`fence`, `strayOf`), or null: a delegated read is
    * each of its files read.
-   * @param {any} u @param {{ folder: string }} f @param {typeof readsOnly} [reads]
+   * @param {any} u @param {{ folder: string }} f @param {typeof readsOnly} [reads]  `readsHere`, or one call's of it
    * @returns {import("../agent-permits.js").Stray | null}
    */
-  const strayed = (u, f, reads = readsOnly) => {
+  const strayed = (u, f, reads = readsHere) => {
     const at = { root, worktree: root, folder: f.folder, readsOnly: reads };
     if (u.name !== "delegate_read") return strayOf(u, at);
     for (const path of Array.isArray(u.input?.paths) ? u.input.paths : []) {
@@ -1220,7 +1236,7 @@ async function loopTurn(a, ctl) {
     if (!fence || u.twin || u.noTwin) return u;
     const holds = fence.holds || (async (/** @type {string} */ abs) => existsSync(abs));
     try {
-      const t = await twinCallOf(u, { root, worktree: root, folder: fence.folder, readsOnly: readsOnce(), holds });
+      const t = await twinCallOf(u, { root, worktree: root, folder: fence.folder, readsOnly: readsOnce(true), holds });
       if (!t) return u;
       return "twin" in t ? { ...t.call, twin: t.twin } : { ...u, noTwin: t.missing };
     } catch {
@@ -1243,9 +1259,7 @@ async function loopTurn(a, ctl) {
       if (isMcpTool(s.name)) return kindOf(s.name) !== "read";
       if (!FOREGROUND_SHELLS.has(s.name)) return false;
       if (s.input?.press) return !(s.input.press.tool === true && s.input.press.effect === "reads");
-      // A run held to reading runs a command that reads past its folder (`heldReads`): one that only reads, wherever.
-      const command = String(s.input?.command ?? "");
-      return !readsOnly(command, s.name).ok && !(a.readsAs && readerOf(command, s.name, true).ok);
+      return !readsOnly(String(s.input?.command ?? ""), s.name).ok;
     } catch {
       return true;
     }
@@ -1342,7 +1356,7 @@ async function loopTurn(a, ctl) {
     const reads = readsOnce();
     // A worker in its own worktree stays in it whatever the mode (`fence`), ahead of its plan's review, the rules, the
     // gate and its brief's grants — as a coding agent's worker does, in the same words.
-    const stray = fence ? strayed(u, fence, reads) : null;
+    const stray = fence ? strayed(u, fence, readsOnce(true)) : null;
     if (stray && fence) {
       // A path whose twin its copy lacks (`twinned`) is refused saying why, where a hook left that path as it was.
       const said = u.noTwin && u.noTwin.path === stray.path ? { ...stray, missing: { at: u.noTwin.at, why: u.noTwin.why } } : stray;
@@ -1531,10 +1545,10 @@ async function loopTurn(a, ctl) {
       return runOne(p);
     }
     // A yes to a write outside the chat's folder is a yes to that write alone, and is never learned
-    // (HarnessV4_SpacesPlugins_Plan A2b).
+    // (HarnessV4_SpacesPlugins_Plan A2b); so is a yes to a read of what a read past the folder keeps.
     if (g.verdict === "ask" && "outside" in g && g.outside) {
       outsideYes.add(String(p.id));
-      notes.push(`agent: ${who} allowed a write outside this chat's folder, this once`);
+      notes.push(`agent: ${who} allowed ${p.name === "write" || p.name === "edit" ? "a write outside this chat's folder" : "a read of what a read past this chat's folder keeps"}, this once`);
       return runOne(p);
     }
     if (review) {
@@ -2555,7 +2569,7 @@ async function loopTurn(a, ctl) {
   const rewriteRefused = (u, input) => {
     const c = { ...u, input };
     const reads = readsOnce();
-    const stray = fence ? strayed(c, fence, reads) : null;
+    const stray = fence ? strayed(c, fence, readsOnce(true)) : null;
     if (stray && fence) return { text: strayWords(stray, root, fence.folder), why: ` — ${strayWhy(stray, root, fence.folder)},` };
     const mode = modeHere();
     const g = gateOf(mode, c, null, reads);

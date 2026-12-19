@@ -182,15 +182,17 @@ describe("end to end: a run that only reads, and one that may write (the owner's
     assert.ok(changes.includes("agent: bash ran without asking — it only reads"), changes.join("\n"));
   });
 
-  // (fails before: no — pinned: a session in Read-only may be switched while its turn works, so its run is handed none)
-  test("Filament's agent on a turn under the session's Read-only, which may switch: none of them, as before", async () => {
+  // (fails before: no — pinned: a session in Read-only may be switched while its turn works, so its run is handed none
+  // of git's worktrees; changed with the owner's of 12-19: its du and its read land there as anywhere, in every mode)
+  test("Filament's agent on a turn under the session's Read-only, which may switch: git in a worktree, none, as before; du and a read there run", async () => {
     const id = await session("agent/brain-model", { loop: { permissions: "read-only" } });
     const got = scripted(calls());
     await turn(id, "status and size the worktrees");
     const byId = got();
-    assert.match(resultText(byId.st), /Not run: this session is read-only, and Filament cannot tell that this command only reads inside the working folder: git -C before its form: .+ is outside the working folder\./);
-    assert.match(resultText(byId.du), /Not run: this session is read-only, .+ is outside the working folder\./);
-    assert.match(resultText(byId.rd), /resolves outside the allowed task folder/);
+    assert.match(resultText(byId.st), /Not run: this session is read-only, and Filament cannot tell that this command only reads inside the working folder: git runs here only in the working folder itself/);
+    for (const k of ["du", "rd"]) assert.doesNotMatch(resultText(byId[k]), /Not run|outside the allowed task folder/, k);
+    assert.match(resultText(byId.du), /side/);
+    assert.match(resultText(byId.rd), /the side note/);
     // The helper copy lies inside the main folder: read there as it was.
     assert.ok(resultText(byId.gp).includes("b.txt"), resultText(byId.gp));
   });

@@ -37,7 +37,7 @@ const GREP_MAX_LINE = 500;
 const GREP_MAX_MATCHES = 100;
 const MAX_FILE_BYTES = 10 * 1024 * 1024; // read/edit refuse bigger files before loading them: the proxy must not OOM on a model's whim
 
-import { HandError, filamentBelow, keptBelow, keptFolders, openInside, resolveInside, writeInside } from "./fs-fence.js";
+import { HandError, filamentBelow, keptBelow, keptFolders, keptPastBelow, openInside, resolveInside, writeInside } from "./fs-fence.js";
 import { busy, inFileTurn } from "./file-turn.js";
 import { globToRegExp } from "../../core/path-glob.js";
 import { keptOut } from "../../core/read-rules.js";
@@ -879,12 +879,12 @@ const lfsPointerOf = (bytes) => {
  */
 
 /**
- * @param {any} input @param {string} root @param {{ maxBytes?: number, redact?: ((text: string) => string) | null, seen?: Sightings | null, signal?: AbortSignal | null, pdftotext?: string | null, fenced?: boolean, reads?: readonly string[], theirs?: boolean, shell?: import("./shell.js").Shell | null, fetchLfs?: FetchLfs | null }} [opts]
+ * @param {any} input @param {string} root @param {{ maxBytes?: number, redact?: ((text: string) => string) | null, seen?: Sightings | null, signal?: AbortSignal | null, pdftotext?: string | null, fenced?: boolean, reads?: readonly string[], theirs?: boolean, past?: boolean, shell?: import("./shell.js").Shell | null, fetchLfs?: FetchLfs | null }} [opts]
  * @returns {Promise<string | MediaResult>}
  */
 const opRead = async (input, root, opts = {}) => {
   const budget = contentBudget(opts.maxBytes);
-  const abs = resolveInside(root, input.path, { fenced: opts.fenced, reads: opts.reads, theirs: opts.theirs });
+  const abs = resolveInside(root, input.path, { fenced: opts.fenced, reads: opts.reads, theirs: opts.theirs, past: opts.past });
   // The look at the file and its bytes are taken in its turn (file-turn.js): no write of Filament's begins while they
   // are read, and none is half made when they are. The sighting's size and time are this look's, from before the bytes
   // were read, as `sightFile` keeps them: a write by anyone else that lands after the look moves them, and the agent's
@@ -3082,16 +3082,21 @@ const GREP_OUTPUTS = ["content", "files", "count"];
  * @typedef {{ path: string, lines: Map<number, string>, entries: [number, number][], count: number }} GrepFile
  * @typedef {{ files: GrepFile[], timedOut: boolean, long?: number }} GrepFound
  * `readRules`: the files the session's rules refuse a read of, which neither search reports (core/read-rules.js).
- * `kept`: the files another machine's agents never read (`theirsKept`), which neither search reports to them.
+ * `kept`: the files another machine's agents never read, or a read past the working folder keeps (`keptOf`), which
+ * neither search reports.
  * @typedef {{ before: number, after: number, wanted: number, multiline: boolean, timeoutMs: number, signal?: AbortSignal | null, readRules?: { root: string, rules: import("../../core/read-rules.js").ReadRules } | null, kept?: ((path: string) => boolean) | null }} GrepHow
  */
 /**
  * Whether a file a search or a listing found under `dir` is kept from another machine's agents (fs-fence.js
  * `keptBelow`): a walk named no such folder, but comes by one that has no dot to hide it (a browser's profile). Where
- * their hands are not fenced (Auto), Filament's own data folder alone (`filamentBelow`, s0d). Null for any other caller.
- * @param {string} dir @param {string} root @param {{ theirs?: boolean, fenced?: boolean, reads?: readonly string[] }} opts
+ * their hands are not fenced (Auto), Filament's own data folder alone (`filamentBelow`, s0d). For the person's own
+ * agent reading past its folder outside Full access (`past`), what fs-fence.js `keptPast` keeps. Null for any other.
+ * @param {string} dir @param {string} root @param {{ theirs?: boolean, fenced?: boolean, past?: boolean, reads?: readonly string[] }} opts
  */
-const theirsKept = (dir, root, opts) => (!opts.theirs ? null : opts.fenced !== false ? keptBelow(dir, [root, ...(opts.reads || [])]) : keptFolders().length ? filamentBelow(dir) : null);
+const keptOf = (dir, root, opts) =>
+  opts.theirs
+    ? opts.fenced !== false ? keptBelow(dir, [root, ...(opts.reads || [])]) : keptFolders().length ? filamentBelow(dir) : null
+    : opts.past && opts.fenced === false ? keptPastBelow(dir, [root, ...(opts.reads || [])]) : null;
 
 /** A JSON text field from rg: text, or base64 bytes for what is not UTF-8. @param {any} o */
 const rgText = (o) => (typeof o?.text === "string" ? o.text : o?.bytes ? Buffer.from(String(o.bytes), "base64").toString("utf8") : "");
@@ -3366,7 +3371,7 @@ const grepShape = (found, root, mode, { offset, limit, before, after, timeoutMs 
 };
 
 const opGrep = async (input, root, opts = {}) => {
-  const abs = resolveInside(root, input.path || ".", { fenced: opts.fenced, reads: opts.reads, theirs: opts.theirs });
+  const abs = resolveInside(root, input.path || ".", { fenced: opts.fenced, reads: opts.reads, theirs: opts.theirs, past: opts.past });
   const pattern = String(input.pattern ?? "");
   if (pattern.length > 500)
     throw new HandError("the search pattern is longer than 500 characters; use a shorter one");
@@ -3380,7 +3385,7 @@ const opGrep = async (input, root, opts = {}) => {
   const context = around(input.context, 0);
   const timeoutMs = Math.max(0, Number(opts.grepTimeoutMs ?? GREP_TIMEOUT_MS));
   /** @type {GrepHow} */
-  const how = { before: around(input.before, context), after: around(input.after, context), wanted: offset + limit + 1, multiline: input.multiline === true, timeoutMs, signal: opts.signal || null, readRules: opts.readRules || null, kept: theirsKept(abs, root, opts) };
+  const how = { before: around(input.before, context), after: around(input.after, context), wanted: offset + limit + 1, multiline: input.multiline === true, timeoutMs, signal: opts.signal || null, readRules: opts.readRules || null, kept: keptOf(abs, root, opts) };
   const found = !opts.noRg && (await hasRg()) ? await rgFind(input, pattern, abs, mode, how) : await walkFind(input, pattern, abs, mode, how);
   // A search outside the working folder (an added folder, or anywhere in auto) names its files whole: a path from
   // the working folder would climb out of it.
@@ -3404,7 +3409,7 @@ const GLOB_DIRS_AT_ONCE = 8;
 const opGlob = async (input, root, opts = {}) => {
   const pattern = String(input?.pattern || "").trim();
   if (!pattern) throw new HandError("glob needs a pattern");
-  const base = resolveInside(root, String(input?.path || "."), { fenced: opts.fenced, reads: opts.reads, theirs: opts.theirs });
+  const base = resolveInside(root, String(input?.path || "."), { fenced: opts.fenced, reads: opts.reads, theirs: opts.theirs, past: opts.past });
   let st;
   try {
     st = await stat(base);
@@ -3418,7 +3423,7 @@ const opGlob = async (input, root, opts = {}) => {
   const re = globToRegExp(pattern);
   const byName = !pattern.includes("/") && !pattern.includes("\\");
   const out = keptOut(opts.readRules);
-  const kept = theirsKept(base, root, opts);
+  const kept = keptOf(base, root, opts);
   const matches = [];
   let seen = 0;
   const stack = [base];
@@ -3497,16 +3502,18 @@ const opGlob = async (input, root, opts = {}) => {
  * read of. `remote`: bash_background's start on another machine (the remote-agents plan's c-tools, `opBashBackground`).
  * `fetchLfs`: a builder's copy that holds the files Git LFS keeps as their pointers fetches one read opens. `theirs`:
  * the call is for another machine's agents without Full control — read, grep and glob, while fenced, take no path in a
- * repository's own `.git` or a credentials folder, and report no file of one (fs-fence.js `keptFromAgents`). `env`:
+ * repository's own `.git` or a credentials folder, and report no file of one (fs-fence.js `keptFromAgents`). `past`:
+ * unfenced, a read of the person's own agent outside Full access — read, grep and glob take no path past the folders that
+ * fs-fence.js `keptPast` keeps, and report no file of one. `env`:
  * what a command it starts is given over the hands' environment (`safeEnv`) — a worker's worktree and the developer's
  * folder, for one in its own worktree.
  * @param {string} name @param {any} input
- * @param {{ root: string, noRg?: boolean, spillTtlMs?: number, grepTimeoutMs?: number, onOutput?: ((text: string) => void) | null, signal?: AbortSignal | null, maxBytes?: number, redact?: ((text: string) => string) | null, fenced?: boolean, reads?: readonly string[], theirs?: boolean, owner?: ShellOwner | null, shell?: import("./shell.js").Shell | null, powershell?: import("./shell.js").PowerShell | null, seen?: Sightings | null, pdftotext?: string | null, fullPaths?: boolean, movable?: ((move: () => { id: string } | null) => () => void) | null, readRules?: { root: string, rules: import("../../core/read-rules.js").ReadRules } | null, ceilingMs?: number, onMoved?: ((m: { id: string, timedOut: boolean }) => void) | null, remote?: ((input: any) => Promise<{ id: string, s: BackgroundShell }>) | null, fetchLfs?: FetchLfs | null, env?: Record<string, string> | null }} o
+ * @param {{ root: string, noRg?: boolean, spillTtlMs?: number, grepTimeoutMs?: number, onOutput?: ((text: string) => void) | null, signal?: AbortSignal | null, maxBytes?: number, redact?: ((text: string) => string) | null, fenced?: boolean, reads?: readonly string[], theirs?: boolean, owner?: ShellOwner | null, shell?: import("./shell.js").Shell | null, powershell?: import("./shell.js").PowerShell | null, seen?: Sightings | null, pdftotext?: string | null, fullPaths?: boolean, movable?: ((move: () => { id: string } | null) => () => void) | null, readRules?: { root: string, rules: import("../../core/read-rules.js").ReadRules } | null, past?: boolean, ceilingMs?: number, onMoved?: ((m: { id: string, timedOut: boolean }) => void) | null, remote?: ((input: any) => Promise<{ id: string, s: BackgroundShell }>) | null, fetchLfs?: FetchLfs | null, env?: Record<string, string> | null }} o
  *   `ceilingMs`: how long a command its timeout sent to the background may run (TIMED_OUT_CEILING_MS); `onMoved`: told
  *   that a command went on in the background, by the developer's press or its timeout
  */
-export async function runHand(name, input, { root, noRg = false, spillTtlMs = 0, grepTimeoutMs = GREP_TIMEOUT_MS, onOutput = null, signal = null, maxBytes = MAX_BYTES, redact = null, fenced = true, reads = [], theirs = false, owner = null, shell = null, powershell = null, seen = null, pdftotext = undefined, fullPaths = false, movable = null, readRules = null, ceilingMs = TIMED_OUT_CEILING_MS, onMoved = null, remote = null, fetchLfs = null, env = null } = /** @type {any} */ ({})) {
-  const opts = { noRg, spillTtlMs, grepTimeoutMs, onOutput, signal, maxBytes, redact, fenced, reads, theirs, owner, shell, seen, pdftotext, fullPaths, movable, readRules, ceilingMs, onMoved, remote, fetchLfs, env }; // injected, not a module-level test flag
+export async function runHand(name, input, { root, noRg = false, spillTtlMs = 0, grepTimeoutMs = GREP_TIMEOUT_MS, onOutput = null, signal = null, maxBytes = MAX_BYTES, redact = null, fenced = true, reads = [], theirs = false, past = false, owner = null, shell = null, powershell = null, seen = null, pdftotext = undefined, fullPaths = false, movable = null, readRules = null, ceilingMs = TIMED_OUT_CEILING_MS, onMoved = null, remote = null, fetchLfs = null, env = null } = /** @type {any} */ ({})) {
+  const opts = { noRg, spillTtlMs, grepTimeoutMs, onOutput, signal, maxBytes, redact, fenced, reads, theirs, past, owner, shell, seen, pdftotext, fullPaths, movable, readRules, ceilingMs, onMoved, remote, fetchLfs, env }; // injected, not a module-level test flag
   switch (name) {
     case "read":
       return opRead(input, root, opts);

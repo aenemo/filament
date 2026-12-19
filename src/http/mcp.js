@@ -21,7 +21,7 @@ import { shapeServer, shapeTools } from "../core/tool-shape.js";
 import { DOOR_ALONE_SERVED, DOOR_SERVED, MCP_DOOR, doorAnswer, doorContext, doorFirst, doorIndex, resolveTool } from "../core/mcp-door.js";
 import { HOOK_EVENTS, HOOK_TOOL, WRITING_REFUSAL } from "../adapters/agents/turn-bridge.js";
 import { runHand, ENV_WORDS, RESULT_BUDGET_BYTES } from "../adapters/tools/hands.js";
-import { filamentBelow, keptBelow, resolveInside } from "../adapters/tools/fs-fence.js";
+import { filamentBelow, keptBelow, keptPastBelow, resolveInside } from "../adapters/tools/fs-fence.js";
 import { widenFor } from "../adapters/git/worktree.js";
 import { widenedWords } from "../adapters/git/sparse.js";
 import { SPACE } from "../app/agent/space.js";
@@ -132,7 +132,9 @@ async function walk(root, { maxFiles = 20000 } = {}) {
  * runs unread there, as the person's own — but for Filament's own data folder (`theirChat`, s0d).
  * @param {any} ctx @returns {{ reads: string[] } | null}
  */
-const theirFence = (ctx) => (theirChat(ctx) && ctx.modeNow?.() !== "auto" ? { reads: Array.isArray(ctx.turn?.toolsAt?.dirs) ? ctx.turn.toolsAt.dirs : [] } : null);
+const theirFence = (ctx) => (theirChat(ctx) && ctx.modeNow?.() !== "auto" ? { reads: dirsOf(ctx) } : null);
+/** The folders the chat adds to its working folder. @param {any} ctx @returns {string[]} */
+const dirsOf = (ctx) => (Array.isArray(ctx.turn?.toolsAt?.dirs) ? ctx.turn.toolsAt.dirs : []);
 /** Whether the call is a chat another machine's agents drive without Full control: under Auto too, its searches never reach Filament's data folder. @param {any} ctx */
 const theirChat = (ctx) => ctx.turn?.toolsAt?.agentsChat === true || ctx.conv?.opened?.fenced === true;
 
@@ -1249,7 +1251,8 @@ export class McpToolServer {
         sink.via = "filament"; // search always runs here: the client's own tools are for reading, writing and commands
         const root = abs(args.path) || cwd; const fence = theirFence(ctx); const theirs = theirChat(ctx);
         if (theirs) resolveInside(cwd, root, { fenced: !!fence, reads: fence?.reads ?? [], theirs: true });
-        const kept = fence ? keptBelow(root, [cwd, ...fence.reads]) : theirs ? filamentBelow(root) : null;
+        // The person's own agent short of Full access lists none of what a read past its folder keeps, as the loop's glob.
+        const kept = fence ? keptBelow(root, [cwd, ...fence.reads]) : theirs ? filamentBelow(root) : ctx.modeNow?.() !== "auto" ? keptPastBelow(root, [cwd, ...dirsOf(ctx)]) : null;
         const re = globToRegExp(String(args.pattern || "*")); const files = await walk(root);
         const hits = []; for (const f of files) { const rel = relative(root, f).split(sep).join("/"); if ((re.test(rel) || re.test(f.replace(/\\/g, "/"))) && !kept?.(f)) hits.push(f); }
         const withTime = await Promise.all(hits.slice(0, 2000).map(async (f) => ({ f, t: (await stat(f).catch(() => ({ mtimeMs: 0 }))).mtimeMs }))); withTime.sort((a, b) => b.t - a.t);
@@ -1262,7 +1265,9 @@ export class McpToolServer {
         // default output is the files that match.
         const { fields } = /** @type {any} */ (canonicalOf("Grep", args));
         const fence = theirFence(ctx);
-        return runHand("grep", { ...fields, output: fields.output ?? "files" }, { root: cwd, ...(fence ? { fenced: true, reads: fence.reads, theirs: true } : { fenced: false, theirs: theirChat(ctx) }), fullPaths: true, maxBytes: RESULT_BUDGET_BYTES });
+        // The person's own agent short of Full access finds none of what a read past its folder keeps, as the loop's grep.
+        const past = !theirChat(ctx) && ctx.modeNow?.() !== "auto";
+        return runHand("grep", { ...fields, output: fields.output ?? "files" }, { root: cwd, ...(fence ? { fenced: true, reads: fence.reads, theirs: true } : { fenced: false, theirs: theirChat(ctx), past, reads: dirsOf(ctx) }), fullPaths: true, maxBytes: RESULT_BUDGET_BYTES });
       }
       default: throw Object.assign(new Error(`unknown tool: ${name}`), { code: -32601 });
     }

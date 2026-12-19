@@ -489,9 +489,13 @@ describe("readOnlyPowerShell (HarnessV4_Tasks C10)", () => {
     const asked = permits.judge([{ name: "powershell", input: { command: "Remove-Item -Recurse src", program } }], root);
     assert.deepEqual([asked.verdict, asked.tool, asked.command], ["ask", "powershell", "Remove-Item -Recurse src"]);
     assert.match(String(asked.reason), /Filament cannot tell that it only reads inside the working folder: `Remove-Item` is not one/);
+    // (changed with the owner's of 12-19: a read lands anywhere, in every mode — past the folder, short of Full access,
+    // but for a key's or a secret's file)
     const elsewhere = permits.judge([{ name: "powershell", input: { command: "Get-Content secret.txt", program, cwd: join(base, "outside") } }], root);
-    assert.equal(elsewhere.verdict, "ask");
-    assert.match(String(elsewhere.reason), /it runs in .*outside, outside the working folder/);
+    assert.deepEqual([elsewhere.verdict, elsewhere.how], ["run", "ran without asking: it only reads"]);
+    const key = permits.judge([{ name: "powershell", input: { command: "Get-Content id_ed25519", program, cwd: join(base, "outside") } }], root);
+    assert.equal(key.verdict, "ask");
+    assert.match(String(key.reason), /id_ed25519 is in a secret's file by its name, which a read past the working folder reaches only in Full access/);
     const planted = permits.judge([{ name: "powershell", input: { command: "Get-Content a.txt", program: join(root, "tools", "pwsh.exe") } }], root);
     assert.match(String(planted.reason), /leads into the working folder/);
     const readOnly = createAgentPermits({ rules: [], modeNow: () => "read-only", learned: null });
@@ -520,17 +524,21 @@ describe("readOnlyPowerShell (HarnessV4_Tasks C10)", () => {
   });
 
   // (fails before: yes — a coding agent's sub-agent that may only read was judged as a Read-only chat: its script that
-  // reads outside its folder was refused in a chat in Full access)
-  test("a coding agent's run held to reading (`readsAs`): its script that reads outside runs in Full access, asks in Edit, and a yes runs it", () => {
+  // reads outside its folder was refused in a chat in Full access; changed with the owner's of 12-19: a read lands
+  // anywhere in every mode, and the mode it reads under keeps a key's file past the folder alone)
+  test("a coding agent's run held to reading (`readsAs`): its script that reads outside runs in every mode; one that reads a key's file there runs in Full access, asks in Edit, a yes running it, and is refused in Read-only", () => {
     const out = { name: "powershell", input: { command: "Get-Content secret.txt", program, cwd: join(base, "outside") } };
+    const key = { name: "powershell", input: { command: "Get-Content id_ed25519", program, cwd: join(base, "outside") } };
     const held = (/** @type {"auto" | "edit" | "read-only"} */ m) => createAgentPermits({ rules: [], modeNow: () => "read-only", learned: null, readsAs: () => m });
-    assert.equal(held("auto").judge([out], root).verdict, "run");
-    const asked = held("edit").judge([out], root);
+    for (const m of /** @type {const} */ (["auto", "edit", "read-only"])) assert.equal(held(m).judge([out], root).verdict, "run", m);
+    assert.equal(createAgentPermits({ rules: [], modeNow: () => "read-only", learned: null }).judge([out], root).verdict, "run", "and a run nothing holds, in Read-only");
+    assert.equal(held("auto").judge([key], root).verdict, "run");
+    const asked = held("edit").judge([key], root);
     assert.equal(asked.verdict, "ask");
-    assert.match(String(asked.reason), /it runs in .*outside, outside the working folder/);
-    assert.equal(held("edit").allowed([out], root).verdict, "run", "the person's yes runs it: read-only does not take it back");
-    assert.equal(held("read-only").judge([out], root).verdict, "refuse", "a chat in Read-only keeps it inside");
-    assert.equal(createAgentPermits({ rules: [], modeNow: () => "read-only", learned: null }).judge([out], root).verdict, "refuse", "and a run nothing holds is its mode");
+    assert.match(String(asked.reason), /a secret's file by its name, which a read past the working folder reaches only in Full access/);
+    assert.equal(held("edit").allowed([key], root).verdict, "run", "the person's yes runs it: read-only does not take it back");
+    assert.equal(held("read-only").judge([key], root).verdict, "refuse", "a chat in Read-only keeps it out");
+    assert.equal(createAgentPermits({ rules: [], modeNow: () => "read-only", learned: null }).judge([key], root).verdict, "refuse", "and a run nothing holds is its mode");
     assert.equal(held("auto").judge([{ name: "powershell", input: { command: "Remove-Item a.txt", program } }], root).verdict, "refuse", "what does more than read stays refused");
   });
 });

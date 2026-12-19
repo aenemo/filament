@@ -36,7 +36,7 @@
 // read at each request, and an ask for a command the project offers no always-allow for carries what a press of
 // "Always allow in this chat" would keep (`keeps`).
 import { isMcpTool } from "../adapters/tools/mcp-client.js";
-import { gate, ruled, shownCommand, shownChange, commandReason, changesOrRuns, readOnlyRefusal, CHANGE_SHOWN, FOREGROUND_SHELLS, permissionQuestion, argSummary } from "./agent/tools.js";
+import { gate, keptPastIn, ruled, shownCommand, shownChange, commandReason, changesOrRuns, readOnlyRefusal, CHANGE_SHOWN, FOREGROUND_SHELLS, permissionQuestion, argSummary } from "./agent/tools.js";
 import { BROWSER, browserGate } from "./agent/browser-tool.js";
 import { asksFirst, ruleFor, describeRule, denialText } from "./agent/rules.js";
 import { grantFor, grantedBy } from "./agent/grants.js";
@@ -615,6 +615,38 @@ export function climbsOut(command, folder, worktree, root, shared = linkedIn(fol
 const leadsTo = (p, from, folder) => longNamed(resolve(from, folder && WINDOWS_PATH.test(folder) ? undotted(p) : p));
 
 /**
+ * Where a path a worker names leads, as its fence reads it (`strayOf`): bash's `~` (`tildeOf`), a device's or this
+ * computer's share's name for a drive read as the drive's (`ownPath`), then `leadsTo`; "anywhere" for one that may lead
+ * anywhere on this computer (`shareLeads`), "" for one that leads nowhere here.
+ * @param {string} p @param {string} from @param {string} folder
+ */
+const fencedAt = (p, from, folder) => {
+  const t = tildeOf(p, from);
+  if (t === "anywhere") return t;
+  const own = ownPath(t);
+  return sharePath(own) ? shareLeads(own) : leadsTo(own, from, folder);
+};
+
+/**
+ * Whether a command names a folder that holds the developer's folder — a drive's root, the home folder, a climb past
+ * it —, from which a search walks into it (`rg x H:/`, `grep -r x ../../../..`), or a place that may lead anywhere on
+ * this computer. Its own words alone (`ownWords`), each read from where it is said, as `climbsOut` reads them.
+ * @param {string} command @param {string} folder @param {string} worktree @param {string} root
+ */
+export function namesAbove(command, folder, worktree, root) {
+  const drives = /^[a-z]:/i.test(folder);
+  for (const { text, from } of ownWords(command, { from: root || worktree, worktree, folder })) {
+    for (const word of unquoted(text).split(WORD_BREAK)) {
+      const p = asWindows(word, drives);
+      if (!(isAbsolute(p) || CLIMB.test(p) || /^~/.test(p))) continue;
+      const at = fencedAt(p, from, folder);
+      if (at === "anywhere" || (at && within(at, folder))) return true;
+    }
+  }
+  return false;
+}
+
+/**
  * The places an MCP tool's call names: each string among its arguments, at any depth, that is a path by itself — one
  * line, absolute, in the home (`~/`) or climbing with `..`. The folder said in a sentence is the call's words, not a
  * place it acts on.
@@ -997,8 +1029,9 @@ export function strayOf(c, { root, worktree, folder, readsOnly }) {
     if (!folder) return null;
     const shared = linkedIn(folder, worktree);
     const from = typeof c.input?.cwd === "string" && c.input.cwd ? leadsTo(c.input.cwd, root || worktree, folder) : root;
-    const there = within(folder, from) && !within(worktree, from) && !shared.some((s) => within(s, from));
-    return (there || namesOutside(command, folder, worktree, shared) || climbsOut(command, folder, worktree, from, shared)) && !readsOnly(command, c.name, c.input, c.shell)?.ok ? { command } : null;
+    // It runs in the developer's folder outside the worktree, or in a folder that holds it.
+    const there = (within(folder, from) && !within(worktree, from) && !shared.some((s) => within(s, from))) || within(from, folder);
+    return (there || namesOutside(command, folder, worktree, shared) || climbsOut(command, folder, worktree, from, shared) || namesAbove(command, folder, worktree, from)) && !readsOnly(command, c.name, c.input, c.shell)?.ok ? { command } : null;
   }
   // Nobody but its server knows what an MCP tool does with a path, so one that names the developer's folder outside the
   // worktree is held as a read of it is, and a command that reaches it (the bug hunt of 10-30, PERM-3).
@@ -1014,8 +1047,20 @@ export function strayOf(c, { root, worktree, folder, readsOnly }) {
   const path = c.input?.path;
   if (typeof path !== "string" || !path) return null;
   if (c.name === "read" || c.name === "grep" || c.name === "glob") {
-    const at = leadsTo(path, root || worktree, folder);
-    return folder && within(folder, at) && !within(worktree, at) && !linkedIn(folder, worktree).some((s) => within(s, at)) ? { path, read: c.name === "read" ? "file" : "search" } : null;
+    if (!folder) return null;
+    /** @type {Stray} */
+    const stray = { path, read: c.name === "read" ? "file" : "search" };
+    const at = fencedAt(path, root || worktree, folder);
+    if (at === "anywhere") return stray;
+    if (!at) return null;
+    // By its letters and where the disk resolves it, each against the folders as the disk resolves them too.
+    const shared = linkedIn(folder, worktree);
+    const real = resolvedPath(at);
+    const sides = [{ f: folder, w: worktree, s: shared }, { f: resolvedPath(folder), w: resolvedPath(worktree), s: shared.map((d) => resolvedPath(d)) }];
+    const inFolder = (/** @type {string} */ p) => sides.some(({ f, w, s }) => within(f, p) && !within(w, p) && !s.some((d) => within(d, p)));
+    // A search from a folder that holds the developer's folder walks into it.
+    const holds = c.name !== "read" && sides.some(({ f }) => within(at, f) || within(real, f));
+    return inFolder(at) || inFolder(real) || holds ? stray : null;
   }
   if (c.name !== "write" && c.name !== "edit") return null;
   try {
@@ -1157,13 +1202,18 @@ export function createAgentPermits({ rules, modeNow, learned, confine = null, fo
   /** The mode the newest request was judged under; the turn began under the one in force at its start. */
   let seen = modeNow();
   /**
+   * What a call's read past the working folder and the folders added to it keeps, for the gate (tools.js `keptPastIn`):
+   * none for another machine's agents, whose reads keep to their folder. @param {LoopCall} c @param {string} root
+   */
+  const pastOf = (c, root) => (agentsDevice ? null : (/** @type {any} */ input) => keptPastIn(c.name, input, root, reads));
+  /**
    * The gate's verdict on one call before the rules: the browser's own for Filament's browser tool (AT-D7), every other's
    * from `gate`. @param {import("./agent/prompt.js").PermissionMode} mode @param {LoopCall} c @param {string} root
    * @param {ReturnType<typeof readsOnly>} reads
    */
   const gateOf = (mode, c, root, reads) => {
     if (c.name === BROWSER) return browserGate(mode, c.input, { page: String(c.input?.page || ""), allowed: (site) => !!browserAllowed?.(site) });
-    const g = gate(mode, c.name, c.input, learned && liftable(c) ? learned.allowed : null, kindOf(c), readerOf(c, reads), root, heldOf(root, c.shell), c.shell);
+    const g = gate(mode, c.name, c.input, learned && liftable(c) ? learned.allowed : null, kindOf(c), readerOf(c, reads), root, heldOf(root, c.shell), c.shell, pastOf(c, root));
     // A routine's run acts through the connections' tools the person switched it on with, read-only or not
     // (HarnessV4_SpacesPlugins_Plan A2c), as the loop's own does: the rules still judge it after.
     return g.verdict !== "run" && isMcpTool(c.name) && (acts?.has(c.name) || (!!c.called && acts?.has(c.called))) ? { verdict: /** @type {const} */ ("run") } : g;
@@ -1173,14 +1223,21 @@ export function createAgentPermits({ rules, modeNow, learned, confine = null, fo
    * loop's bash hand's: `callShell`) — none where that may be any —, in the folder its call names (`cwd`: Antigravity's
    * own, off Windows), else in the agent's folder; a PowerShell script by PowerShell's reader (HarnessV4_Tasks C10), run
    * by the program and in the folder its call names (`program`, `cwd`: Codex's own), else by the agent's own PowerShell
-   * in the agent's folder. `anywhere`: its reads may land anywhere (the readers' own).
-   * @param {string} root @param {boolean} [anywhere]
+   * in the agent's folder. Its reads land anywhere, in every mode, as the loop's do (the owner's of 12-19) — but outside
+   * Full access, as the run's reads are judged (`readsAs`, else the mode), none of the keys and secrets past the folder
+   * (the readers' `past`); another machine's agents' are kept to the folder and the folders added to it (the readers'
+   * `agentsDevice`). `here`: kept so all the same — a worker's fence (`stray`), for which a search from a folder above its
+   * worktree is no read of the developer's folder. `keep` false: what it reads anywhere, the
+   * keys and secrets too — a held run's second reading (`heldOf`), whose mode then asks or refuses.
+   * @param {string} root @param {boolean} [here] @param {boolean} [keep]
    */
-  const readsOnly = (root, anywhere = false) => (/** @type {string} */ command, /** @type {string} */ name, /** @type {any} */ input, /** @type {LoopCall["shell"]} */ shell = undefined) => {
+  const readsOnly = (root, here = false, keep = true) => (/** @type {string} */ command, /** @type {string} */ name, /** @type {any} */ input, /** @type {LoopCall["shell"]} */ shell = undefined) => {
+    const anywhere = !here;
+    const past = keep && anywhere && (readsAs ? readsAs() : modeNow()) !== "auto";
     if (name === "powershell")
-      return readOnlyPowerShell(command, { root, cwd: typeof input?.cwd === "string" ? input.cwd : null, program: typeof input?.program === "string" ? input.program : null, env: launchEnv ?? safeEnv(), reads, agentsDevice, anywhere });
+      return readOnlyPowerShell(command, { root, cwd: typeof input?.cwd === "string" ? input.cwd : null, program: typeof input?.program === "string" ? input.program : null, env: launchEnv ?? safeEnv(), reads, agentsDevice, anywhere, past });
     const runs = callShell(shell);
-    return runs ? readOnlyCommand(command, { root, shell: runs, env: launchEnv ?? safeEnv(), reads, agentsDevice, cwd: typeof input?.cwd === "string" ? input.cwd : null, anywhere }) : { ok: /** @type {const} */ (false), why: ANY_SHELL };
+    return runs ? readOnlyCommand(command, { root, shell: runs, env: launchEnv ?? safeEnv(), reads, agentsDevice, cwd: typeof input?.cwd === "string" ? input.cwd : null, anywhere, past }) : { ok: /** @type {const} */ (false), why: ANY_SHELL };
   };
   /**
    * What a run its launch holds to reading reads under (`readsAs`), for the gate: the mode, and whether a command only
@@ -1189,18 +1246,18 @@ export function createAgentPermits({ rules, modeNow, learned, confine = null, fo
    */
   const heldOf = (root, shell) => {
     if (!readsAs) return null;
-    const read = readsOnly(root, true);
+    const read = readsOnly(root, false, false);
     return { mode: readsAs(), reads: (command, name, input) => read(command, name, input, shell) };
   };
   /**
    * `readsOnly` for one judgement of a request, each command read once: its fence, its gate, a review rule and its
    * grants each ask it of the same command, and a reading looks at the disk (each path it names, PowerShell's folders
    * walked). A command is read in the folder its call names, as the shell it names runs it, and a PowerShell script by
-   * the program it names, so those are of its key.
-   * @param {string} root
+   * the program it names, so those are of its key. `here`: `readsOnly`'s, for the fence.
+   * @param {string} root @param {boolean} [here]
    */
-  const readsOnce = (root) => {
-    const read = readsOnly(root);
+  const readsOnce = (root, here = false) => {
+    const read = readsOnly(root, here);
     /** @type {Map<string, ReturnType<typeof read>>} */
     const seen = new Map();
     return (/** @type {string} */ command, /** @type {string} */ name, /** @type {any} */ input, /** @type {LoopCall["shell"]} */ shell = undefined) => {
@@ -1259,7 +1316,7 @@ export function createAgentPermits({ rules, modeNow, learned, confine = null, fo
       const notes = [];
       const mode = peek ? modeNow() : modeHere(notes);
       const reads = readsOnce(root);
-      const out = stray(calls, root, reads);
+      const out = stray(calls, root, readsOnce(root, true));
       if (out) return strayed(out, mode, notes);
       // Nor does it touch Filament's data folder, in any mode (s0d): its owner key makes a reader this computer's owner.
       // A part of an answer kept as a file for the chat's conversation, read as the words that named it said, is the one
@@ -1376,7 +1433,7 @@ export function createAgentPermits({ rules, modeNow, learned, confine = null, fo
       const mode = modeHere(notes);
       const reads = readsOnce(root);
       // The person's yes does not move a worker's change out of its worktree either.
-      const out = stray(calls, root, reads);
+      const out = stray(calls, root, readsOnce(root, true));
       if (out) return strayed(out, mode, notes);
       // Nor another machine's agents' call into Filament's data folder (s0d), but a read of a part kept for its chat.
       if (agentsDevice && calls.some((c) => !filedRead(c, root) && filamentFolderNamed(c, root))) return { verdict: "refuse", mode, notes, how: `refused: ${FILAMENT_FOLDER_WORDS}`, why: `Filament, as ${FILAMENT_FOLDER_WORDS}` };
@@ -1389,7 +1446,7 @@ export function createAgentPermits({ rules, modeNow, learned, confine = null, fo
         const hit = ruleFor(rules, c.name, c.input, placeOf(c, root), c.called ?? null);
         if (hit?.verdict === "deny")
           return { verdict: "refuse", mode, notes, how: `the person said yes, but the rule ${describeRule(hit.rule)} refuses it now`, why: `the rule ${describeRule(hit.rule)}`, text: denialText(c.name, hit.rule, hit.subject, yes) };
-        const g = c.name === BROWSER ? gateOf(mode, c, root, reads) : gate(mode, c.name, c.input, null, kindOf(c), readerOf(c, reads), root, heldOf(root, c.shell), c.shell);
+        const g = c.name === BROWSER ? gateOf(mode, c, root, reads) : gate(mode, c.name, c.input, null, kindOf(c), readerOf(c, reads), root, heldOf(root, c.shell), c.shell, pastOf(c, root));
         if (g.verdict === "refuse") {
           const why = "why" in g && typeof g.why === "string" ? g.why : null;
           const text = c.name === BROWSER ? String(g.text || readOnlyRefusal(c.name, { why })).replace(/^Not run: /, `${yes} `) : readOnlyRefusal(c.name, { yes: true, why });

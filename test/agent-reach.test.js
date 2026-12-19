@@ -386,6 +386,39 @@ describe("end to end: Filament's own agent and a coding agent's session (OC-38 t
     assert.equal(system.includes(gone), false, "a folder left out is not named");
   });
 
+  // (fails before: yes — the owner's of 12-19: a /plan turn, read-only, of a chat in Full access could not read the
+  // project it planned for in another folder; Edit refused the read tool there outright)
+  test("Filament's agent in Read-only and in Edit reads a folder no setting adds, with its tools and a command that only reads; a write there is still the mode's", async () => {
+    for (const permissions of ["read-only", "edit"]) {
+      const id = await session("agent/brain-model", { loop: { permissions } });
+      /** @type {any[]} */
+      let results = [];
+      let round = 0;
+      brain = (call) => {
+        round++;
+        if (round === 1)
+          return reply([
+            toolUse("r1", "read", { path: join(added, "note.md") }),
+            toolUse("g1", "grep", { pattern: "added note", path: added, output: "files" }),
+            toolUse("b1", "bash", { command: "cat ../notes/note.md" }),
+            ...(permissions === "read-only" ? [toolUse("w1", "write", { path: join(added, "new.md"), content: "x" })] : []),
+          ], "tool_use");
+        const m = call.body.messages.at(-1);
+        results = Array.isArray(m?.content) ? m.content.filter((/** @type {any} */ c) => c?.type === "tool_result") : [];
+        return reply([{ type: "text", text: "Read it." }]);
+      };
+      const { json } = await turn(id, "read the note beside the project");
+      assert.equal(text(json.content), "Read it.", permissions);
+      const byId = Object.fromEntries(results.map((r) => [r.tool_use_id, r]));
+      assert.match(resultText(byId.r1), /the added note/, permissions);
+      assert.notEqual(byId.r1.is_error, true, permissions);
+      assert.ok(resultText(byId.g1).includes("note.md"), `${permissions}: ${resultText(byId.g1)}`);
+      assert.match(resultText(byId.b1), /the added note/, `${permissions}: the command that only reads ran`);
+      if (permissions === "read-only") assert.equal(byId.w1.is_error, true, "a write is still Read-only's to refuse");
+    }
+    assert.equal(existsSync(join(added, "new.md")), false);
+  });
+
   // (fails before: yes — HarnessV4_SpacesPlugins_Plan A2b, SP-D5: a write outside the working folder was refused flatly
   // in Edit, which pushed people into Full access)
   test("Filament's agent in Edit asks before it writes in an added folder; a yes writes that file alone, and the next write there asks again", async () => {
@@ -411,6 +444,34 @@ describe("end to end: Filament's own agent and a coding agent's session (OC-38 t
     assert.ok(second.changes.includes("agent: the developer allowed a write outside this chat's folder, this once"), second.changes.join("\n"));
     assert.match(JSON.stringify(second.json), /May I write [^?]*two\.md\?/, "the yes was for that write alone");
     assert.equal(existsSync(join(added, "two.md")), false);
+  });
+
+  // (fails before: yes — the review of 12-19: a read of a key past the folder was refused flatly in Edit, where a command
+  // that reads it asked)
+  test("Filament's agent in Edit asks before it reads a key past its folder; a yes reads that file alone, and the next one asks again", async () => {
+    const keys = join(root, "keys-away", ".ssh");
+    mkdirSync(keys, { recursive: true });
+    writeFileSync(join(keys, "id_one"), "KEY-ONE\n");
+    writeFileSync(join(keys, "id_two"), "KEY-TWO\n");
+    const id = await session("agent/brain-model", { loop: { permissions: "edit" } });
+    /** @type {any[]} */
+    let results = [];
+    let round = 0;
+    brain = (call) => {
+      round++;
+      if (round === 1) return reply([toolUse("r1", "read", { path: join(keys, "id_one") })], "tool_use");
+      const m = call.body.messages.at(-1);
+      results = Array.isArray(m?.content) ? m.content.filter((/** @type {any} */ c) => c?.type === "tool_result") : [];
+      if (round === 2) return reply([toolUse("r2", "read", { path: join(keys, "id_two") })], "tool_use");
+      return reply([{ type: "text", text: "Done." }]);
+    };
+    const first = await turn(id, "read the key");
+    assert.match(JSON.stringify(first.json), /May I read [^?]*id_one\? [^"]*is in a credentials folder \(\.ssh\)/);
+    const second = await turn(id, "yes", false, false, true);
+    assert.equal(results.length, 1);
+    assert.match(resultText(results[0]), /KEY-ONE/);
+    assert.ok(second.changes.includes("agent: the developer allowed a read of what a read past this chat's folder keeps, this once"), second.changes.join("\n"));
+    assert.match(JSON.stringify(second.json), /May I read [^?]*id_two\?/, "the yes was for that read alone");
   });
 
   // (fails before: yes — a coding agent's session opened with its upstream's servers and Filament's own alone; then,
@@ -594,12 +655,16 @@ describe("end to end: Filament's own agent and a coding agent's session (OC-38 t
   });
 
   // (fails before: yes — the session's switch judged a command by the working folder alone)
-  test("a coding agent's command that only reads in an added folder passes as reading in Read-only; without the folder it does not", async () => {
+  // (changed with the owner's of 12-19: a read lands anywhere, in every mode; a folder added or not, the command that
+  // only reads passes, and one that writes there is still refused)
+  test("a coding agent's command that only reads passes as reading in Read-only, in an added folder or one no setting adds; one that writes there does not", async () => {
     const withIt = await session("claudeish/fake-a", { loop: { permissions: "read-only", addedFolders: [added] } });
     const ran = await turn(withIt, "~permbash cat ../notes/note.md", true);
     assert.ok(ran.changes.includes("permission: claudeish asked to run `cat ../notes/note.md` — ran without asking: it only reads"), ran.changes.join("\n"));
     const without = await session("claudeish/fake-a", { loop: { permissions: "read-only" } });
-    const refused = await turn(without, "~permbash cat ../notes/note.md", true);
+    const read = await turn(without, "~permbash cat ../notes/note.md", true);
+    assert.ok(read.changes.includes("permission: claudeish asked to run `cat ../notes/note.md` — ran without asking: it only reads"), read.changes.join("\n"));
+    const refused = await turn(without, "~permbash cp ../notes/note.md ../notes/copy.md", true);
     const judged = refused.changes.filter((c) => c.startsWith("permission: "));
     assert.equal(judged.length, 1, refused.changes.join("\n"));
     assert.doesNotMatch(judged[0], /ran without asking/);

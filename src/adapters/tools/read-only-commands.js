@@ -63,7 +63,7 @@
 import { accessSync, closeSync, constants, existsSync, lstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { holdsKept, keptWords, landsAt, resolveInside } from "./fs-fence.js";
+import { PAST_KEPT_WORDS, holdsKept, keptPast, keptWords, landsAt, resolveInside, walksIntoPast } from "./fs-fence.js";
 import { RUNTIME } from "../../core/runtime.js";
 
 /** @typedef {{ ok: true } | { ok: false, why: string }} Verdict */
@@ -71,9 +71,10 @@ import { RUNTIME } from "../../core/runtime.js";
 /** A word as the program receives it, and where its unquoted glob characters stand. @typedef {{ text: string, globs: number[], quoted: boolean }} Word */
 /** Where the command stands: the working folder (and its real path), the folder a command runs in, the shell's kind,
  * the folders added to it that a read may also land in (`readsAt`), and whether it runs for another machine's agents
- * (`theirs`: fs-fence.js `keptFromAgents`), whether its reads land anywhere (`anywhere`), whether its programs are
- * BSD's (`bsd`: macOS's), and the runtime Filament runs on (`runtime`, core/runtime.js).
- * @typedef {{ root: string, realRoot: string, cwd: string, gitBash: boolean, reads: readonly Added[], theirs: boolean, anywhere: boolean, bsd: boolean, runtime?: Runtime }} Place */
+ * (`theirs`: fs-fence.js `keptFromAgents`), whether its reads land anywhere (`anywhere`) but where fs-fence.js
+ * `keptPast` keeps a read past the working folder (`past`: the person's own agent outside Full access), whether its
+ * programs are BSD's (`bsd`: macOS's), and the runtime Filament runs on (`runtime`, core/runtime.js).
+ * @typedef {{ root: string, realRoot: string, cwd: string, gitBash: boolean, reads: readonly Added[], theirs: boolean, anywhere: boolean, past: boolean, bsd: boolean, runtime?: Runtime }} Place */
 /** A folder added to the working folder (`loop.addedFolders`, and a run that only reads its repository's worktrees), by
  * its letters and by its real path. @typedef {{ dir: string, real: string }} Added */
 /** A folder the shell searches for a program; `note` when no program may be looked for past it. @typedef {{ dir: string, note?: string }} Searched */
@@ -303,7 +304,10 @@ function place(text, at) {
     } else if (part && part !== "." && !(gitBash && n === 0 && /^[A-Za-z]:$/.test(part))) named = true;
   }
   const abs = resolve(cwd, t);
-  if (at.anywhere) return { ok: true, abs };
+  if (at.anywhere) {
+    const kept = at.past ? keptPast(abs, [root, ...at.reads.map((r) => r.dir)]) : "";
+    return kept ? no(`${text} is in ${keptWords(kept)}, ${PAST_KEPT_WORDS}`) : { ok: true, abs };
+  }
   try {
     resolveInside(root, abs, { reads: at.reads.map((r) => r.dir), theirs: at.theirs });
   } catch (/** @type {any} */ e) {
@@ -331,7 +335,55 @@ function glob(w, at) {
   } catch {
     return no(`${t}: its folder cannot be read`);
   }
-  return YES;
+  const picked = pickedPast(folder.abs, t.slice(cut + 1), at, false);
+  return picked ? no(`${t} picks ${picked.at}, in ${keptWords(picked.kept)}, ${PAST_KEPT_WORDS}`) : YES;
+}
+
+/**
+ * A wildcard's last part as a pattern of names: `*`, `?` and a `[…]` class (`[!…]` its negation). `dots`: whether `*`
+ * and `?` pick a name that starts with `.` (PowerShell's do; bash's do not). Null for one this cannot read.
+ * @param {string} part @param {boolean} dots
+ */
+function wildcardOf(part, dots) {
+  let re = "";
+  for (let i = 0; i < part.length; i++) {
+    const c = part[i];
+    if (c === "*") re += ".*";
+    else if (c === "?") re += ".";
+    else if (c === "[") {
+      const end = part.indexOf("]", i + 2);
+      if (end < 0) return null;
+      const set = part.slice(i + 1, end);
+      re += `[${set[0] === "!" ? `^${set.slice(1)}` : set}]`.replace(/\\/g, "\\\\");
+      i = end;
+    } else re += c.replace(/[.+^${}()|\\\]]/g, "\\$&");
+  }
+  try {
+    return new RegExp(`^${dots ? "" : "(?!\\.)"}${re}$`, "i");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What a wildcard's last part picks in `dir` that a read past the working folder keeps (`past`: fs-fence.js
+ * `keptPast`) — a key, a secret's file, a credentials folder —: the first such name's path and what keeps it, or null.
+ * A pattern `wildcardOf` cannot read picks every name. `dots`: `wildcardOf`'s.
+ * @param {string} dir @param {string} part @param {{ past: boolean, root: string, reads: readonly Added[] }} at @param {boolean} dots
+ * @returns {{ at: string, kept: string } | null}
+ */
+export function pickedPast(dir, part, at, dots) {
+  if (!at.past) return null;
+  const picks = wildcardOf(part, dots);
+  const bases = [at.root, ...at.reads.map((r) => r.dir)];
+  try {
+    for (const name of readdirSync(dir)) {
+      if (picks && !picks.test(name)) continue;
+      const kept = keptPast(join(dir, name), bases);
+      if (kept) return { at: join(dir, name), kept };
+    }
+  } catch {}
+  return null;
 }
 
 /** A path operand: `-` (standard input), a glob, or a path inside. @param {Word} w @param {Place} at @returns {Verdict} */
@@ -706,6 +758,31 @@ function walksIntoKept(prog, paths, at, globs) {
   return null;
 }
 
+/**
+ * Why a search that reads every file below its folders walks into what a read past the working folder keeps
+ * (fs-fence.js `walksIntoPast`), or null: a folder it starts from — each path it names, a glob's folder, else the
+ * folder it runs in — is in one, or holds one below where it walks (rg's own walk, with `globs`, into the hidden names
+ * `rgEnters` says; else into every one), or more folders than are looked through here.
+ * @param {string} prog @param {Word[]} paths  its path operands, each read already (`operand`) @param {Place} at
+ * @param {readonly string[] | null} globs
+ */
+function walksPast(prog, paths, at, globs) {
+  const bases = [at.root, ...at.reads.map((r) => r.dir)];
+  const starts = paths
+    .filter((w) => w.text !== "-")
+    .map((w) => {
+      const slash = Math.max(w.text.lastIndexOf("/"), at.gitBash ? w.text.lastIndexOf("\\") : -1);
+      const from = place(!w.globs.length ? w.text : slash < 0 ? "." : w.text.slice(0, slash) || "/", at);
+      return from.ok ? from.abs : null;
+    });
+  for (const dir of starts.length ? starts : [at.cwd]) {
+    const held = dir ? walksIntoPast(dir, bases, globs ? { hidden: rgEnters(globs, dir) } : {}) : null;
+    if (held === "many") return `${prog} reads every file below its folder, which holds too many folders to check here for a key or a secret's file, ${PAST_KEPT_WORDS}`;
+    if (held) return `${prog} reads every file below its folder, and ${held.at} there is in ${keptWords(held.kept)}, ${PAST_KEPT_WORDS}`;
+  }
+  return null;
+}
+
 /** A searcher: its first operand is the pattern unless an option gave it, or said there is none. @param {string} prog @param {Spec} spec */
 const searcher = (prog, spec) => (/** @type {Word[]} */ args, /** @type {Place} */ at) => {
   const p = parse(prog, args, spec);
@@ -721,7 +798,7 @@ const searcher = (prog, spec) => (/** @type {Word[]} */ args, /** @type {Place} 
   // options say (`walksHidden`), or a glob or an ignore rule lets it in (`rgEnters`).
   const hidden = walksHidden(prog, args);
   const globs = prog === "rg" && !hidden ? p.given.flatMap(([o, v]) => (o === "-g" || o === "--glob" || o === "--iglob" ? [v] : [])) : null;
-  const kept = at.theirs && (hidden || globs) ? walksIntoKept(prog, paths, at, globs) : null;
+  const kept = at.theirs && (hidden || globs) ? walksIntoKept(prog, paths, at, globs) : at.past && (prog === "rg" || hidden) ? walksPast(prog, paths, at, globs) : null;
   return kept ? no(kept) : YES;
 };
 
@@ -1382,14 +1459,15 @@ function lookUp(prog, dirs, at, must = false) {
  * folder the command runs in where its call names another than the working folder (Antigravity's `Cwd`), read as a
  * `cd` to it is (`runsIn`): its paths are read from there. `anywhere`: its reads may land anywhere — whether a command
  * held to reading only reads wherever it reads, which its gate judges by the mode it reads under (agent/tools.js
- * `gate`'s `held`) —, never for another machine's agents. `platform`: the system it runs on, by Node's names (this
+ * `gate`'s `held`) —, never for another machine's agents. `past`: with `anywhere`, the person's own agent outside Full
+ * access, whose read past the working folder keeps out of what fs-fence.js `keptPast` names. `platform`: the system it runs on, by Node's names (this
  * one's): on macOS (`darwin`) its programs are BSD's, and a command line is read as BSD's reads it too (`eachReading`).
  * `runtime`: the one Filament runs on, whose own command line is a read (`filamentByPath`).
  * @param {string} command
- * @param {{ root: string, shell: import("./shell.js").Shell, env?: Record<string, string | undefined>, reads?: readonly string[], agentsDevice?: boolean, cwd?: string | null, anywhere?: boolean, platform?: string, runtime?: Runtime }} o
+ * @param {{ root: string, shell: import("./shell.js").Shell, env?: Record<string, string | undefined>, reads?: readonly string[], agentsDevice?: boolean, cwd?: string | null, anywhere?: boolean, past?: boolean, platform?: string, runtime?: Runtime }} o
  * @returns {Verdict}
  */
-export function readOnlyCommand(command, { root, shell, env = {}, reads = [], agentsDevice = false, cwd = null, anywhere = false, platform = process.platform, runtime = RUNTIME }) {
+export function readOnlyCommand(command, { root, shell, env = {}, reads = [], agentsDevice = false, cwd = null, anywhere = false, past = false, platform = process.platform, runtime = RUNTIME }) {
   if (!BASHES.has(shell.kind)) return no(`${shell.name} is not a bash: its syntax is not read here`);
   let realRoot = "";
   try {
@@ -1407,7 +1485,7 @@ export function readOnlyCommand(command, { root, shell, env = {}, reads = [], ag
     seps[seps.length - 1] = "";
   }
   /** @type {Place} */
-  const at = { root, realRoot, cwd: resolve(root), gitBash: shell.kind === "git-bash", reads: readsAt(reads), theirs: agentsDevice, anywhere: anywhere && !agentsDevice, bsd: platform === "darwin", runtime };
+  const at = { root, realRoot, cwd: resolve(root), gitBash: shell.kind === "git-bash", reads: readsAt(reads), theirs: agentsDevice, anywhere: anywhere && !agentsDevice, past: past && anywhere && !agentsDevice, bsd: platform === "darwin", runtime };
   if (cwd) {
     const v = runsIn(cwd, at);
     if (!v.ok) return v;

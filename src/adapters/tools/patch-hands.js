@@ -69,7 +69,7 @@ class MoveFirst {
  * One file tool in a patch workspace, answered as the hands answer it in a worktree at the same paths (`runHand`'s own
  * options pass through: `fetchLfs` reads a file Git LFS keeps once it moved). A workspace that moved to a worktree
  * meanwhile is answered by the plain hands.
- * @param {string} name @param {any} input @param {PatchHold} hold @param {any} o  `runHand`'s options: `root`, `fenced`, `reads`, `theirs`, …
+ * @param {string} name @param {any} input @param {PatchHold} hold @param {any} o  `runHand`'s options: `root`, `fenced`, `reads`, `theirs`, `past`, …
  */
 export async function patchHand(name, input, hold, o) {
   await hold.settled();
@@ -131,7 +131,7 @@ export async function patchHolds(ws, abs) {
 
 /** @param {import("../git/patch.js").PatchWorkspace} ws @param {any} input @param {any} o */
 async function patchRead(ws, input, o) {
-  const abs = resolveInside(o.root, input.path, { fenced: o.fenced, reads: o.reads, theirs: o.theirs });
+  const abs = resolveInside(o.root, input.path, { fenced: o.fenced, reads: o.reads, theirs: o.theirs, past: o.past });
   const rel = relOf(ws, abs);
   if (rel == null || rel === "") return runHand("read", input, o);
   const up = await copyUp(ws, rel);
@@ -199,7 +199,7 @@ async function gitMatches(ws, input, rel, signal) {
 
 /** @param {import("../git/patch.js").PatchWorkspace} ws @param {any} input @param {any} o */
 async function patchGrep(ws, input, o) {
-  const abs = resolveInside(o.root, input.path || ".", { fenced: o.fenced, reads: o.reads, theirs: o.theirs });
+  const abs = resolveInside(o.root, input.path || ".", { fenced: o.fenced, reads: o.reads, theirs: o.theirs, past: o.past });
   const rel = relOf(ws, abs);
   if (rel == null) return runHand("grep", input, o);
   const dep = rel ? dependencyOf(ws, rel) : null;
@@ -230,7 +230,7 @@ async function patchGrep(ws, input, o) {
 async function patchGlob(ws, input, o) {
   const pattern = String(input?.pattern || "").trim();
   if (!pattern) throw new HandError("glob needs a pattern");
-  const base = resolveInside(o.root, String(input?.path || "."), { fenced: o.fenced, reads: o.reads, theirs: o.theirs });
+  const base = resolveInside(o.root, String(input?.path || "."), { fenced: o.fenced, reads: o.reads, theirs: o.theirs, past: o.past });
   const rel = relOf(ws, base);
   if (rel == null) return runHand("glob", input, o);
   const here = rel ? (await entriesOf(ws, [rel])).get(rel) : { type: "tree" };

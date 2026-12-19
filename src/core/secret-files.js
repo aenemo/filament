@@ -93,6 +93,35 @@ export function secretFileOf(path) {
 }
 
 /**
+ * The package caches among the credentials folders: their sources and settings are read, their sign-ins kept
+ * (`keptPastOf`) — a secret's file by its name, and these by theirs: Maven's settings, Gradle's properties.
+ */
+const READ_THROUGH = new Map([[".cargo", null], [".gem", null], [".m2", /^settings(?:-security)?\.xml$/i], [".gradle", /^gradle\.properties$/i]]);
+
+/**
+ * What a read past its working folder keeps the person's own agent out of outside Full access, by a path's names (the
+ * owner's of 12-19: a read lands anywhere, but a key read in Read-only or Edit could leave with the agent's next fetch):
+ * the credentials folder it is in (`credentialFolderOf`) — in a package cache, only its sign-ins; a coding agent's or
+ * Cargo's only as the home folder's own, another project's being its settings (`PROJECT_SETTINGS`) —, else `SECRET_FILE`
+ * for a secret's file by its name (`~/.netrc`, another project's `.env`); "" for none.
+ * @param {string} path  whole, either separator @param {string} home  the home folder, whole
+ */
+export function keptPastOf(path, home) {
+  const names = String(path ?? "").split(/[\\/]+/).filter(Boolean);
+  const name = names.at(-1) || "";
+  const secret = !SHAPE_ONLY.test(name) && (SECRET_NAMES.test(name) || SECRET_KINDS.test(name));
+  const homeNames = String(home ?? "").toLowerCase().split(/[\\/]+/).filter(Boolean);
+  /** Whether the path is in `folder` as the home folder's own. @param {string} folder */
+  const atHome = (folder) => [...homeNames, ...folder.split("/")].every((n, i) => names[i]?.toLowerCase() === n);
+  const folder = credentialFoldersOf(names.join("/")).find((f) => !PROJECT_SETTINGS.has(f) || atHome(f)) || "";
+  if (folder && (!READ_THROUGH.has(folder) || secret || !!READ_THROUGH.get(folder)?.test(name))) return folder;
+  return secret ? SECRET_FILE : "";
+}
+
+/** What `keptPastOf` says of a secret's file by its name. */
+export const SECRET_FILE = "secret-file";
+
+/**
  * The line a patch Filament hands an agent names what it holds back in (app/sessions/changes-view.js `heldBack`), as a
  * copy sent to another machine names what stays here: each file by its name and why, none of its lines.
  * @param {readonly { name: string, why: string }[]} held
