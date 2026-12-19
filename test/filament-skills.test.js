@@ -67,7 +67,8 @@ test("each skill Filament ships: its folder's name, a description that says when
     assert.equal(meta.name, name);
     assert.match(String(meta.description), /Load it (when|whenever)/, `${name} says when to load it`);
     assert.equal(meta.triggers, undefined, `${name} has no trigger words`);
-    assert.ok(body.length > 1500 && body.length < 20000, `${name}: ${body.length} characters`);
+    // 21,000 since the owner's of 12-19, for the settings skill's row of Start fresh after a cold cache.
+    assert.ok(body.length > 1500 && body.length < 21000, `${name}: ${body.length} characters`);
     assert.doesNotMatch(body, /[​-‍⁠﻿]/, `${name} holds no invisible characters`);
   }
 });

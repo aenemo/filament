@@ -19,8 +19,9 @@ import { fakeH, fakeDrawIn, textOf, buttonsOf } from "./helpers/fake-dom.js";
  * The Context popover over a session the test describes: its window and line, its mode and method, a coding agent's
  * name, the live figures, the newest turn's facts, a client's name.
  * @param {{ window?: number, percent?: number, mode?: string, method?: string, agent?: boolean, name?: string,
- *   live?: any, facts?: any, client?: string, sources?: any, way?: string, models?: any[] }} [o]
- *   `way`: the agent's chosen way (`context.compaction.agent`); `models`: the page's model list, for the model's name
+ *   live?: any, facts?: any, client?: string, sources?: any, way?: string, models?: any[], reset?: boolean }} [o]
+ *   `way`: the agent's chosen way (`context.compaction.agent`); `models`: the page's model list, for the model's name;
+ *   `reset`: the page offers Reset
  */
 const popover = (o = {}) => {
   const flat = {
@@ -52,6 +53,7 @@ const popover = (o = {}) => {
     summon: () => did.push("summon"),
     openHow: () => did.push("how"),
     stopAndCompact: () => did.push("stop and compact"),
+    ...(o.reset ? { reset: () => did.push("reset") } : {}),
     dryRun: () => did.push("dry run"),
     preview: async () => state.preview,
     scrollToTurn: () => true,
@@ -147,6 +149,19 @@ describe("the ring's popover, by variant (U3.3)", () => {
     assert.deepEqual(labels(past).slice(2, 4), ["Compact now…", "Stop and compact"], "the line acts by itself: Stop and compact beside Compact now…, as while any turn runs");
     // Between turns, the next turn makes room first.
     assert.equal(sentenceOf(popover({ agent: true, name: "Claude Code", live: { facts: agentFacts(175_000, point) } }).draw()), "Past your line (170K) — your next message makes room first.");
+  });
+
+  // (fails before: yes — the owner's of 12-19: "a small reset button inside context popover")
+  test("a coding agent's chat offers Reset beside Compact now… between turns, which hands it the reset; Filament's loop, and a running turn, none", () => {
+    const p = popover({ agent: true, name: "Claude Code", reset: true, live: { facts: agentFacts(50_000) } });
+    const body = p.draw();
+    assert.deepEqual(labels(body), ["170K · 85%", "Suggested", "Compact now…", "Reset", "How earlier turns are kept"]);
+    const reset = buttonsOf(body).find((b) => textOf(b) === "Reset");
+    assert.match(reset.attrs.title, /^Start a fresh Claude Code session from Filament's copy of the chat: whole where it is small, else from a summary or the instant fold, the cheapest first/);
+    reset.dispatch("click");
+    assert.deepEqual(p.did, ["closed", "reset"]);
+    assert.ok(!labels(popover({ reset: true, live: { facts: loopFacts(64_000) } }).draw()).includes("Reset"), "the loop reads Filament's copy anew with every request");
+    assert.ok(!labels(popover({ agent: true, name: "Claude Code", reset: true, live: { facts: agentFacts(50_000), streaming: true } }).draw()).includes("Reset"), "between turns alone");
   });
 
   test("Claude Code under 67K: it compacts at 67K at the earliest, marked on the bar; past your line short of it, Stop and compact", () => {
@@ -380,10 +395,15 @@ describe("the pieces the popover reads", () => {
 
   // Stop and compact is the server's since main's U2 (`onceTurnEnds`): the page asks once and stops the turn; it no
   // longer compacts where it reads the turn's end.
-  test("the app wires Stop and compact to its one action, Compact now… to the card, Fold now to the instant fold and How earlier turns are kept to the sheet", () => {
+  test("the app wires Stop and compact to its one action, Compact now… to the card, Fold now to the instant fold, Reset to the server's reset and How earlier turns are kept to the sheet", () => {
     const app = readFileSync(new URL("../src/ui/harness/app.js", import.meta.url), "utf8");
     assert.match(app, /stopAndCompact: \(\) => stopAndCompact\(\),/);
-    assert.match(app, /summon: \(\) => \{ summonCompactionCard\("", \[\]\); \},\n  \/\/ [^\n]+\n  foldNow: \(\) => \{ const c = sessionChat\(\); if \(c && !c\.live\) void compactNow\(c, \{ method: "fold" \}\); \},\n  openHow: \(\) => openHow\(\),/);
+    assert.match(app, /summon: \(\) => \{ summonCompactionCard\("", \[\]\); \},\n  \/\/ [^\n]+\n  foldNow: \(\) => \{ const c = sessionChat\(\); if \(c && !c\.live\) void compactNow\(c, \{ method: "fold" \}\); \},\n  \/\/ [^\n]+\n  reset: \(\) => \{ const c = sessionChat\(\); if \(c && !c\.live\) void resetSession\(c\); \},\n  openHow: \(\) => openHow\(\),/);
+    // (fails before: yes — the owner's of 12-19: no Reset) Its ask, and a compaction it made placed with its Undo.
+    const reset = app.slice(app.indexOf("async function resetSession("), app.indexOf("\n}\n", app.indexOf("async function resetSession(")));
+    assert.match(reset, /api\(`\/sessions\/\$\{encodeURIComponent\(String\(chat\.chainId\)\)\}\/reset`, \{ method: "POST", body: \{\} \}\)/);
+    assert.match(reset, /if \(r\.boundary\) placeCompaction\(chat, r\.boundary\);/);
+    assert.match(reset, /if \(made\) roomMade\(chat\);\n    else roomNotMade\(chat\);/);
     assert.equal((app.match(/function stopAndCompact\(/g) || []).length, 1, "one Stop and compact");
     const fn = app.slice(app.indexOf("function stopAndCompact("), app.indexOf("\n}\n", app.indexOf("function stopAndCompact(")));
     assert.match(fn, /compactNow\(chat, \{ onceTurnEnds: true \}\)/);

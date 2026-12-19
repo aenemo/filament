@@ -96,8 +96,13 @@ describe("what the card says of a change made while the turn runs", () => {
     assert.equal(moveChoices(null), null);
     assert.equal(moveChoices({ ...W_EFFORT }), null, "no question: no move");
     assert.deepEqual(moveChoices(W_ENGINE)?.ways.map((o) => [o.id, o.recommended]), [["plain", false], ["fold+2", false], ["fold", false], ["words", false], ["handoff", true], ["side", false]], "past the instant line, the summary from the warm cache (B2)");
-    const small = { ...W_ENGINE, question: { ...W_ENGINE.question, fold: { after: 9_000, turns: 3, now: 60_000, instant: true } } };
-    assert.deepEqual(moveChoices(small)?.ways.map((o) => [o.id, o.recommended]), [["plain", false], ["fold+2", false], ["fold", true], ["words", false], ["handoff", false], ["side", false]], "within the instant line, Folded, no model call (B1)");
+    // The owner's order of 12-19: the window whole where it is small, then the warm summary, then the instant fold.
+    const instant = { ...W_ENGINE, question: { ...W_ENGINE.question, fold: { after: 9_000, turns: 3, now: 60_000, instant: true } } };
+    assert.deepEqual(moveChoices(instant)?.ways.map((o) => [o.id, o.recommended]), [["plain", false], ["fold+2", false], ["fold", false], ["words", false], ["handoff", true], ["side", false]], "the summary from the warm cache before the instant fold (B2)");
+    const coldWriter = { ...instant, question: { ...instant.question, handoff: { ...instant.question.handoff, cache: { state: "cold", idleMs: 4_000_000, ttlMs: 3_600_000, leftMs: 0 } } } };
+    assert.deepEqual(moveChoices(coldWriter)?.ways.map((o) => [o.id, o.recommended]), [["plain", false], ["fold+2", false], ["fold", true], ["words", false], ["handoff", false], ["side", false]], "no warm writer: Folded within the instant line, no model call (B3)");
+    const small = { ...instant, question: { ...instant.question, small: true } };
+    assert.deepEqual(moveChoices(small)?.ways.map((o) => [o.id, o.recommended]), [["plain", true], ["fold+2", false], ["fold", false], ["words", false], ["handoff", false], ["side", false]], "a window within the instant line goes whole (B1)");
     const intoLoop = { ...W_ENGINE, question: { ...W_ENGINE.question, loop: true, suggested: "send", held: 84_000, to: { upstream: "zai", name: "GLM-5.3", model: "glm-5.3" } } };
     assert.deepEqual(moveChoices(/** @type {any} */ (intoLoop))?.ways.map((o) => o.id), ["send", "handoff", "side"]);
   });

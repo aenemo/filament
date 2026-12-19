@@ -3210,13 +3210,19 @@ each step. A request with tools of its own is never sent again: its tools are it
    projects. The chat that saved an item already knows it. A sub-agent gets its own brief at launch.
    Changes have a separate allowance of about 300 tokens per turn. Your rules come first, and remaining
    items wait for later turns. A correction names the memory it replaces.
-   A coding agent holds one briefing. A newer one takes its place when the session next receives its
-   system instructions. Codex rebuilds those instructions at compaction from its latest thread opening.
+   A coding agent holds one briefing in its system instructions. A newer one takes their place when the
+   session next receives them. Codex rebuilds those instructions at compaction from its latest thread opening.
    Filament sends Git status and memory changes to Codex in a developer message beside your prompt,
    to Claude Code and Copilot with the prompt, and to Antigravity through its hook before the model call.
-   After compaction, Filament repeats changes made since the briefing the agent still holds. A renewed
-   briefing starts a new change list, even when some items did not fit. You can still ask about them.
-   Copilot gets the current briefing again. Agents whose compaction behavior remains unmeasured
+   After Claude Code or Codex compacts its own context, memory rebuilds the briefing, and your next message
+   carries it once, in place of the one its instructions hold, when its standing memory changed since. An
+   agent whose compaction Filament has not measured keeps the briefing it opened with. A session can
+   run for days, and your rules and the project's facts move on meanwhile. That point after a compaction is
+   written to the cache fresh anyway, so nothing cached breaks. The agent's next compaction drops it again,
+   so briefings never pile up: Claude Code summarises it, and Codex drops developer messages (it never goes
+   in your message, which Codex keeps). Otherwise, after compaction, Filament repeats the changes made since
+   the briefing the agent holds. A renewed briefing starts a new change list, even when some items did not
+   fit. You can still ask about them. Copilot gets the current briefing again. Agents whose compaction behavior remains unmeasured
    keep Git status in their briefing and rely on recall and briefing renewal for new memories.
    Codex keeps your messages through compaction. Filament sends reports and follow-up instructions
    as developer messages. Codex 0.177.1 can start a turn without user input. A notice while it works
@@ -9116,11 +9122,11 @@ The composer holds small **instruments**, each a live figure that opens a popove
   each other account of that agent, so your work and your personal sign-ins are both current. An account's **Check
   now** (its ↻ under Settings → Coding agents too) also asks the agent for its models again: a model released since
   shows in the picker, and the open chat's Context popover reads its window again, at once.
-- **Speed** — how fast the model writes, in tokens a second: one figure, the average over the chat's last minute of
-  writing, across its rounds and replies on one model, so it holds steady the way a game's frame rate does. Each
-  round's own count from its provider is the measure where there is one (thinking and tool calls included); the round
-  being written, and an agent that says no counts, are measured on the stream. A tool running, a wait, or a gap
-  longer than 4 s is not writing time. The pill is muted while the model isn't writing.
+- **Speed** — how fast the model writes, in tokens a second: the same figure the tray shows, the model call in
+  flight's speed over the time it was writing (what it streams, about four characters to a token). Filament measures
+  it as the call streams and the pill hears it about once a second, gliding to each new figure rather than jumping. A
+  tool running, a wait, or a gap longer than 4 s is not writing time. The pill is muted while the model isn't writing
+  and keeps the figure the last reply left until the next one streams.
 - **Cache** (is the prompt cache warm, what it saved, what the next turn will read) and **Spend** (the session's
   dollars, turn by turn). Spend's **Prices** button opens the selected model's Pricing section over the chat. Where
   what the chat sends ahead of its history changed since its last turn — Filament updated, an MCP server connected, a
@@ -9221,8 +9227,11 @@ Filament's answer:
   one the cache favours (the same model while it is warm, the side model once it is cold), else the instant fold where
   it leaves the earlier turns within the instant line. Where none of those can run, any way that can, the fold past
   its line among them.
-- **After a break**, and **for a lost session**: Send it as it is. A lost session's new one carries the fullest form
-  that fits under the line.
+- **After a break**: in a coding agent's chat with **Start fresh after a cold cache** on (the default), room made on
+  Filament's copy — the instant fold within its line, else the side model's summary, else the fold — and the message
+  starts a fresh session from it; a chat within the instant line whole goes on as it stands. Otherwise, Send it as it
+  is.
+- **For a lost session**: Send it as it is. Its new one carries the fullest form that fits under the line.
 - **After an update**: the instant fold within its line, else the side model's summary, else Send it as it is.
 - **A way that fails gives way to the next.** A summary whose writer's provider ran out of its allowance, or refuses
   the account, is never chosen, even where its cache still reads warm: the health board holds it. A summary that fails
@@ -9276,6 +9285,22 @@ Through the API a turn's `carry`, `sendAsIs` or Compact and send is followed as 
   button reads **Send**; a way picked makes room first. **Just send from now on**, under
   More ways, stops that question
   (switch it back in **How earlier turns are kept › Back after a break**).
+- **A coding agent's session after a break.** With **Settings › Experimental › Start fresh after a cold cache** on (the
+  default), going on in a session whose cache went cold would write all it holds to the cache again, the skills and
+  files it loaded along the way among it. So its card recommends room made on Filament's copy instead — the instant
+  fold where it stays within your instant line, else the side model's summary, else the fold — and the message
+  starts a fresh session from it, with Send it as it is after the ways; where Filament answers for you, it does so.
+  A chat whose copy is within the instant line whole goes on as it stands: a fresh session would write as much. The
+  same holds when you switch back to an agent whose own session of the chat went cold meanwhile: it starts fresh from
+  Filament's copy, as a switch does, instead of going on in it. Off, both go on in the session they had.
+- **Reset a coding agent's session.** `/reset`, the Context popover's **Reset** beside Compact now…, or
+  `filament chats reset <id>`, between turns: the agent's next turn starts a fresh session from Filament's copy of the
+  chat — for a session that the skills and files it read again after each of its own compactions have filled. The
+  cheapest way first, as a handoff takes it: the copy whole where it is within your instant line, else a summary the
+  agent writes from its warm cache, the instant fold within its line, the side model's summary, or the fold; where
+  none can run, the copy as it stands. A way that fails gives way to the next. A compaction it makes is listed with
+  Undo until you send, which brings the session back. Filament's own agent has no Reset: it reads Filament's copy
+  anew with every request, and Compact now makes room there.
 - The card asks only where a way could leave the chat smaller, and lists only those ways. After a compaction that
   covers every finished turn — just now or an hour ago — nothing is left to make room from, so your message goes as
   **Send it as it is** would, with no card; the same holds for the update question below. A lost session's card asks
@@ -9405,7 +9430,8 @@ Then and Back after a break; under How it makes room, its way; and under Advance
   line, with what its sub-agents reported kept where it fell, each report cut past 8,000 characters), Folded, Folded
   with the newest 2 whole, or Whole (every tool call with its whole input and its whole result). A session the agent
   lost — the chat moved to another folder, or its bridge let it go — is the same agent on the same model, so it carries
-  the turns Whole unless you set the row; an account switch on the same model does too. The turn's note says when it
+  the turns Whole unless you set the row. A switch, to another account of the same agent too, carries the row's form
+  where you set it, else Whole for a chat within the instant line and Folded past it. The turn's note says when it
   happened, in what form and why that form. The fork dialog, the Start board's card for sub-agents and a saved agent's
   card have the same control under the same label.
 - **A lost session asks first.** The first message after a move (or after the agent let its session go) stops, and
@@ -9417,12 +9443,14 @@ Then and Back after a break; under How it makes room, its way; and under Advance
   "filament_recall({ turn: 4 }) brings its output back" — and a coding agent has `filament_recall` among Filament's
   tools in every chat: it reads that chat's own record whole, a turn's tool output among it, never memory.
 - **A switch asks first, where you let it.** With **Settings › Experimental › Ask before a handoff** off (the
-  default), Filament answers the switch's card as it recommends, and your message goes: where the chat fits under the
-  new side's line it goes as it is (into Filament's loop the copy as it stands; into a coding agent's new session the
-  chat's form, Whole on another account of the same agent, each stepping down to the fullest form that fits; back on an
-  agent whose session is still up, the turns it missed). Where it does not fit: a summary by the side that answered
-  last from its warm cache (never one whose provider just ran out), else into Filament's loop the instant fold within
-  its line, else the side model's summary, else it goes as it is and the new side's line makes room. Filament pays for
+  default), Filament answers the switch's card as it recommends, the cheapest way first, and your message goes: back
+  on an agent whose session is still up, the turns it missed; else, where the turns since the newest summary weigh no
+  more than the instant line whole (20K by default), the chat as it stands (into a coding agent, where you chose no
+  form under **Carry earlier turns as**), which costs less than any summary and leaves nothing out; else a summary by the side that answered last from its warm cache (never one whose provider just
+  ran out); else the instant fold within its line, no model call; else the side model's summary; else the fold past
+  its line where it fits (into a coding agent the chat's form, Folded unless you chose one, stepping down to the
+  fullest that fits); else it goes as it is and the new side's line makes room. Another account of the same agent goes
+  by the same order. Filament pays for
   one summary at most: one that fails strikes the other summary too, and the fold that fits goes, else the copy as it
   stands; past the line your message then waits on the compaction card, which lists what was tried and why it was not
   made. A step that could not start (no route to its writer) costs nothing, and the next is taken. A turn nobody is
@@ -9436,18 +9464,25 @@ Then and Back after a break; under How it makes room, its way; and under Advance
   the turns it missed — unless the copy took a summary that session never saw since (the other side's agent compacted
   its own context, or Filament summarized the copy): its session then holds what that summary stands for, and a new one
   starts from the summary instead, the card's forms weighed as for any new session. The card lists the forms, fullest first, each with what it weighs in the new window (the
-  agent's own prompt and tools counted) and, past the line, that room is made first. On an account switch Whole is
-  chosen first where it fits, else the fullest form that fits: the same model on the other account holds as much as
-  before. On a model switch the session's own form is. After the forms, where a summary would leave the chat smaller,
+  agent's own prompt and tools counted) and, past the line, that room is made first. On an account switch, as on a
+  model switch, the session's own form is chosen first (Folded unless you chose one). After the forms, where a summary would leave the chat smaller,
   the card offers one first: **Summary by** the model that answered last (from its cache while it is warm; a coding
   agent writes it in its own session), and **Summary by** the side model — the compaction model, else memory's —, which
   writes Filament's summary from its copy, so a summary is there even when the account you left can write nothing, its
   plan's limit reached. The new side starts from the summary; where no form fits, a summary is chosen first.
   *Switch and send* sends your message with the form chosen;
   *Dismiss* takes it off the chat and puts it back in the box, with its files. There is no way to stop being asked. Through the API, a turn's `carry` answers
-  the question, and `sendAsIs` takes the form it suggests. A switch made while a turn runs is asked on the card over
+  the question, and `sendAsIs` takes the form it suggests, Whole where the chat is within the instant line. A switch made while a turn runs is asked on the card over
   the box instead, with the same forms for a move ([Switching the model or effort while a turn
   runs](#switching-the-model-or-effort-while-a-turn-runs)).
+- **Another model on the same coding agent is a handoff too.** A coding agent keeps its session when you change its
+  model in the chat (Claude Code's Sonnet to Opus, say), but no model reads another's cache, so going on writes all
+  the session holds to the new model's cache. Where the turns since the newest summary weigh more than the instant
+  line whole, Filament makes room first, by the same order: while its cache is warm the agent writes Filament's summary
+  (else compacts its own context) on the model it ran on; else the instant fold, the side model's summary, or the fold
+  past its line. Your message then starts a fresh session on the new model from that compaction. Within the line the
+  session goes on as it stands. With **Ask before a handoff** on, a card asks first and names both models; *Send as it
+  is* goes on in the session.
 - **What happens to Filament's copy.** Filament saves every turn. When the agent shares its own summary,
   Filament reuses it without a second model call. If the agent shares none (Codex, Cursor), Filament's copy starts
   where it compacted all the same, with a line in the summary's place that says the turns before it are not in the

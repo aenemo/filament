@@ -3542,7 +3542,7 @@ export class MemoryBrain {
         : undefined;
     // A briefing built on this message recalled on its words: its turn block has its own room (e2).
     const candidate = built && "value" in built ? built.value : null;
-    if (candidate && sit.memoryChannel === "renew" && meta.briefingChanges?.renew === windowOf(sit))
+    if (candidate && sit.memoryChannel && meta.briefingChanges?.renew === windowOf(sit))
       this.#changeMeta(chain.id, meta, "briefingChanges", (/** @type {any} */ now) => ({ ...now, renew: undefined }));
     const briefedNow = !!candidate?.text;
     if (candidate?.repo) tellRepo(candidate.repo);
@@ -3628,10 +3628,12 @@ export class MemoryBrain {
       // The bridge knows which briefing the agent actually holds. Recall still ranks all matching items.
       out.agentMemory = {
         ids: briefingIds, cursor,
-        // A bounded prompt history needs today's briefing even when the agent gives us no summary.
-        compacted: sit.memoryChannel === "renew" ? () => {
+        // The agent compacted its own context: its next turn renews the briefing, which its bridge says once (the owner's
+        // of 12-19), whether or not the compaction left the chat a row to move the head — a bounded prompt history, or an
+        // agent that gives no summary.
+        compacted: () => {
           this.#changeMeta(chain.id, meta, "briefingChanges", (/** @type {any} */ now) => ({ ...now, renew: windowOf(sit) }));
-        } : undefined,
+        },
         changes: (prior, held, from) => {
           const base = from?.project === cursor.project && from?.epoch === cursor.epoch ? from : cursor;
           const updated = this.#changedItems(sit, chain, meta, base, held);
@@ -5865,14 +5867,15 @@ export class MemoryBrain {
    * week on with what it was about then — recall on its first message, the dossier and git as they stood): where a
    * compaction moved the request's window past the head its seat stands on — the system prompt is seated afresh there
    * in any case, as the goal's pin moves (`applyGoal`), so a briefing built anew costs no byte the provider cached — and
-   * past the head the chat's briefing was built on (`briefingHead`), which another window's renewal may have moved. An
-   * undone compaction moves the head back: the briefing built since stands. A window never seated takes the chat's as
-   * it is. @param {any} sit @param {any} chain @param {any} meta
+   * past the head the chat's briefing was built on (`briefingHead`), which another window's renewal may have moved; or
+   * where a coding agent compacted its own context since (`agentMemory.compacted`). An undone compaction moves the head
+   * back: the briefing built since stands. A window never seated takes the chat's as it is.
+   * @param {any} sit @param {any} chain @param {any} meta
    */
   #briefingRenews(sit, chain, meta) {
     const seat = meta.briefingSeat?.[windowOf(sit)];
     if (!seat || !chain.briefing) return false;
-    if (sit.memoryChannel === "renew" && meta.briefingChanges?.renew === windowOf(sit)) return true;
+    if (sit.memoryChannel && meta.briefingChanges?.renew === windowOf(sit)) return true;
     const head = this.#headOf(sit, chain);
     return head > (Number(seat.head) || 0) && head > (Number(meta.briefingHead) || 0);
   }

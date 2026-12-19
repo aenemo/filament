@@ -27,6 +27,7 @@ export const SEARCH_ROWS = Object.freeze([
   { label: "Use memory", words: "memory off on turn off disable recall learn engine everywhere" },
   { path: "experimental.askHandoff", label: "Ask before a handoff", words: "switch model card handoff carry summary fold automatic seamless" },
   { path: "experimental.askCompaction", label: "Ask before compacting", words: "compaction card cold cache line make room automatic" },
+  { path: "experimental.freshAfterCold", label: "Start fresh after a cold cache", words: "cold cache break idle expired resume fresh session fold coding agent switch back" },
   { path: "experimental.cursorSdk", label: "Cursor through its SDK", words: "cursor sdk api key coding agent second way official" },
 ]);
 
@@ -52,10 +53,13 @@ export const CURSOR_SDK_DESC = "Cursor is its CLI: its permission questions come
 
 /** What Ask before a handoff does, under its switch (the owner's of 12-07: "an automatic handoff strategy which does not
  *  need an input"); its schema's words say it whole on hover. */
-export const HANDOFF_DESC = "On: switching a chat to another model, coding agent or account asks on a card how the chat carries over, and a switch made while a turn runs asks when it is taken. Off: Filament chooses as the card's Recommended would: the chat as it is where it fits, else a summary first, from the warm cache of the model that answered last where it can, and the turn says what it chose.";
+export const HANDOFF_DESC = "On: switching a chat to another model, coding agent or account, or a coding agent's session to another of its models, asks on a card how the chat carries over, and a switch made while a turn runs asks when it is taken. Off: Filament chooses as the card's Recommended would, the cheapest way first: the chat as it is where it is small, else a summary first from the warm cache of the model that answered last, else the instant fold, the side model's summary or the fold, and the turn says what it chose.";
 
 /** What Ask before compacting does, under its switch; its schema's words say it whole on hover. */
-export const COMPACTION_ASK_DESC = "On: a message past the chat's line, after its cache went cold, or after what it sends ahead changed asks on a card how to make room. Off: Filament makes room as the card's Recommended would, and a message after a break goes as it is. The card you bring up yourself still asks.";
+export const COMPACTION_ASK_DESC = "On: a message past the chat's line, after its cache went cold, or after what it sends ahead changed asks on a card how to make room. Off: Filament makes room as the card's Recommended would. The card you bring up yourself still asks.";
+
+/** What Start fresh after a cold cache does, under its switch (the owner's of 12-19); its schema's words say it whole on hover. */
+export const FRESH_COLD_DESC = "On: a coding agent's session whose cache went cold after a break, or one you switch back to, starts fresh from Filament's copy instead of writing all it holds to the cache again: the instant fold where it fits your instant line, else the side model's summary, else the fold. A small chat goes on as it stands. Off: it goes on in its old session as it stands.";
 
 /**
  * Memory's model as the page says it: the one set, else what names a chat where none is set, or why none does. `md`:
@@ -114,6 +118,7 @@ export function renderExperimental(body, cb = {}, io = {}) {
         kit.head("Switching and making room"),
         kit.field("experimental.askHandoff", { label: "Ask before a handoff", desc: HANDOFF_DESC }),
         kit.field("experimental.askCompaction", { label: "Ask before compacting", desc: COMPACTION_ASK_DESC }),
+        kit.field("experimental.freshAfterCold", { label: "Start fresh after a cold cache", desc: FRESH_COLD_DESC }),
         kit.head("Coding agents"),
         kit.field("experimental.cursorSdk", { label: "Cursor through its SDK", desc: CURSOR_SDK_DESC }),
         kit.head("Memory"),

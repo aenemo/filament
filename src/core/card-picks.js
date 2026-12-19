@@ -35,13 +35,14 @@ export function fullestFitting(forms, { start, usable, maxInput, own = null }) {
 
 /**
  * The way a switch carries the chat over to the side switched to (app/sessions/switch-question.js `SwitchQuestion`), one
- * order into Filament's loop and into a coding agent (the lead's X12 B0–B5, B8): back in an agent's session that is
- * still up, the turns it missed (B0); a window the instant fold takes within its line, as that fold, no model call
- * (B1); else a summary by the side that answered last, from its warm cache (B2); else the copy folded where that fits —
- * into the loop the instant fold past its line, into an agent's fresh session its form, whole on another login of the
- * same agent (`account`), else the chat's where a layer chose one (`suggested`), else Folded, each stepping down to the
- * fullest that fits (B3); else the side model's summary (B4); else the copy as it stands into the loop, the smallest
- * form into an agent, the side switched to making room at its own line (B5). Before all of these, where the copy starts
+ * order into Filament's loop and into a coding agent, cheapest first (the owner's of 12-19): back in an agent's session
+ * that is still up, the turns it missed (B0); a window whose turns weigh within the instant line whole (`small`), as it
+ * stands — no summary costs less, and nothing is lost (B1); else a summary by the side that answered last, from its warm
+ * cache (B2); else the fold within the instant line, no model call (B3); else the side model's summary (B4); else the
+ * fold past its line where it fits — into an agent's fresh session the chat's form where a layer chose one
+ * (`suggested`), else Folded, each stepping down to the fullest that fits (B5); else the copy as it stands into the
+ * loop, the smallest form into an agent, the side switched to making room at its own line (B6). Another login of the
+ * same agent (`account`) goes by the same order. Before all of these, where the copy starts
  * at a pointer and the agent that compacted can write the summary in the session that holds what it left out
  * (`handoff.holds`), that summary: every other way leaves those turns sealed in that session (the lead's reply to
  * lt_bdb559f7).
@@ -54,22 +55,26 @@ export function switchPick(q, { forms = null } = {}) {
   const usable = Number(q?.usable) > 0 ? Number(q.usable) : null;
   const warm = !!q?.handoff && q.handoff.cache?.state === "warm";
   const instant = q?.fold?.instant === true;
+  const small = q?.small === true;
   if (q?.handoff?.holds && !q.resumes) return "handoff";
   if (q?.loop) {
     const folds = !!q.fold && transferFits(Number(q.fold.after), q);
-    if (folds && instant) return "fold";
+    if (small && transferFits(Number(q.held) || null, q)) return "send";
     if (warm) return "handoff";
-    if (folds) return "fold";
+    if (folds && instant) return "fold";
     if (q.side) return "side";
+    if (folds) return "fold";
     return "send";
   }
-  const start = q?.account ? "plain" : FORMS_FULLEST.includes(q?.suggested) ? String(q.suggested) : "fold";
+  const start = FORMS_FULLEST.includes(q?.suggested) ? String(q.suggested) : "fold";
   if (q?.resumes) return start;
-  const fitting = fullestFitting(forms, { start, usable, maxInput: q?.maxInput, own: Number(q?.own) || null });
-  if (fitting && instant) return fitting;
+  const fit = { usable, maxInput: q?.maxInput, own: Number(q?.own) || null };
+  if (small && fullestFitting(forms, { start: "plain", ...fit }) === "plain") return "plain";
   if (warm) return "handoff";
-  if (fitting) return fitting;
+  const fitting = fullestFitting(forms, { start, ...fit });
+  if (fitting && instant) return fitting;
   if (q?.side) return "side";
+  if (fitting) return fitting;
   return "words";
 }
 
@@ -187,15 +192,81 @@ export function roomLastResort({ plan, agent, changed = false }) {
 }
 
 /**
+ * The way to make room on Filament's copy where no cache is warm to write a summary from, cheapest first (the order the
+ * owner approved on 12-19): the instant fold, the side model's summary, the fold past its line; else Send it as it is.
+ * @param {any} plan @param {(id: string) => boolean} may  whether a way may be chosen
+ * @returns {"send" | "side" | "fold"}
+ */
+function copyPick(plan, may) {
+  const fold = plan.methods.fold;
+  if (fold?.possible && fold.instant === true && may("fold")) return "fold";
+  if (plan.writers?.side?.possible && may("side")) return "side";
+  if (fold?.possible && Number(plan.instantTokens) > 0 && may("fold")) return "fold";
+  return "send";
+}
+
+/**
+ * The way a coding agent's session makes room before the chat's model changes on it (`model`, the owner's of 12-19), by
+ * a switch's order: while its cache is warm, the agent writes the summary on the model it ran on — Filament's, else its
+ * own compaction —; else on Filament's copy (`copyPick`).
+ * `allowed`: the ways its question offers, where it names them.
+ * @param {{ plan: any, now: number, allowed?: string[] | null }} o
+ * @returns {"send" | "way:own" | "way:self" | "side" | "fold"}
+ */
+export function modelPick({ plan, now, allowed = null }) {
+  if (!plan?.native || !plan.methods) return "send";
+  const a = plan.agent || null;
+  const may = (/** @type {string} */ id) => !allowed || allowed.includes(id);
+  const warm = !!a && Number(a.warmUntil) > now;
+  if (warm && a.self && may("way:self")) return "way:self";
+  if (warm && a.own && may("way:own")) return "way:own";
+  return copyPick(plan, may);
+}
+
+/**
+ * The way a coding agent's session whose cache went cold makes room before it goes on, where Settings › Experimental ›
+ * Start fresh after a cold cache is on (`fresh`; the owner's of 12-19: "coding agent sessions whose cache has expired and
+ * needs to be resumed should start a fresh session with instant fold"): room made on Filament's copy (`copyPick`), from
+ * which its next turn starts a fresh session — never from the agent's own cache, which is gone. Within the instant line
+ * whole (`small`) it goes on as it stands, as a switch's chat does: a fresh session would write as much. Off, Send it as
+ * it is.
+ * @param {{ plan: any, fresh?: boolean, small?: boolean, allowed?: string[] | null }} o
+ * @returns {"send" | "side" | "fold"}
+ */
+export function coldPick({ plan, fresh = false, small = false, allowed = null }) {
+  if (!fresh || small || !plan?.native || !plan.methods) return "send";
+  return copyPick(plan, (id) => !allowed || allowed.includes(id));
+}
+
+/**
+ * The way a coding agent's chat is reset (`/reset`, the context popover's Reset; the owner's of 12-19: "create a handoff
+ * with our desired strategies … a new session in coding agents"), by a handoff's order past the copy whole within the
+ * instant line, which the caller weighs: the agent's summary from its warm cache, else room made on Filament's copy
+ * (`copyPick`) — never the agent's own compaction, which keeps its session —; else the copy as it stands (`plain`).
+ * @param {{ plan: any, now: number }} o
+ * @returns {"plain" | "way:self" | "side" | "fold"}
+ */
+export function resetPick({ plan, now }) {
+  if (!plan?.native || !plan.methods) return "plain";
+  const a = plan.agent || null;
+  if (a?.self && Number(a.warmUntil) > now) return "way:self";
+  const pick = copyPick(plan, () => true);
+  return pick === "send" ? "plain" : pick;
+}
+
+/**
  * What the card that asks before a message recommends, by why it asks (`kind`): past the line (`size`), the way to make
- * room (`roomPick`), or null where none can run; after a break (`cold`) and for a coding agent's lost session (`lost`),
- * Send it as it is (`send`); after a change in what the chat sends ahead (`changed`), the way to make room, else Send it
- * as it is.
- * @param {"size" | "cold" | "lost" | "changed"} kind @param {Parameters<typeof roomPick>[0]} o
+ * room (`roomPick`), or null where none can run; after a break (`cold`), `coldPick`; for a coding agent's lost session
+ * (`lost`), Send it as it is (`send`); after a change in what the chat sends ahead (`changed`), the way to make room,
+ * else Send it as it is; before the model changes on a coding agent's session (`model`), `modelPick`.
+ * @param {"size" | "cold" | "lost" | "changed" | "model"} kind
+ * @param {Parameters<typeof roomPick>[0] & { fresh?: boolean, small?: boolean }} o
  * @returns {"send" | ReturnType<typeof roomPick>}
  */
 export function askPick(kind, o) {
-  if (kind === "cold" || kind === "lost") return "send";
+  if (kind === "model") return modelPick(o);
+  if (kind === "cold") return coldPick(o);
+  if (kind === "lost") return "send";
   if (kind === "changed") return roomPick({ ...o, changed: true }) || "send";
   return roomPick(o);
 }

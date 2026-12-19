@@ -112,6 +112,27 @@ describe("the card that asks before a message is sent", () => {
     assert.doesNotMatch(askSentence(ask, null, ""), /make room/i);
   });
 
+  // (fails before: yes — the owner's of 12-19: a model change on a coding agent's session read as a cold cache, its Send
+  // as it is recommended first)
+  test("a model change on a coding agent's session: its own card names both models and what going on writes, Send as it is offered", async () => {
+    const ask = /** @type {any} */ (askOf({ resumeQuestion: { why: "model", from: "claude-sonnet-5-5", to: "claude-opus-5-5", ways: ["way:self", "fold"], held: 90_000, estimated: true, reads: { kind: "agent", name: "Claude Code", from: "session" }, cache: null } }, null));
+    assert.deepEqual([ask.kind, ask.from, ask.to, ask.ways], ["model", "claude-sonnet-5-5", "claude-opus-5-5", ["way:self", "fold"]]);
+    assert.equal(askTitle(ask), "Make room before the new model reads the chat?");
+    assert.equal(askReason(ask), "You changed Claude Code's model from claude-sonnet-5-5 to claude-opus-5-5, and no model reads another's cache, so going on writes all ≈90K to the new model's cache");
+    assert.match(askSentence(ask, wayDoes("way:self", { agentName: "Claude Code", agent: true, writer: "" }), ""), /\. Send it as it is, or let Claude Code write a summary and start fresh from it first\?$/);
+    assert.equal(asIsLine(ask, "Claude Code"), "Claude Code goes on in its session with the new model, which writes all of it to its cache, at a write's price.");
+    assert.equal(askFlag(ask), "waits for your answer");
+    /** @param {any[]} ways */
+    const card = (ways) => /** @type {any} */ (askCard(QUESTION, ask, { options: async () => ({ ways, agentName: "Claude Code" }), onCompact: () => {}, onSendAsIs: () => true, onNeverAsk: () => {}, onDismiss: () => {} }));
+    const el = card([{ ...WAYS[1], disabled: false, recommended: true, tag: "Recommended" }, WAYS[3]]);
+    await tick();
+    assert.deepEqual(waysOf(el).map((w) => [w[0], w[1]]), [["Claude Code writes the summary", "true"], ["Instant fold", "false"], ["Send it as it is", "false"]], "the way recommended first, Send it as it is after it");
+    assert.equal(el.querySelectorAll(".ix-ask-never button").length, 0, "a model change is no question to stop asking");
+    const none = card([{ ...WAYS[3], over: true }]);
+    await tick();
+    assert.equal(tagsOf(none)[waysOf(none).findIndex((w) => w[0] === "Send it as it is")], "Recommended", "no way that can run: Send it as it is");
+  });
+
   test("the facts: what reads the session and from where, how much of which window against the line, and the cache's clock; one the server did not say is left out", () => {
     assert.deepEqual(askFacts(COLD), ["Read by Claude Code, in its own session", "≈180,000 of 200,000 tokens · the line is at 170,000", "Cache cold · idle 2 h 10 min, it lasts 1 h"]);
     assert.deepEqual(askFacts({ kind: "lost", reads: { kind: "agent", name: "Codex", from: "copy" }, cache: null, tokens: 12_000, estimated: true, usable: 170_000, window: 200_000 }),
@@ -256,6 +277,41 @@ describe("the card that asks before a message is sent", () => {
     assert.match(said(loop), /Your message goes now, as it is\.$/);
     loop.querySelectorAll(".ix-way")[1].dispatch("click");
     assert.match(said(loop), /Send it as it is, or let House Cheap summarize everything first\?$/);
+  });
+
+  // (fails before: yes — the owner's of 12-19: "coding agent sessions whose cache has expired and needs to be resumed
+  // should start a fresh session with instant fold"; the card chose Send it as it is)
+  test("a cold cache with Start fresh after a cold cache on: the way recommended first and chosen, Send it as it is after it; within the line whole, Send it as it is first; no way that can run, Send it as it is", async () => {
+    const ask = /** @type {any} */ (askOf({ resumeQuestion: { why: "cold", fresh: true, held: 180_000, estimated: true, window: 200_000, usable: 170_000, reads: COLD.reads, cache: COLD.cache } }, null));
+    assert.deepEqual([ask.kind, ask.fresh, ask.small], ["cold", true, undefined]);
+    assert.equal(/** @type {any} */ (askOf({ resumeQuestion: { why: "cold", fresh: true, small: true, reads: COLD.reads, cache: COLD.cache } }, null)).small, true);
+    assert.equal(/** @type {any} */ (askOf({ resumeQuestion: { why: "changed", fresh: true, reads: COLD.reads, cache: COLD.cache } }, null)).fresh, undefined, "a cold question's alone");
+    const fold = { ...WAYS[3], recommended: true, tag: "Recommended" };
+    /** @type {any[]} */
+    const did = [];
+    /** @param {any} a @param {any[]} ways */
+    const card = (a, ways) => /** @type {any} */ (askCard(QUESTION, a, {
+      options: async () => ({ ways, agentName: "Claude Code" }),
+      onCompact: (/** @type {any} */ c) => did.push(`compact ${c}`),
+      onSendAsIs: () => (did.push("as it is"), true),
+      onNeverAsk: () => {},
+      onDismiss: () => {},
+    }));
+    const el = card(ask, [fold, WAYS[2], WAYS[0]]);
+    await tick();
+    assert.deepEqual(waysOf(el).map((w) => [w[0], w[1]]), [["Instant fold", "true"], ["Side model", "false"], ["Claude Code makes room its own way", "false"], ["Send it as it is", "false"]]);
+    assert.deepEqual(tagsOf(el)[0], "Recommended");
+    assert.equal(actOf(el), "Compact and send");
+    el.querySelector(".ix-ask-act").dispatch("click");
+    assert.deepEqual(did, ["compact fold"]);
+    const small = card({ ...ask, small: true }, [WAYS[3], WAYS[2]]);
+    await tick();
+    assert.deepEqual(waysOf(small).map((w) => [w[0], w[1]]), [["Send it as it is", "true"], ["Instant fold", "false"], ["Side model", "false"]], "within the line whole: as it stands");
+    assert.equal(tagsOf(small)[0], "Recommended");
+    const none = card(ask, [{ ...WAYS[3], over: true }, { ...WAYS[2], disabled: true }]);
+    await tick();
+    assert.equal(waysOf(none).find((w) => w[0] === "Send it as it is")?.[1], "true", "no way recommended: Send it as it is chosen");
+    assert.equal(tagsOf(none)[waysOf(none).findIndex((w) => w[0] === "Send it as it is")], "Recommended");
   });
 
   // (fails before: yes — the owner's of 11-06: "a card should be shown about it that do you wanna update the session with
@@ -593,7 +649,7 @@ describe("the card that asks before a message is sent", () => {
     assert.match(timeline, /chat = c;\s+turnTops = null;\s+cardWork = null;/);
     const app = readFileSync("src/ui/harness/app.js", "utf8");
     assert.match(app, /async function compactAndSend\(chat, turn, choice, once, carry\) \{\n {2}if \(turnRunsIn\(chat\) \|\| !chat\.chainId\) return false;\n {2}const c = choiceCompaction\(choice, once\?\.model \?\? null\);[\s\S]{0,300}?made = await compactSession\(chat, c\.method, c\.way, c\.once, \{ sending: true, message: againContent\(turn\) \}\);[\s\S]{0,200}?if \(made !== true\) return made \|\| false;/);
-    assert.match(app, /ways: askChoices\(\{ plan, agent: !!plan\.agent, agentName, now: Date\.now\(\), chosen: sessionKind\(chat\.view\), changed: ask\.kind === "changed" \|\| !!ask\.changes\?\.length, allowed: ask\.ways \}\),/, "the kind the session chose is chosen first");
+    assert.match(app, /ways: askChoices\(\{ plan, agent: !!plan\.agent, agentName, now: Date\.now\(\), chosen: sessionKind\(chat\.view\), changed: ask\.kind === "changed" \|\| !!ask\.changes\?\.length, model: ask\.kind === "model", fresh: ask\.kind === "cold" && !!ask\.fresh, small: !!ask\.small, allowed: ask\.ways \}\),/, "the kind the session chose is chosen first");
     // The message goes again past the cold question: the card was its answer.
     // The whole message: its pictures and files go again with the words (`againOf`), a message of pictures alone too.
     // Through `sendAsked`, whose answer is the card's: a send refused gives the card back with why. Room is made for it
@@ -699,7 +755,8 @@ describe("the card a switch asks with", () => {
   });
 
   // (fails before: yes — the owner's words: "the default option on the card would be option number 1 … carry those turns Whole")
-  test("the forms, fullest first, each weighed in the new window with the agent's own part; on an account switch Whole first where it fits, else the fullest that fits", () => {
+  // (fails before: yes — the owner's of 12-19: an account switch goes by any switch's order, no longer Whole first)
+  test("the forms, fullest first, each weighed in the new window with the agent's own part; the form suggested where it fits, else the fullest that fits, an account switch's alike", () => {
     assert.deepEqual(rowsOf(switchChoices(SWEEP, SWITCH)), [
       ["plain", "Whole", "≈161,000 tokens · every finished turn as it was sent, tool output as text", true],
       ["fold+2", "Folded, newest 2 whole", "≈81,000 tokens · folded, the last two turns whole", false],
@@ -711,7 +768,8 @@ describe("the card a switch asks with", () => {
     assert.match(tight.ways[0].sub, /^≈161,000 tokens, past the line at 100,000: room is made first · /);
     assert.equal(tight.ways[0].disabled, false, "a form past the line can still be chosen: room is made first");
     assert.equal(switchChoices(SWEEP, { ...SWITCH, usable: 10_000 }).ways.find((w) => w.recommended)?.id, "words", "none fits and nothing writes a summary: the smallest form, room made at the new session's line (the lead's X12 B5)");
-    assert.equal(switchChoices(SWEEP, { ...SWITCH, sameModel: false, suggested: "words" }).ways.find((w) => w.recommended)?.id, "plain", "an account switch onto another model: Whole where it fits too");
+    assert.equal(switchChoices(SWEEP, { ...SWITCH, sameModel: false, suggested: "words" }).ways.find((w) => w.recommended)?.id, "words", "an account switch onto another model: the form suggested, as any switch's");
+    assert.equal(switchChoices(SWEEP, { ...SWITCH, suggested: "words", small: true }).ways.find((w) => w.recommended)?.id, "plain", "a small window: Whole, as any switch's");
   });
 
   test("switch and lost cards use the pending request, exclude the line and reserve room for a reply", () => {
@@ -948,8 +1006,12 @@ describe("the card a switch asks with", () => {
 
     const agent = { ...SWITCH, account: false, sameModel: false, suggested: "words", handoff: { way: "summary", by: "m-1", cache: WARM } };
     assert.deepEqual(switchChoices(SWEEP, agent).ways.map((w) => [w.id, w.recommended]), [["plain", false], ["fold+2", false], ["fold", false], ["words", false], ["handoff", true]], "past the instant line, the summary from its warm cache (B2)");
-    const small = { ...agent, fold: { after: 9_000, turns: 3, now: 50_000, instant: true } };
-    assert.deepEqual(switchChoices(SWEEP, small).ways.map((w) => [w.id, w.recommended]), [["plain", false], ["fold+2", false], ["fold", false], ["words", true], ["handoff", false]], "within the instant line, the chat's form, no model call (B1)");
+    // (fails before: yes — the owner's of 12-19, cheapest first: a fold within the instant line went before the summary
+    // from a warm cache)
+    const inLine = { ...agent, fold: { after: 9_000, turns: 3, now: 50_000, instant: true } };
+    assert.deepEqual(switchChoices(SWEEP, inLine).ways.map((w) => [w.id, w.recommended]), [["plain", false], ["fold+2", false], ["fold", false], ["words", false], ["handoff", true]], "the summary from its warm cache before the fold within the line (B2)");
+    assert.deepEqual(switchChoices(SWEEP, { ...inLine, handoff: { ...agent.handoff, cache: { ...WARM, state: "cold" } } }).ways.map((w) => [w.id, w.recommended]), [["plain", false], ["fold+2", false], ["fold", false], ["words", true], ["handoff", false]], "its cache cold: the chat's form within the line, no model call (B3)");
+    assert.deepEqual(switchChoices(SWEEP, { ...inLine, small: true }).ways.map((w) => [w.id, w.recommended]), [["plain", true], ["fold+2", false], ["fold", false], ["words", false], ["handoff", false]], "a small window: Whole, as it stands (B1)");
     assert.equal(switchChoices(SWEEP, { ...agent, usable: 10_000 }).ways.find((w) => w.recommended)?.id, "handoff", "no form fits: the summary first");
 
     // (fails before: yes — the owner's of 11-27: an account switch whose login that answered last could write nothing
@@ -957,7 +1019,7 @@ describe("the card a switch asks with", () => {
     const SIDE = { way: "side", by: "glm-flash", cache: null };
     const account = { ...SWITCH, handoff: null, side: SIDE };
     const sideRow = ["side", "Summary by GLM Flash first", `the side model reads Filament's copy · ${SWITCH.to.name} starts from the summary`];
-    assert.deepEqual(rowsOf(switchChoices(SWEEP, account)).at(-1), [...sideRow, false], "listed after the forms");
+    assert.deepEqual(rowsOf(switchChoices(SWEEP, account)).at(-1), [...sideRow, true], "listed after the forms, first where nothing is within the instant line (B4, the owner's of 12-19)");
     assert.match(switchChoices(SWEEP, account).ways.at(-1)?.title || "", /^GLM Flash, the side model, writes Filament's summary of its copy; then the message goes$/);
     assert.equal(switchChoices(SWEEP, { ...account, usable: 10_000 }).ways.find((w) => w.recommended)?.id, "side", "no form fits and no handoff: the side model's summary first");
     assert.deepEqual(switchChoices(SWEEP, { ...account, usable: 10_000, handoff: { way: "self", by: "ag", cache: WARM } }).ways.slice(-2).map((w) => [w.id, w.recommended]), [["handoff", true], ["side", false]], "beside a handoff, after it, the handoff first");
@@ -991,7 +1053,10 @@ describe("the card a switch asks with", () => {
       handoff: { way: "summary", by: "claude-opus-5-5", cache: null }, side: { way: "side", by: "glm-flash", cache: null }, fold: { after: 9_000, turns: 3 },
     });
     const loop = switchChoices(null, /** @type {any} */ (LOOP));
-    assert.deepEqual(rowsOf(loop).at(-1), ["fold", "Instant fold first", "≈9,000 tokens after · your words and the answers stay, each tool call one line · no model call", true], "no warm cache: the copy folded, no model call, before the side model (B3)");
+    // (fails before: yes — the owner's of 12-19, cheapest first: a fold past the instant line went before the side model)
+    assert.deepEqual(rowsOf(loop).at(-1), ["fold", "Instant fold first", "≈9,000 tokens after · your words and the answers stay, each tool call one line · no model call", false], "past the instant line, the fold after the side model (B5)");
+    assert.equal(loop.ways.find((w) => w.recommended)?.id, "side", "no warm cache and no fold within the line: the side model's summary (B4)");
+    assert.equal(switchChoices(null, /** @type {any} */ ({ ...LOOP, fold: { ...LOOP.fold, instant: true } })).ways.find((w) => w.recommended)?.id, "fold", "within the instant line: the copy folded, no model call, before the side model (B3)");
     assert.equal(loop.ways.at(-1)?.title, "Filament folds its copy, 3 turns to your words, one line per tool call and the reply; then the message goes");
     assert.deepEqual(switchChoices(null, /** @type {any} */ ({ ...LOOP, fold: null })).ways.map((w) => w.id), ["send", "handoff", "side"], "none where a fold frees nothing");
     // (fails before: yes — X12 A's L12a: after an agent's own compaction that handed no summary over, Send as it is

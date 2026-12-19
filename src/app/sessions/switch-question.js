@@ -4,9 +4,8 @@
 // session from Filament's copy of the chat: the newest compaction's summary, then the turns since, in the form the
 // person chooses on the card (`context.carry`'s forms). Back on an agent whose session of the chat is still up, it goes
 // on in that session instead, handed the turns it missed in that form. It is asked every time: what the session will
-// hold is the person's to see before it is sent. Where the account changed, on the same model or another, the turns go
-// whole unless the card says less — what the session on the other account held, every call one of the same agent's
-// tools, but its thinking, which Filament never keeps (the owner's of 11-08, G7).
+// hold is the person's to see before it is sent. Where the account changed, on the same model or another, the card
+// recommends as for any switch (the owner's of 12-19); the agent's thinking stays behind, which Filament never keeps.
 // A switch into a model Filament calls — from a coding agent, or from another model — asks too (`loop`; the owner's of
 // 11-08): its instructions and tools are built for the model now, and it reads the conversation from Filament's copy.
 // Where the model that answered last can write a summary first (`handoff`), the card offers it: from its cache while it
@@ -60,7 +59,9 @@ import { CARRY_WORDS, nameIn } from "../../core/context-words.js";
  * that answered last can write first, or null — none where its summary would leave the chat no smaller; `side`: what
  * the side model can write first, from Filament's copy, or null, on the same terms; `fold`: into the loop, the instant
  * fold Filament can make first, or null where it would leave the chat no smaller; into a coding agent, its Folded form
- * weighed against the instant line (`AgentFold`).
+ * weighed against the instant line (`AgentFold`). `small`: the turns past the copy's head weigh, whole, within the instant
+ * line: they go as they stand (core/card-picks.js `switchPick`) — into a coding agent, only where no layer chose the
+ * chat's form (`context.carry`), which is then its form.
  * `loop`: the side switched to is a model Filament calls, which reads the copy as composed — no form to choose —,
  * `held` what that weighs, `fromAgent` where a coding agent answered last, `answeredBefore` where the model switched to
  * answered an earlier turn of the chat (what it cached then may still be warm); asked only where a handoff, the side
@@ -72,7 +73,7 @@ import { CARRY_WORDS, nameIn } from "../../core/context-words.js";
  * session writes the summary first (`handoff.holds`), in words (core/pointer.js `sealedWords`).
  * @typedef {{ from: SwitchSide, to: SwitchSide, account: boolean, sameModel: boolean, resumes: boolean, compacted: boolean, pointer?: boolean, range?: string, sealed?: string,
  *   suggested: string, session: string, window: number | null, usable: number | null, own: number | null,
- *   handoff?: Handoff | null, side?: Handoff | null, fold?: FoldFirst | AgentFold | null, loop?: boolean, fromAgent?: boolean, answeredBefore?: boolean, held?: number | null, handed?: Handed[] }} SwitchQuestion
+ *   handoff?: Handoff | null, side?: Handoff | null, fold?: FoldFirst | AgentFold | null, small?: boolean, loop?: boolean, fromAgent?: boolean, answeredBefore?: boolean, held?: number | null, handed?: Handed[] }} SwitchQuestion
  */
 
 /**
@@ -157,7 +158,7 @@ export function switchWords(q) {
       ? `You switched accounts: ${to} takes over from ${q.from.name}, on the same model${q.to.model ? ` (${q.to.model})` : ""}.`
       : `You switched accounts and models: ${withModel(q.to)} takes over from ${withModel(q.from)}.`
     : `You switched to ${withModel(q.to)} from ${withModel(q.from)}.`;
-  const form = q.account ? "whole unless you choose less below: your words, the agent's, and every tool call with its result" : "in the form you choose below";
+  const form = "in the form you choose below";
   if (q.resumes) return `${what} ${to} still has its own session of this chat from before: it goes on in it now, and Filament hands it the turns it missed from its own copy, ${form}.${range}${carried}${handoff}`;
   return `${what} It starts a new session of this chat now, and Filament hands it the conversation from its own copy: ${copy}, ${form}.${range}${carried} The agent's thinking stays behind, and nothing of the chat is cached on ${q.account ? "this account" : to} yet.${handoff}`;
 }

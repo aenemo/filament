@@ -1032,8 +1032,12 @@ describe("through the app", () => {
     };
     /** What the switched turn's record says of its start. @type {string[]} */
     let said = [];
+    // (fails before: yes — the owner's order of 12-19: a chat within the instant line went Folded, not whole)
+    const small = await seedOf({});
+    assert.deepEqual(said, ["compose: agent: another model answered last, so this turn starts a fresh agent session from Filament's copy of the chat, earlier turns carried as Whole (a switch carries a chat within the instant line whole)"], "nothing chosen, within the instant line: Whole, and nothing is handed over");
+    assert.match(small, /read the readme[\s\S]*hello agent[\s\S]*The readme says hello\./);
     // (fails before: yes — the lead's X12 B3: a switch with no form chosen started from Words, named as context.carry)
-    const unchosen = await seedOf({});
+    const unchosen = await seedOf({ compaction: { model: "m-1", instantTokens: 0 } });
     assert.equal(said[0], "compose: agent: another model answered last, so this turn starts a fresh agent session from Filament's copy of the chat, earlier turns carried as Folded (a switch starts from Folded where no form was chosen)");
     assert.match(String(said[1]), /^compose: agent: the chat moved from m-1: its first prompt is handed what stands \(~\d+ tokens: 1 file\)$/, said.join("\n"));
     assert.match(unchosen, /read the readme[\s\S]*\[Filament folded this turn: 1 tool call shown one line each[\s\S]*The readme says hello\./, "nothing chosen: Folded");
@@ -1289,7 +1293,7 @@ describe("through the app", () => {
     const fresh = calls("own").filter((c) => c.method === "session/new" && !known.has(c.sessionId)).map((c) => c.sessionId);
     assert.deepEqual([fresh.length, prompts("own").at(-1)?.sessionId], [1, fresh[0]], "one fresh session, which took the message");
     assert.ok(String(prompts("own").at(-1)?.text).endsWith("four"), String(prompts("own").at(-1)?.text).slice(-200));
-    assert.deepEqual(composed(await shim.record(String(back.headers.get("x-filament-request-id")))).slice(0, 1), ["compose: agent: another model answered last, so this turn starts a fresh agent session from Filament's copy of the chat, earlier turns carried as Folded (a switch starts from Folded where no form was chosen)"]);
+    assert.deepEqual(composed(await shim.record(String(back.headers.get("x-filament-request-id")))).slice(0, 1), ["compose: agent: another model answered last, so this turn starts a fresh agent session from Filament's copy of the chat, earlier turns carried as Whole (a switch carries a chat within the instant line whole)"]);
     await until(() => calls("own").some((c) => c.method === "session/close" && c.sessionId === full), "the full session let go");
   });
 

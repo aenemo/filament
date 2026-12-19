@@ -330,7 +330,8 @@ function goneOf(kind) {
  * `briefingInForce`, `goalInForce`: the text, "" for none) — each stands in the agent's context in place of the one
  * memory's blocks carry: the system prompt keeps what stood at the chat's newest compaction, and what came since rides
  * a person's message once. The goal changes as it changes; the briefing is `seated`: a session holds one, and a newer
- * one takes its place where its system channel is next given the context.
+ * one takes its place where its system channel is next given the context, or is said once with the first prompt after
+ * the agent's own compaction (adapters/agents/context.js `reseat`).
  * `graph`: the session has the task graph. `role`: a sub-agent's or a worker's part (agent-worker.js), or an active
  * orchestrator's (core/meta-words.js), first; `roleGone`, the words for its going where the session goes on without it
  * (an orchestrator's). `launch`: what the session offers its agent of

@@ -889,7 +889,7 @@ export const COMMANDS = [
   },
   {
     name: "chats",
-    usage: "chats [archived] | chats search <words> | chats show <id> | chats recovery <id> | chats changes <id> [turn] | chats tools <id> [turn] | chats cache <id> | chats context <id> [retry] | chats projects | chats stop|archive|unarchive|detach|pin|unpin <id> | chats rename <id> <title> | chats move <id> … | chats workers <id> …",
+    usage: "chats [archived] | chats search <words> | chats show <id> | chats recovery <id> | chats changes <id> [turn] | chats tools <id> [turn] | chats cache <id> | chats context <id> [retry] | chats projects | chats stop|reset|archive|unarchive|detach|pin|unpin <id> | chats rename <id> <title> | chats move <id> … | chats workers <id> …",
     summary: "Find chats and projects, inspect a chat, move it or undo a move, stop, archive, pin, rename or detach it",
     more: [
       "filament chats                     the newest 20, pinned ones and threads marked; chats archived lists the archived ones",
@@ -903,6 +903,7 @@ export const COMMANDS = [
       "filament chats recovery <id>       check the latest interruption or continuation and its original agent",
       "filament chats projects            list registered projects by id, name and folder",
       "filament chats stop <id> [--force] stops the turn that runs there, as its Stop does (--force: Force stop)",
+      "filament chats reset <id>          a coding agent's next turn starts a fresh session from Filament's copy, as /reset and the Context popover's Reset do: whole where it is small, else from a summary or the instant fold",
       "filament chats archive <id>        hides it from the list, as Archive does: a thread's own folder put away, its branch kept",
       "  --threads                        every thread under it archived with it, as Archive all does; without it they stay",
       "filament chats unarchive <id>      brings it back, and the threads archived with it",
@@ -1077,10 +1078,17 @@ export const COMMANDS = [
         r.out(list.length ? table([["ID", "WHEN", "TITLE", "PROJECT"], ...list.map((s) => [s.id, when(s.lastAt), title(s), projectName(s) || ""])]) : empty);
         return;
       }
-      const usage = "chats search <words> | chats stop|archive|unarchive|detach|pin|unpin <id> | chats rename <id> <title>";
+      const usage = "chats search <words> | chats stop|reset|archive|unarchive|detach|pin|unpin <id> | chats rename <id> <title>";
       if (sub === "move") return moveChat(r, client, need(id, MOVE_USAGE));
       need(id, usage);
       const chat = `/sessions/${encodeURIComponent(String(id))}`;
+      // Reset (the owner's of 12-19): the coding agent's next turn starts a fresh session from Filament's copy.
+      if (sub === "reset") {
+        /** @type {any} */
+        const done = await client.post(`${chat}/reset`, {});
+        if (!json(r, done)) r.out(`Chat ${id}: ${done.note}.`);
+        return;
+      }
       if (sub === "stop") {
         /** @type {any} */
         const done = await client.post(`${chat}/stop`, r.flags.force === true ? { force: true } : {});

@@ -109,7 +109,7 @@ import { createRunDraw } from "./lib/run-draw.js";
 import { createReplayHold } from "./lib/replay-hold.js";
 import { createHeldSteers } from "./lib/held-steers.js";
 import { pictureUrl, SENT_TYPES } from "./lib/picture-view.js";
-import { createSpeedMeter, createSpeedWindow, pausesWriting } from "./lib/speed.js";
+import { createSpeedMeter, pausesWriting } from "./lib/speed.js";
 import { isScreen, libraryOf, newChatFolder, onScreen, onShare, parseRoute, routeFor } from "./lib/router.js";
 import { leaveHeld, leaving, routeMayApply } from "./lib/leave-guard.js";
 import { chatLinks, openChatThere, setThereWay } from "./lib/chat-open.js";
@@ -2988,7 +2988,7 @@ const transcript = createTimeline(shell.convFrame, {
     const agentName = chosenAgent()?.agentName || "The agent";
     return {
       // What the chat sends ahead changed, on its own card or a cold one: a compaction of Filament's is recommended.
-      ways: askChoices({ plan, agent: !!plan.agent, agentName, now: Date.now(), chosen: sessionKind(chat.view), changed: ask.kind === "changed" || !!ask.changes?.length, allowed: ask.ways }),
+      ways: askChoices({ plan, agent: !!plan.agent, agentName, now: Date.now(), chosen: sessionKind(chat.view), changed: ask.kind === "changed" || !!ask.changes?.length, model: ask.kind === "model", fresh: ask.kind === "cold" && !!ask.fresh, small: !!ask.small, allowed: ask.ways }),
       // The card's sentence names the agent that makes room, or starts fresh from Filament's summary (U11).
       ...(plan.agent ? { agentName } : {}),
       writable: true,
@@ -4616,6 +4616,8 @@ const widgetContext = {
   summon: () => { summonCompactionCard("", []); },
   // The instant fold's offer (the owner's rules of 10-31): Fold now, between turns.
   foldNow: () => { const c = sessionChat(); if (c && !c.live) void compactNow(c, { method: "fold" }); },
+  // Reset (the owner's of 12-19): a coding agent's next turn starts a fresh session from Filament's copy, between turns.
+  reset: () => { const c = sessionChat(); if (c && !c.live) void resetSession(c); },
   openHow: () => openHow(),
   stopAndCompact: () => stopAndCompact(),
   resetSummaryWriter: async () => {
@@ -5781,12 +5783,9 @@ function meterHears(chat, live, e) {
     if (chatOf(state.currentId) === chat) composer.setCall(call);
     return;
   }
-  // A round's own count of what it wrote is the gauge's measure of it from then on: the words it streamed are measured
-  // first, so the count covers them and the next round's words start after it.
-  if (e?.type === "round-written") {
-    if (live.meterRaf) { cancelAnimationFrame(live.meterRaf); live.meterRaf = 0; }
-    measureNow(chat, live);
-    live.speed.wrote(Number(e.output) || 0, e.ms == null ? null : Number(e.ms));
+  // How fast the model call in flight writes, as the server measures it for the tray too (lib/speed.js).
+  if (e?.type === "speed") {
+    speedOf(chat, live).heard(Number(e.tps), Date.now());
     paintSpeed(chat);
     return;
   }
@@ -5810,7 +5809,7 @@ function meterHears(chat, live, e) {
     if (shown) composer.setRunWindow(live.window);
     return;
   }
-  if (pausesWriting(e)) live.speed?.pause(e.type === "round-start");
+  if (pausesWriting(e)) live.speed?.pause();
   if (e?.type === "round-start" && Number(e.context) > 0) live.meter = { tokens: Number(e.context), base: live.out || 0 };
   else if (e?.type === "held" && Number(e.tokens) > 0) live.meter = { tokens: Number(e.tokens), window: e.window ?? null, exact: e.exact !== false, base: live.out || 0 };
   else return;
@@ -5840,8 +5839,8 @@ function meterBack(live) {
 
 /**
  * The streaming reply, measured once a frame: its output folds into the meter's held figure (the real usage
- * reconciles it at the end — the output becomes part of the NEXT request's prompt), and its speed is read from the
- * stream (HarnessV3-AtHome AH-S1). A turn running in a chat not shown keeps both for when it is.
+ * reconciles it at the end — the output becomes part of the NEXT request's prompt); its speed is the run's own figure
+ * (`speed`, above). A turn running in a chat not shown keeps both for when it is.
  * @param {any} chat @param {any} live
  */
 function measureReply(chat, live) {
@@ -5853,27 +5852,23 @@ function measureReply(chat, live) {
 }
 
 /**
- * The speed gauge of a chat's running reply: it averages over the writing the chat's replies did on the model that runs
- * this one (lib/speed.js `createSpeedWindow`), so a new reply starts from the figure the last one left.
+ * The speed gauge of a chat's running reply (lib/speed.js), starting from the figure the chat's last reply left on the
+ * same model: another model's says nothing of this one's.
  * @param {any} chat @param {any} live
  */
 function speedOf(chat, live) {
-  const window = (chat.speedWindow ||= createSpeedWindow());
-  if (live.runKind) window.on(`${live.upstream || ""}/${live.model || ""}`);
-  return (live.speed ||= createSpeedMeter(window));
+  return (live.speed ||= createSpeedMeter(chat.speedOn === speedKey(live) ? chat.speed || null : null));
 }
+
+/** The model a reply runs on, as the gauge keeps the chat's figure by it. @param {any} live */
+const speedKey = (live) => `${live.upstream || ""}/${live.model || ""}`;
 
 /** The streaming reply, measured now: its words and thinking, and the input of the calls its rounds wrote. @param {any} chat @param {any} live */
 function measureNow(chat, live) {
   const calls = Object.values(live.callChars || {}).reduce((/** @type {number} */ n, /** @type {any} */ c) => n + (Number(c) || 0), 0);
-  /** @param {boolean} thinking */
-  const said = (thinking) => (live.reply?.blocks || []).reduce((/** @type {number} */ n, /** @type {any} */ b) => n + ((b.type === "thinking") === thinking ? (b.text || "").length : 0), 0);
-  // The gauge measures speed on the words and the calls' input: the thinking a stream shows is a summary on most models.
-  const words = calls + said(false);
-  const chars = words + said(true);
+  const chars = calls + (live.reply?.blocks || []).reduce((/** @type {number} */ n, /** @type {any} */ b) => n + (b.text || "").length, 0);
   live.out = fmt.tokens(chars);
   const at = Date.now();
-  speedOf(chat, live).sample(at, chars, words);
   // The model writing is the cache in use: the Cache instrument counts its life from the newest moment, to the second.
   if (chars !== (live.measuredChars ?? 0) && at - (Number(live.usedAt) || 0) >= 1000) live.usedAt = at;
   live.measuredChars = chars;
@@ -5911,7 +5906,10 @@ function paintSpeed(chat) {
  */
 function settleSpeed(chat, live, model) {
   const settled = model ? live.speed?.settle() || null : null;
-  if (settled) chat.speed = settled;
+  if (settled) {
+    chat.speed = settled;
+    chat.speedOn = speedKey(live);
+  }
   paintSpeed(chat);
 }
 
@@ -7340,6 +7338,36 @@ async function compactAsk(chat, { method, way, onceTurnEnds, once, sending, by =
     if (stopped) toast("Compaction stopped: nothing was written");
     else toast(errText(e), "err");
     return false;
+  }
+}
+
+/**
+ * Reset (`POST /sessions/:id/reset`, the owner's of 12-19): the coding agent's next turn starts a fresh session from
+ * Filament's copy, by a handoff's order. What is sent meanwhile waits for it, as for Compact now, and a compaction it
+ * made is placed on the page with its Undo.
+ * @param {any} chat
+ */
+async function resetSession(chat) {
+  if (viewOnlyPage()) return void toast(VIEW_ONLY_REFUSED, "err");
+  chat.compactAsked = (Number(chat.compactAsked) || 0) + 1;
+  sidebar.refreshNow();
+  let made = false;
+  try {
+    const r = await api(`/sessions/${encodeURIComponent(String(chat.chainId))}/reset`, { method: "POST", body: {} });
+    toast(`Reset: ${r.note}`);
+    if (r.boundary) placeCompaction(chat, r.boundary);
+    else bustPreview();
+    widgets.paint();
+    repaintContextHow(true);
+    if (chatOf(state.currentId) === chat) paintMeter(chat);
+    made = true;
+  } catch (e) {
+    toast(errText(e), "err");
+  } finally {
+    chat.compactAsked = Math.max(0, (Number(chat.compactAsked) || 1) - 1);
+    sidebar.refreshNow();
+    if (made) roomMade(chat);
+    else roomNotMade(chat);
   }
 }
 

@@ -36,7 +36,8 @@ import { isList } from "../../core/lists.js";
  * @property {BriefingCursor} [memoryCursor]  where changes since this briefing begin
  * @property {boolean} [seated]  a standing block's: the session holds one of it, the one it was last given whole (memory's
  *   briefing). A change of its text is never said beside the one the session holds: it takes its place the next time
- *   the session's system channel is given the context, or the session has none of it left (`contextUpdate`)
+ *   the session's system channel is given the context, the first prompt after the agent's own compaction says it once
+ *   (`reseat`), or the session has none of it left (`contextUpdate`)
  */
 /**
  * @typedef {Record<string, { file: string, hash: string }>} OwnPin  the instruction files an agent's own program read,
@@ -80,6 +81,12 @@ import { isList } from "../../core/lists.js";
  *   words still, so their going is said again after each compaction of the agent's own (`compacted`)
  * @property {true} [anew]  the agent compacted its context since its prompt last said the context: what goes ahead of the
  *   next one says it with its head, as at a session's start, but for the blocks said again since (`steeringAgain`)
+ * @property {true} [reseat]  the agent compacted its context since a prompt last said a block the session holds one of
+ *   (`seated`): one newer than its system channel's is said with its next prompt, once — memory rebuilds its briefing on
+ *   the agent's compaction (the owner's of 12-19: "sessions can go for days and a lot can change"), and the point after
+ *   the compaction is written to the cache afresh. Only where memory knows the agent's channel (the block's
+ *   `memoryCursor`: its compaction measured, core/memory-channels-probed.js), whose next compaction takes it again, so
+ *   none piles up
  * @property {OwnPin} [own]  the instruction files its agent's own program read, as it last read them (`ownRead`)
  * @property {OwnAgain[]} [again]  when that program reads them again besides as a new session opens (`readAgain`)
  */
@@ -170,7 +177,7 @@ export function stateOf(v) {
   );
   const own = v?.own && typeof v.own === "object" ? pinOf(v.own) : null;
   const again = Array.isArray(v?.again) ? v.again.filter((/** @type {unknown} */ m) => m === "load" || m === "compact") : [];
-  return { sys: map(v?.sys), said: map(v?.said), ...(Array.isArray(v?.changes) ? { changes: v.changes } : {}), ...(v?.changeCursor ? { changeCursor: v.changeCursor } : {}), ...(Object.keys(left).length ? { left } : {}), ...(v?.anew === true ? { anew: /** @type {const} */ (true) } : {}), ...(own ? { own } : {}), ...(again.length ? { again } : {}) };
+  return { sys: map(v?.sys), said: map(v?.said), ...(Array.isArray(v?.changes) ? { changes: v.changes } : {}), ...(v?.changeCursor ? { changeCursor: v.changeCursor } : {}), ...(Object.keys(left).length ? { left } : {}), ...(v?.anew === true ? { anew: /** @type {const} */ (true) } : {}), ...(v?.reseat === true ? { reseat: /** @type {const} */ (true) } : {}), ...(own ? { own } : {}), ...(again.length ? { again } : {}) };
 }
 
 /**
@@ -319,12 +326,13 @@ export function openedWith(state, blocks) {
   delete state.changeCursor;
   delete state.left;
   delete state.anew;
+  delete state.reseat;
 }
 
 /**
  * The agent compacted its own context: what was said ahead of its prompts may be summarised away, so it is said
  * again; what its system channel carries stays — and so does what it carried of a block that went since, whose going
- * was said ahead of a prompt: that is said again too.
+ * was said ahead of a prompt: that is said again too. A block it holds one of, rebuilt since, is said once (`reseat`).
  * @param {ContextState} state
  */
 export function compacted(state) {
@@ -332,6 +340,7 @@ export function compacted(state) {
   delete state.changes;
   delete state.changeCursor;
   state.anew = true;
+  state.reseat = true;
   for (const l of Object.values(state.left || {})) l.said = false;
 }
 
@@ -419,13 +428,14 @@ export function agentCompacted(conv) {
  * first prompt of an agent with no system channel, or its first since its compaction took what was said, less what came
  * back right after: `steeringAgain`), else the blocks new or changed since, whole, and a line for each that went — in
  * the words it came with, one its system channel still carries said again after a compaction (`left`). A block the
- * session holds one of (`seated`) is said only where it has none. Null when nothing changed.
+ * session holds one of (`seated`) is said only where it has none, or where the agent compacted since a prompt last said
+ * it and it is not the one the session was last given, on a channel memory knows (`reseat`). Null when nothing changed.
  * @param {ContextState} state @param {ContextBlock[]} blocks
  * @returns {ContextUpdate | null}
  */
 export function contextUpdate(state, blocks) {
   const known = { ...state.sys, ...state.said };
-  const added = blocks.filter((b) => (b.seated && known[b.id] ? false : known[b.id]?.hash !== blockHash(b)));
+  const added = blocks.filter((b) => (b.seated && known[b.id] && !(state.reseat && b.memoryCursor) ? false : known[b.id]?.hash !== blockHash(b)));
   const left = Object.entries(state.left || {}).filter(([id, l]) => !l.said && !(id in known) && !blocks.some((b) => b.id === id));
   const removed = [...Object.keys(known).filter((id) => !blocks.some((b) => b.id === id)), ...left.map(([id]) => id)];
   if (!added.length && !removed.length) return null;
@@ -454,7 +464,11 @@ export function said(state, blocks, update, compactedSince = false) {
   }
   if (compactedSince) return;
   delete state.anew;
-  for (const b of blocks) if (update.added.includes(b.id)) state.said[b.id] = contextFingerprint(b);
+  for (const b of blocks)
+    if (update.added.includes(b.id)) {
+      state.said[b.id] = contextFingerprint(b);
+      if (b.seated) delete state.reseat;
+    }
 }
 
 /**

@@ -66,6 +66,7 @@ import { createInstalls } from "./adapters/agents/installs.js";
 import { checkProgram } from "./adapters/agents/vet/check.js";
 import { ownTested } from "./adapters/agents/tested.js";
 import { createAgentUpdates } from "./app/agent-updates.js";
+import { speedOnRuns } from "./app/live-speed.js";
 import { createReplayCompare } from "./app/sessions/replay-compare.js";
 import { createTerminalService } from "./services/terminal.js";
 import { SessionTurns } from "./services/session-turns.js";
@@ -405,6 +406,8 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
   // Its sweep waits for memory's open to settle the runs the last process left open, and keeps those an open has not
   // gone over.
   const runs = createRunLog({ events, dataDir, config: config.get, log, ops, sweepAfter: openedAtStart, settles: ["subagent", ...TURN_RUNS] });
+  // A running turn's speed on its run, for the composer's gauge: the figure the tray reads (app/live-speed.js).
+  usage.on("event", speedOnRuns(runs, events));
   // A turn's and a run's changes, cut to the rows their cards draw, kept on disk across a restart where their walk was
   // slow (the owner's of 11-18): a turn's go with its chat, a run's past the run log's retention.
   const changesKept = {

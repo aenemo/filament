@@ -41,6 +41,8 @@ import { changesWidget, forkWidget, howKeptWidget, mayWidget, rulesWidget, toldW
  *   every way and what each leaves, after the chat's last turn — a press never compacts by itself
  * @property {() => void} [foldNow]  the instant fold now, the Context popover's offer: the earlier turns folded between turns, no
  *   model call, with Undo until the next message
+ * @property {() => void} [reset]  Reset, the Context popover's in a coding agent's chat (the owner's of 12-19): its next turn
+ *   starts a fresh session from Filament's copy, by a handoff's order
  * @property {() => void} [openHow]  the sheet How earlier turns are kept (§4.12 step 4)
  * @property {() => void} stopAndCompact  Stop and compact (HarnessV3-RunawayTurns CW-D6): the running turn is stopped
  *   and the session compacted once it has ended; with no turn running it is Compact now

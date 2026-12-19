@@ -2140,6 +2140,13 @@ export function sessionRoutes(a) {
     ],
     [
       "POST",
+      "/sessions/:id/reset",
+      // Reset (the owner's of 12-19): a coding agent's chat's next turn starts a fresh agent session from Filament's copy,
+      // by a handoff's order (sessions' `reset`): `{ way, note }`.
+      guard(writes(async (r) => sendJson(r.res, 200, await native().reset(r.params.id)))),
+    ],
+    [
+      "POST",
       "/sessions/:id/compact/reset-writer",
       guard(writes(async (r) => sendJson(r.res, 200, native().resetSummaryWriter(r.params.id)))),
     ],

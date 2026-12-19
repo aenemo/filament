@@ -539,6 +539,13 @@ export function commandCatalog(cfg = {}) {
         summary: "Start a fresh agent session; the earlier messages in this window are not sent along.",
       },
       {
+        command: "/reset",
+        forms: ["/reset"],
+        where: ["agent"],
+        summary:
+          "In the harness: the agent's next turn starts a fresh session from Filament's copy of the chat, for a session that the skills and files it read again after each of its compactions have filled. The cheapest way first, as a handoff takes it: the copy whole where it is within your instant line, else a summary the agent writes from its warm cache, the instant fold, the side model's summary or the fold, with Undo on its row until you send. The Context popover's Reset does the same. Filament's own agent needs none: it reads Filament's copy anew with every request.",
+      },
+      {
         command: "/commands",
         forms: ["/commands"],
         where: ["agent"],

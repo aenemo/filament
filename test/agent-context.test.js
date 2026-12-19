@@ -441,15 +441,14 @@ describe("the standing context, said once (AC4-1)", () => {
   });
 
   // (fails before: yes — the owner's of 12-14: each briefing memory renewed was said ahead of a prompt, beside the one
-  // the session held; a Codex thread, which keeps its user messages whole through its compactions, came to hold 16)
-  test("a block the session holds one of (memory's briefing) is never said beside the one it has: a newer one waits for the system channel's next open, or for the session to have none", () => {
+  // the session held; a Codex thread, which keeps its user messages whole through its compactions, came to hold 16. The
+  // owner's of 12-19 adds the one after the agent's own compaction: "sessions can go for days and a lot can change")
+  test("a block the session holds one of (memory's briefing) is never said beside the one it has: a newer one waits for the system channel's next open, the first prompt after the agent's own compaction, or the session to have none", () => {
     const seat = (/** @type {string} */ text) => b("briefing", text, { seated: true, gone: "No briefing." });
     const s = contextState();
     openedWith(s, [seat("A")]);
     assert.equal(contextUpdate(s, [seat("A2")]), null, "its system channel holds one");
-    compacted(s);
-    assert.equal(contextUpdate(s, [seat("A3")]), null, "through the agent's compaction too");
-    const goal = contextUpdate(s, [seat("A3"), b("goal", "G")]);
+    const goal = contextUpdate(s, [seat("A2"), b("goal", "G")]);
     assert.deepEqual([goal?.added, goal?.text], [["goal"], `${UPDATE_HEAD}\n\nG`], "what else changed is said without it");
     openedWith(s, [seat("A3")]);
     assert.equal(contextUpdate(s, [seat("A3")]), null, "the open took the newer one");
@@ -464,6 +463,44 @@ describe("the standing context, said once (AC4-1)", () => {
     compacted(none);
     const again = contextUpdate(none, [seat("A2")]);
     assert.deepEqual([again?.whole, again?.text], [true, `${CONTEXT_HEAD}\n\nA2`], "the one in force, once");
+  });
+
+  // (fails before: yes — the owner's of 12-19, Gap 1: a Claude Code or Codex session kept the briefing it opened with for
+  // days; after its own compaction only what changed in memory since then was said, never the briefing memory rebuilt)
+  test("after the agent's own compaction, memory's briefing rebuilt since is said with its next prompt, once; the next compaction takes it, so it is said again then, never two at once", () => {
+    const cursor = { project: "p", epoch: "e", after: 1, at: 1 };
+    const seat = (/** @type {string} */ text) => b("briefing", text, { seated: true, gone: "No briefing.", memoryCursor: cursor });
+    // An agent whose compaction memory has not measured: whether its next one takes the briefing is not known.
+    const unmeasured = contextState();
+    openedWith(unmeasured, [b("briefing", "A", { seated: true })]);
+    compacted(unmeasured);
+    assert.equal(contextUpdate(unmeasured, [b("briefing", "A2", { seated: true })]), null, "none said on a channel memory does not know");
+    const s = contextState();
+    openedWith(s, [seat("A")]);
+    compacted(s);
+    assert.equal(contextUpdate(s, [seat("A")]), null, "not rebuilt: the system channel's stands, nothing is said");
+    // A prompt that says something else first (a goal, a run's own prompt) leaves the rebuilt one owed.
+    const goal = contextUpdate(s, [seat("A"), b("goal", "G")]);
+    assert.deepEqual(goal?.added, ["goal"]);
+    said(s, [seat("A"), b("goal", "G")], /** @type {any} */ (goal));
+    const kept = stateOf(JSON.parse(JSON.stringify(s)));
+    assert.equal(kept.reseat, true, "owed across a restart");
+    const rebuilt = contextUpdate(kept, [seat("A2"), b("goal", "G")]);
+    assert.deepEqual([rebuilt?.added, rebuilt?.text, rebuilt?.whole], [["briefing"], `${UPDATE_HEAD}\n\nA2`, false], "the rebuilt one, in place of the system channel's");
+    said(kept, [seat("A2"), b("goal", "G")], /** @type {any} */ (rebuilt));
+    assert.equal(kept.reseat, undefined);
+    assert.equal(contextUpdate(kept, [seat("A2"), b("goal", "G")]), null, "said once");
+    assert.equal(contextUpdate(kept, [seat("A3"), b("goal", "G")]), null, "a newer one waits for the next compaction");
+    compacted(kept);
+    assert.deepEqual(contextUpdate(kept, [seat("A2"), b("goal", "G")])?.added, ["briefing", "goal"], "the compaction took what was said: the one in force goes again");
+    // A compaction after the prompt that said it: not the session's, said again.
+    const t = contextState();
+    openedWith(t, [seat("A")]);
+    compacted(t);
+    said(t, [seat("A2")], /** @type {any} */ (contextUpdate(t, [seat("A2")])), true);
+    assert.deepEqual(contextUpdate(t, [seat("A2")])?.added, ["briefing"]);
+    openedWith(t, [seat("A2")]);
+    assert.equal(t.reseat, undefined, "a session opened with it holds it");
   });
 
   test("an agent that compacted after the prompt: what the prompt said is not the session's, what went is gone; steering is said again (AC-R4)", () => {

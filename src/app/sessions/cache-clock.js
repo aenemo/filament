@@ -98,9 +98,12 @@ export function idleWords(ms) {
  * folder's name, where that is because the chat moved there since the agent's last turn (HarnessV4_Git_Plan §12);
  * `carry`, the form that new session carries the earlier turns in (`context.carry`'s); `changed`, what the chat sends
  * ahead of its history is no longer what it last sent (agent/prefix.js) — `changes` says what moved, in words, and goes
- * with a cold question too. `range`: where the copy starts at a coding agent's own compaction, in words (the lead's X12
- * D4; core/pointer.js `ownRangeWords`).
- * @typedef {{ why: "cold" | "lost" | "changed", moved?: string, carry?: string, changes?: string[], range?: string, ways?: string[], idleMs: number, held: number | null, estimated: boolean,
+ * with a cold or model question too. `range`: where the copy starts at a coding agent's own compaction, in words (the lead's X12
+ * D4; core/pointer.js `ownRangeWords`). `model`, the chat's model changes on a coding agent's session that goes on
+ * (the owner's of 12-19): `from` and `to` name the two. `fresh`: a coding agent's cold one where Start fresh after a
+ * cold cache is on (the owner's of 12-19), whose card recommends room made on Filament's copy, from which a fresh session
+ * starts (core/card-picks.js `coldPick`) — but not where the chat is within the instant line whole (`small`).
+ * @typedef {{ why: "cold" | "lost" | "changed" | "model", from?: string, to?: string, fresh?: boolean, small?: boolean, moved?: string, carry?: string, changes?: string[], range?: string, ways?: string[], idleMs: number, held: number | null, estimated: boolean,
  *   window: number | null, usable: number | null, reads: Reader, cache: CacheClock | null }} ResumeQuestion
  */
 
@@ -127,11 +130,13 @@ export function resumeWords(q) {
   if (q.why === "lost")
     return `${q.reads.name} keeps no session of this chat any more, so this message starts a new one from Filament's copy of the chat${as}${weighs}: nothing of it is cached, so all of it is paid for at the full price.${copy} ${ask}`;
   const changed = q.changes?.length ? q.changes.join("; ") : "";
+  const too = changed ? ` What it sends ahead of its history changed too: ${changed}.` : "";
+  if (q.why === "model")
+    return `You changed ${q.reads.name}'s model${q.from && q.to ? ` from ${q.from} to ${q.to}` : ""}. A model reads nothing of another's cache, so going on writes ${held ? `all ${held}` : "the whole session"} to the new model's cache at a write's price; making room first leaves less to write.${too}${copy} ${ask}`;
   if (q.why === "changed" && q.reads.kind === "agent")
     return `What ${q.reads.name} is given ahead of this chat changed (${changed || "Filament's words or tools"}): its session goes on, and what it already loaded there can keep its old form — a tool it has used, the definition it first read. Making room first starts a fresh session from the compaction, which reads it all anew.${copy} ${ask}`;
   if (q.why === "changed")
     return `What this chat sends ahead of its history changed (${changed || "Filament's words or tools"}), so going on writes ${held ? `all ${held}` : "the whole session"} to ${q.reads.name}'s cache again, at a write's price — making room first leaves less to write.${copy} ${ask}`;
-  const too = changed ? ` What it sends ahead of its history changed too: ${changed}.` : "";
   const life = idleWords(q.cache?.ttlMs ?? 0);
   if (q.reads.kind === "agent" && q.cache?.seen)
     return `This session has been idle ${idleWords(q.idleMs)}. ${q.reads.name}'s last request reported a cache lifetime of ${q.cache.ttlMs === 300_000 ? "5 minutes" : life}. It has gone cold, so going on pays for ${held || "the whole session"} again.${too}${copy} ${ask}`;

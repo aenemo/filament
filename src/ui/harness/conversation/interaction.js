@@ -371,13 +371,17 @@ export function errorBanner(message, cb = {}) {
  * `carry` the form a switch's fresh session was weighed in — the answer sends it back —, and on `lost` the form the new
  * session carries the turns in (the owner's of 11-06), which the card lets you change; `moved`, on `lost`, the folder the
  * chat moved to (a worktree), where the agent starts its new session; `changes`, on `changed` and on a cold one, what
- * the chat sends ahead of its history that changed since it last sent it, in words. `struck`: what Filament tried
+ * the chat sends ahead of its history that changed since it last sent it, in words; `from` and `to`, on `model`, the
+ * model a coding agent's session ran on and the one it goes on with (the owner's of 12-19); `fresh` and `small`, on a
+ * coding agent's `cold`, Start fresh after a cold cache on and the chat within the instant line whole (cache-clock.js
+ * `ResumeQuestion`). `struck`: what Filament tried
  * first in the card's place where no card asks, and why each was not made (a summary failed, or one was paid already).
- * @typedef {{ kind: "size" | "cold" | "lost" | "changed" | "refused" | "switched" | "summoned", why?: string | null, sends?: boolean, midTurn?: boolean,
+ * @typedef {{ kind: "size" | "cold" | "lost" | "changed" | "model" | "refused" | "switched" | "summoned", why?: string | null, sends?: boolean, midTurn?: boolean,
  *   reads?: { kind: "model" | "agent", name: string, from: "session" | "copy" } | null,
  *   cache?: { state: "warm" | "cold" | "none", idleMs: number, ttlMs: number, leftMs: number } | null,
  *   tokens?: number | null, estimated?: boolean, usable?: number | null, window?: number | null, switch?: SwitchAsk, maxInput?: number, forms?: Record<string, { tokens: number, whole: number, fixed: number }>,
- *   carry?: string, moved?: string, changes?: string[], ways?: string[], struck?: { by: string, why: string }[], range?: string }} Ask
+ *   carry?: string, moved?: string, changes?: string[], ways?: string[], struck?: { by: string, why: string }[], range?: string, from?: string, to?: string,
+ *   fresh?: boolean, small?: boolean }} Ask
  */
 
 /**
@@ -394,13 +398,13 @@ export function errorBanner(message, cb = {}) {
  * offers Send as it is and the handoff, `suggested` naming one ("send", "handoff"); `fromAgent` where a coding agent
  * answered last. `pointer`: the copy starts where an agent compacted its own context and handed no summary over;
  * `sealed`, in words, what that left out, which stays in that agent's session unless the handoff that `holds` it writes
- * it first.
+ * it first. `small`: the turns since the copy's head weigh within the instant line as they stand, so the chat goes so.
  * @typedef {{ way: "summary" | "self" | "side", by: string, cache: { state: "warm" | "cold" | "none", idleMs: number, ttlMs: number, leftMs: number } | null, holds?: true }} Handoff
  * @typedef {{ from: { upstream: string, name: string, model: string | null }, to: { upstream: string, name: string, model: string | null },
  *   account: boolean, sameModel: boolean, resumes?: boolean, compacted: boolean, pointer?: boolean, range?: string, sealed?: string, suggested: string, session: string,
  *   window: number | null, usable: number | null, maxInput?: number, own: number | null, handoff?: Handoff | null, side?: Handoff | null,
  *   fold?: { after: number, turns: number, instant?: boolean } | null, loop?: boolean,
- *   fromAgent?: boolean, answeredBefore?: boolean, held?: number | null }} SwitchAsk
+ *   fromAgent?: boolean, answeredBefore?: boolean, held?: number | null, small?: boolean }} SwitchAsk
  */
 
 /**
@@ -416,7 +420,7 @@ export function askOf(errorBody, facts) {
   const s = errorBody?.switchQuestion;
   if (s) return { ...forms, ...struck, kind: "switched", switch: s, usable: s.usable ?? null, window: s.window ?? null };
   const q = errorBody?.resumeQuestion;
-  if (q) return { ...forms, ...struck, ...(Array.isArray(q.ways) ? { ways: q.ways } : {}), ...(q.maxInput != null ? { maxInput: q.maxInput } : {}), kind: q.why === "lost" ? "lost" : q.why === "changed" ? "changed" : "cold", reads: q.reads || null, cache: q.cache || null, tokens: q.held ?? null, estimated: !!q.estimated, usable: q.usable ?? null, window: q.window ?? null, ...(q.moved ? { moved: String(q.moved) } : {}), ...(q.why === "lost" && q.carry ? { carry: String(q.carry) } : {}), ...(Array.isArray(q.changes) && q.changes.length ? { changes: q.changes.map(String) } : {}), ...(q.range ? { range: String(q.range) } : {}) };
+  if (q) return { ...forms, ...struck, ...(Array.isArray(q.ways) ? { ways: q.ways } : {}), ...(q.maxInput != null ? { maxInput: q.maxInput } : {}), kind: q.why === "lost" ? "lost" : q.why === "changed" ? "changed" : q.why === "model" ? "model" : "cold", ...(q.why === "model" && q.from && q.to ? { from: String(q.from), to: String(q.to) } : {}), ...(q.why === "cold" && q.fresh ? { fresh: true, ...(q.small ? { small: true } : {}) } : {}), reads: q.reads || null, cache: q.cache || null, tokens: q.held ?? null, estimated: !!q.estimated, usable: q.usable ?? null, window: q.window ?? null, ...(q.moved ? { moved: String(q.moved) } : {}), ...(q.why === "lost" && q.carry ? { carry: String(q.carry) } : {}), ...(Array.isArray(q.changes) && q.changes.length ? { changes: q.changes.map(String) } : {}), ...(q.range ? { range: String(q.range) } : {}) };
   if (errorBody?.needsCompaction)
     return { ...struck, kind: "size", why: errorBody.why || null, reads: errorBody.reads || null, cache: errorBody.cache || null, tokens: errorBody.sentTokens ?? null, estimated: errorBody.estimated !== false, usable: errorBody.usable ?? null, window: errorBody.window ?? null, ...(errorBody.carry ? { carry: String(errorBody.carry) } : {}) };
   return facts?.needsRoom ? { kind: "refused" } : null;
@@ -539,6 +543,9 @@ export function askReason(ask) {
       ? `What ${name || "the agent"} is given ahead of this chat changed — ${what} — and in the session it goes on in, what it already loaded can keep its old form`
       : `What this chat sends ahead of its history changed — ${what} — so going on writes ${held ? `all ${held}` : "all of it"} to ${name || "the model"}'s cache again`;
   }
+  // The same coding agent's session goes on with another model, which reads nothing of the old one's cache.
+  if (ask.kind === "model")
+    return `You changed ${name || "the agent"}'s model${ask.from && ask.to ? ` from ${ask.from} to ${ask.to}` : ""}, and no model reads another's cache, so going on writes ${held ? `all ${held}` : "all of it"} to the new model's cache${changed ? ` — and what it sends ahead of its history changed: ${changed}` : ""}`;
   if (ask.kind === "lost") {
     const form = carriedForm(ask);
     const copy = `Filament's copy${form ? ` as ${form.name}` : ""}${held ? ` (${held})` : ""}, with nothing cached`;
@@ -565,7 +572,7 @@ export function askSentence(ask, way, message) {
   const reason = ask.kind === "refused" ? null : askReason(ask);
   if (!reason) return ask.why || message;
   if (ask.kind === "lost" && ask.ways?.length === 0) return `${reason}. Choose how much of the chat to carry over.`;
-  if (ask.kind === "cold" || ask.kind === "lost" || ask.kind === "changed") return `${reason}. Send it as it is, or ${way ? `let ${way.who} ${way.does} first` : "make room first"}?`;
+  if (ask.kind === "cold" || ask.kind === "lost" || ask.kind === "changed" || ask.kind === "model") return `${reason}. Send it as it is, or ${way ? `let ${way.who} ${way.does} first` : "make room first"}?`;
   if (ask.kind === "summoned" && ask.midTurn) return `${reason}. The turn is running: at its next step its older rounds fold into one summary, the newest stay whole.`;
   if (ask.kind === "summoned") return `${reason}. ${way ? `${way.who} will ${way.does}` : "Room is made"}${ask.sends ? " before your message goes" : ""}.`;
   return `${reason}, so ${way ? `${way.who} will ${way.does}` : "room is made"} before your message goes.`;
@@ -589,6 +596,7 @@ const workWords = (way, sends = true) => `Making room${way ? `: ${way.who} ${way
 export function askTitle(ask) {
   if (ask.kind === "lost" && ask.ways?.length === 0) return "What should the agent carry into its new session?";
   if (ask.kind === "changed") return "Update the session before this message?";
+  if (ask.kind === "model") return "Make room before the new model reads the chat?";
   if (ask.kind !== "summoned" || ask.sends) return "Make room before this message?";
   return ask.midTurn ? "Make room while the turn runs?" : "Make room now?";
 }
@@ -617,6 +625,7 @@ export function asIsLine(ask, agentName) {
     return form ? `${agentName || "The agent"} starts its new session from Filament's copy as ${form.name}: ${form.line}.` : `${agentName || "The agent"} starts its new session from all of Filament's copy.`;
   }
   if (ask.kind === "changed") return agentName ? `${agentName} goes on in its session; what it already loaded there can keep its old form.` : "Going on writes all of it to the cache again, at a write's price.";
+  if (ask.kind === "model") return `${agentName || "The agent"} goes on in its session with the new model, which writes all of it to its cache, at a write's price.`;
   if (pastLine(ask)) return "Past your line, the chat still makes room its own way before your message goes — or asks again, where it asks first.";
   return `Your message goes now, nothing compacted — ${agentName ? `${agentName} may compact by itself mid-turn` : "the turn makes room at your line by itself"}.`;
 }
@@ -660,13 +669,19 @@ export function askCard(message, ask, cb = {}) {
   const cold = ask.kind === "cold" || ask.kind === "lost";
   // What the chat sends ahead changed: a compaction is recommended, Send it as it is after the ways.
   const changed = ask.kind === "changed";
+  // A coding agent's session goes on with another model: a handoff's order recommends (`modelPick`), and its switch is
+  // Settings › Experimental › Ask before a handoff, as a switch's is.
+  const model = ask.kind === "model";
+  // A coding agent's cold session with Start fresh after a cold cache on, past the instant line: room made on Filament's
+  // copy is recommended, from which a fresh session starts (`coldPick`).
+  const fresh = ask.kind === "cold" && !!ask.fresh && !ask.small;
   // Brought up by you: its act sends only where a message waits, and it asks nothing to stop.
   const summoned = ask.kind === "summoned";
   const sends = !summoned || !!ask.sends;
   const midTurn = summoned && !!ask.midTurn;
   // Send it as it is: where the message could go so — a cold cache, a lost session, what it sends ahead changed, a
-  // message you held.
-  const canSend = !!cb.onSendAsIs && (cold || changed || (summoned && sends));
+  // model change, a message you held.
+  const canSend = !!cb.onSendAsIs && (cold || changed || model || (summoned && sends));
   // With the ways listed it is one of them; with none to list, a button beside the act.
   const listed = !!cb.options && !midTurn;
   /** @type {AskOptions | null} */
@@ -675,8 +690,9 @@ export function askCard(message, ask, cb = {}) {
   let picked = !!kept.picked;
   // After a break and for a lost session, Send it as it is comes first, chosen and tagged Recommended, the ways after it
   // untagged but Costly (the owner's of 12-07): the answer Filament gives where no card asks (lib/card-picks.js
-  // `askPick`, which weighs no plan for these). Otherwise the way recommended, once the ways come.
-  const sendsFirst = canSend && (ask.kind === "cold" || ask.kind === "lost") && askPick(ask.kind, { plan: null, agent: false, now: 0 }) === "send";
+  // `askPick`, which weighs no plan for these) — but where a cold session starts fresh (`fresh`). Otherwise the way
+  // recommended, once the ways come.
+  const sendsFirst = canSend && !fresh && (ask.kind === "cold" || ask.kind === "lost") && askPick(ask.kind, { plan: null, agent: false, now: 0, fresh: !!ask.fresh, small: !!ask.small }) === "send";
   /** The way chosen: an id of the ways, SEND, or null — the session's own way, before the ways come. @type {string | null} */
   let chosen = picked ? kept.chosen ?? null : sendsFirst ? SEND : null;
   /** The way chosen, kept where it is the person's. @param {string | null} id */
@@ -757,9 +773,10 @@ export function askCard(message, ask, cb = {}) {
     const open = (opts?.ways || []).filter((o) => !o.disabled);
     return (open.find((o) => o.recommended) || open.find((o) => !o.over))?.id || null;
   };
-  // After an update with no way recommended (no instant fold within its line, no side model), Send it as it is is the
-  // card's Recommended, as it is the answer Filament gives where no card asks (lib/card-picks.js `askPick`).
-  const sendsBest = () => ask.kind === "changed" && canSend && !!opts && !opts.ways.some((o) => o.recommended && !o.disabled);
+  // After an update, a model change or a break that starts fresh with no way recommended (no instant fold within its
+  // line, no side model), Send it as it is is the card's Recommended, as it is the answer Filament gives where no card
+  // asks (lib/card-picks.js `askPick`).
+  const sendsBest = () => (changed || model || fresh) && canSend && !!opts && !opts.ways.some((o) => o.recommended && !o.disabled);
   // The one act, by the way chosen.
   const act = cb.onCompact
     ? button("primary sm ix-ask-act", "", "", () => {
@@ -768,7 +785,7 @@ export function askCard(message, ask, cb = {}) {
       })
     : null;
   const asIs = canSend && !listed && cb.onSendAsIs ? button("ghost sm", "Send as it is", "Send your message now, the chat as it stands", () => go(sendNow, false)) : null;
-  const never = summoned || !cb.onNeverAsk
+  const never = summoned || model || !cb.onNeverAsk
     ? null
     : changed
       ? button("ghost sm", "Just send from now on", "From now on this chat sends as it is when what it sends ahead of its history changed, without asking — this message first. Switch it back: How earlier turns are kept › After an update", () => cb.onNeverAsk && go(cb.onNeverAsk, false))
@@ -906,10 +923,10 @@ export function askCard(message, ask, cb = {}) {
   const paint = () => {
     const ways = opts?.ways || [];
     const send = listed && canSend ? [sendRow()] : [];
-    // Send it as it is leads where going on reads it all again (a cold cache, a lost session); after the ways where you
-    // held the message.
+    // Send it as it is leads where it comes first (a cold cache, a lost session); after the ways where you held the
+    // message, or a way is recommended first.
     const firstWays = ways.filter((o) => first.has(o.id)).map(wayRow);
-    drawChoices(waysEl, cold ? [...send, ...firstWays] : [...firstWays, ...send]);
+    drawChoices(waysEl, sendsFirst ? [...send, ...firstWays] : [...firstWays, ...send]);
     const rest = ways.filter((o) => !first.has(o.id));
     drawChoices(restEl, rest.map(wayRow));
     restEl.classList.toggle("hidden", !rest.length);
@@ -1096,10 +1113,10 @@ export function carryChoices(pv, ask) {
  * can write a summary first (`handoff`; the owner's of 11-08), it is listed after the forms, and the side model's
  * (`side`; the owner's of 11-27) after it. Into a model Filament calls (`loop`) there is no form to choose: Send as it
  * is, the copy as composed with what it weighs, the handoffs and the instant fold (`fold`, the owner's of 12-07), with
- * no model call. Chosen first: the way Filament takes where no card asks (lib/card-picks.js `switchPick`) — as it is
- * where it fits, Whole on another login of the same agent and the chat's own form on another (`context.carry`), each
- * stepping down to the fullest that fits; else a summary from the warm cache of the side that answered last, the instant
- * fold within its line, the side model's summary.
+ * no model call. Chosen first: the way Filament takes where no card asks (lib/card-picks.js `switchPick`), the cheapest
+ * first — as it is where the turns weigh within the instant line whole; else a summary from the warm cache of the side
+ * that answered last, the instant fold within its line, the side model's summary, the chat's own form
+ * (`context.carry`) stepping down to the fullest that fits.
  * @param {any} pv  the session's compose preview @param {SwitchAsk} q
  * @returns {SwitchOptions}
  */

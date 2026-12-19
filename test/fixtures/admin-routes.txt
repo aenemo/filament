@@ -446,6 +446,7 @@ POST /api/sessions/*/own-turns
 POST /api/sessions/*/page
 POST /api/sessions/*/recall
 POST /api/sessions/*/replay-compare
+POST /api/sessions/*/reset
 POST /api/sessions/*/rewind
 POST /api/sessions/*/rewind/undo
 POST /api/sessions/*/rules/always

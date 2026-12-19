@@ -9,7 +9,7 @@ import { billingForModel, isWorkerSpeed, workerSpeed, outputCeiling, findRoute, 
 import { agentFollowsInTurn, agentFollowsNoneWhy, agentHoldsLineInTurn, agentKey, agentTitle, agentToolsAnew } from "../../core/catalogues.js";
 import { isAgentUpstream } from "../../core/schema.js";
 import { nameIn, CARRY_WORDS } from "../../core/context-words.js";
-import { codingAgentOf, agentModeOf, agentSessionOf, harnessRunsLoop, upstreamsOffProblem } from "../engine.js";
+import { agentTurnModel, codingAgentOf, agentModeOf, agentSessionOf, harnessRunsLoop, upstreamsOffProblem } from "../engine.js";
 import { CACHE_COLD_HEADER, COMPACTION_HEADER, EARLIER_TRY_HEADER, LINE_HEADER, SEEN_HEADER, STANDS_ON_HEADER, marksSure, standsOn, standsOnHeader } from "../../adapters/agents/compactions.js";
 import { agentHeld, agentLine, agentSpent, agentWay, endedAtOf, hadSession, heldWords, namedWindow, ownShareOf, seedRoom, seenBy, sessionsSince, startsFromOurs } from "./agent-line.js";
 import { REWIND_WAYS, letGo, planFiles, putBack, putForward, rewindNote, roundsFrom } from "./rewind.js";
@@ -24,7 +24,7 @@ import { AGENT_CACHE_MS, agentCacheClock, cacheClock, cacheLifetime, resumeWords
 import { STEERING_HEAD, relayedWords } from "../../core/relay-words.js";
 import { imageBlock } from "../../core/media.js";
 import { AGENT_CARRIES, LOOP_CARRIES, carryOn, handedNote, handedOf, lineRoomBy, movedLine, movedOnLine, nextMoveOf, switchWords, wayBy, wayOf } from "./switch-question.js";
-import { askPick, carryPick, chosenKind, roomLastResort, switchPick, transferFits } from "../../core/card-picks.js";
+import { askPick, carryPick, chosenKind, resetPick, roomLastResort, switchPick, transferFits } from "../../core/card-picks.js";
 import { hasOpenTasks } from "../../core/task-graph.js";
 import { createAccountRecovery, filesProblem, recoveryChanged, recoveryLine, workProblem } from "./account-recovery.js";
 import { createProjectMove } from "./project-move.js";
@@ -1567,12 +1567,22 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
   /** The form a fresh agent session carries the earlier turns in, as the session chose it: Words unless chosen. @param {any} eff */
   const carryOf = (eff) => (CARRY_FORMS.includes(eff.context?.carry) ? String(eff.context.carry) : "words");
   /**
-   * The form a switch into a coding agent starts from (the lead's X12 B3), stepping down from it to the fullest that
-   * fits: Whole on another login of the same agent, else the chat's `context.carry` where a layer chose one, else Folded
-   * (the owner's of 12-15). The switch's question suggests it, and Send as it is carries it.
-   * @param {any} eff @param {{ sources: Record<string, string> }} settings @param {boolean} account
+   * Whether the turns past the copy's head weigh, as a composition sends them (`perTurn`), within the instant line
+   * (`context.compaction.instantTokens`): a switch's `small`, which goes as it stands (core/card-picks.js `switchPick`).
+   * @param {any} eff @param {{ tokens: number }[] | null | undefined} perTurn
    */
-  const switchStartOf = (eff, settings, account) => (account ? "plain" : settings.sources["context.carry"] !== "default" ? carryOf(eff) : "fold");
+  const withinInstant = (eff, perTurn) => {
+    const line = compactionSettingsOf(eff).instantTokens;
+    return line > 0 && Array.isArray(perTurn) && perTurn.length > 0 && foldedTurnsWeight(/** @type {any} */ (perTurn)) <= line;
+  };
+  /**
+   * The form a switch into a coding agent starts from (the lead's X12 B3), stepping down from it to the fullest that
+   * fits: the chat's `context.carry` where a layer chose one, else Whole for a window within the instant line (`small`)
+   * and Folded past it (the owner's of 12-15 and 12-19), another login of the same agent alike. The switch's question
+   * suggests it, and a switch its card does not answer carries it.
+   * @param {any} eff @param {{ sources: Record<string, string> }} settings @param {boolean} [small]
+   */
+  const switchStartOf = (eff, settings, small = false) => (settings.sources["context.carry"] !== "default" ? carryOf(eff) : small ? "plain" : "fold");
   /**
    * A form of the earlier turns and the result policy with it: the form's own (`RESULTS_BY_FORM`) unless a layer chose
    * `context.results`.
@@ -1879,22 +1889,37 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * the copy's head weigh in the Folded form, the head aside — the figure the instant fold of the loop's copy is held
    * against (compactor.js `foldedTurnsWeight`) — at `context.compaction.instantTokens` or under. The agent's fresh session then
    * carries its form with no model call. Null where the line is off, nothing is earlier, or it could not be weighed.
-   * @param {{ chain: any, eff: any, settings: any, turns: any[], compactions: any[], model: string, agentUp: string, window: number | null }} o
+   * `form` Whole (`plain`) weighs the turns as they stand: within the line, the switch's `small`. `fixed`: the reader's
+   * own prompt and tools where known, else Filament's.
+   * @param {{ chain: any, eff: any, settings: any, turns: any[], compactions: any[], model: string, agentUp: string, window: number | null, fixed?: number | null }} o
+   * @param {"fold" | "plain"} [form]
    * @returns {Promise<import("./switch-question.js").AgentFold | null>}
    */
-  const agentFoldOf = async ({ chain, eff, settings, turns, compactions, model, agentUp, window }) => {
+  const agentFoldOf = async ({ chain, eff, settings, turns, compactions, model, agentUp, window, fixed = null }, form = "fold") => {
     const line = compactionSettingsOf(eff).instantTokens;
     const { inWindow } = copyWindow(turns, compactions);
     if (!(line > 0) || !inWindow.length) return null;
     try {
       const inner = parseAgentModel(model)?.model || model;
-      const { report: r } = await measuredCompose(chain, eff, { seed: seedOf(eff, settings, agentUp, "fold"), newUser: { role: "user", content: [{ type: "text", text: "" }] }, model, calib: inner, window, fixed: await fixedOf(chain, eff) })
+      const { report: r } = await measuredCompose(chain, eff, { seed: seedOf(eff, settings, agentUp, form), newUser: { role: "user", content: [{ type: "text", text: "" }] }, model, calib: inner, window, fixed: fixed ?? await fixedOf(chain, eff) })
         .compose(adaptForCompose(turns, eff, chain, compactions, { loop: false }), compactions);
       return { after: r.sentTokens + r.fixedTokens, instant: foldedTurnsWeight(r.turns) <= line };
     } catch (/** @type {any} */ e) {
-      log("warn", `sessions: ${chain.id}: a switch's Folded form was not weighed against the instant line (${e?.message || e})`);
+      log("warn", `sessions: ${chain.id}: a switch's ${form === "plain" ? "Whole" : "Folded"} form was not weighed against the instant line (${e?.message || e})`);
       return null;
     }
+  };
+  /**
+   * The order's first step for a switch into a coding agent (the owner's of 12-19), weighed as the card's Recommended
+   * weighs it: the turns within the instant line (`small`), and whole they fit the agent's line, its own prompt and tools
+   * (`own`) counted (`fits`).
+   * @param {{ chain: any, eff: any, settings: any, turns: any[], compactions: any[], model: string, agentUp: string, window: number | null, own: number | null }} o
+   */
+  const wholeFirstOf = async ({ own, ...o }) => {
+    const whole = await agentFoldOf({ ...o, fixed: own }, "plain");
+    const usable = o.window ? usableWindow(o.window, o.eff.context?.compaction) : null;
+    const small = whole?.instant === true;
+    return { small, fits: small && transferFits(whole.after, { usable, ...replyLimit(o.window, usable) }) };
   };
   /**
    * Whether the instant fold alone is a switch's reason to ask (the review of 12-07): where it leaves the chat at most
@@ -1922,6 +1947,22 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
   };
   /** The finished turns a switch is weighed on: no command's, none rewound. @param {any[]} all */
   const finishedOf = (all) => all.filter((t) => t.finished && !t.meta?.command && !t.meta?.rewound);
+  /**
+   * Whether a coding agent's own session of the chat, switched back to, went cold meanwhile, with Start fresh after a cold
+   * cache on (the owner's of 12-19): going on in it would write all it held to the cache again. Its cache's life is the
+   * one its last call said where that call was its own, else what its last turn wrote (an hour's cache or five
+   * minutes'), else the longest a coding agent's lasts.
+   * @param {any} cfg @param {{ meta?: any }} chain @param {any[]} turns @param {string} up
+   */
+  const backColdOf = (cfg, chain, turns, up) => {
+    if (cfg.experimental?.freshAfterCold === false) return false;
+    const last = turns.findLast((t) => !t.meta?.own && !t.meta?.refused && t.meta?.facts?.upstream === up);
+    if (!last) return false;
+    const said = chain.meta?.spend?.last;
+    const written = writtenTtlMs(last.meta?.facts?.tokens);
+    const known = said?.upstream === up ? said : written ? { upstream: up, ttlMs: written } : null;
+    return agentCacheClock(known, up, endedAtOf(last), now())?.state === "cold";
+  };
   /**
    * Another coding agent's own turn (`meta.own`, AC3-9) than `agentUp`'s: that agent's work reporting back, nothing of
    * this agent's session, its line or its cache. @param {string | null} agentUp
@@ -2014,6 +2055,9 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const session = carryOf(eff);
     const { fromUp, lastUp, lastModel, account } = sides;
     const usable = window ? usableWindow(window, eff.context?.compaction) : null;
+    const own = destinationOwn(turns, agentUp, cwd, sides);
+    // A form a layer chose is the chat's form, small or not: the first step is for a chat nobody chose one for.
+    const first = resumes || settings.sources["context.carry"] !== "default" ? null : await wholeFirstOf({ chain, eff, settings, turns, compactions, model, agentUp, window, own });
     return {
       from: { upstream: lastUp || "", name: !lastUp ? "Imported chat" : fromUp && isAgentUpstream(fromUp) ? agentTitle(fromUp) : lastModel || lastUp, model: lastModel },
       to: { upstream: String(agentUp), name: agentName, model: sides.sentAs || sides.windowName || null },
@@ -2026,15 +2070,16 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       ...(isPointer(compactionHead(compactions)) ? { pointer: true } : {}),
       ...copyRangeOf(turns, compactions),
       ...sealedOf(compactions, resumes ? { upstream: agentUp, chainId: chain.id, cwd, base: basesOf(compactions, turns).of(agentUp) } : null),
-      suggested: switchStartOf(eff, settings, account),
+      suggested: switchStartOf(eff, settings, !!first?.fits),
       session,
       window,
       usable,
       ...replyLimit(window, usable),
-      own: destinationOwn(turns, agentUp, cwd, sides),
+      own,
       handoff: resumes ? null : await handoffOf(chain, cfg, settings, all, turns, compactions, cwd, model, pending),
       side: resumes ? null : await sideHandoffOf(chain, cfg, settings, all, turns, compactions, model),
       fold: resumes ? null : await agentFoldOf({ chain, eff, settings, turns, compactions, model, agentUp, window }),
+      small: !!first?.small,
     };
   };
   /**
@@ -2045,10 +2090,10 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * carries (reattach.js `handoverFor`); `fold`: the instant fold it can make first (`foldFirstOf`).
    * @param {{ cfg: any, row: any, inner: string, model: string, turns: any[], compactions: any[], session: string, window: number | null, usable: number | null,
    *   held: number, handoff: import("./switch-question.js").Handoff | null, side: import("./switch-question.js").Handoff | null,
-   *   fold: import("./switch-question.js").FoldFirst | null, handed: Parameters<typeof handedOf>[0] | null }} o
+   *   fold: import("./switch-question.js").FoldFirst | null, small: boolean, handed: Parameters<typeof handedOf>[0] | null }} o
    * @returns {import("./switch-question.js").SwitchQuestion}
    */
-  const loopQuestion = ({ cfg, row, inner, model, turns, compactions, session, window, usable, held, handoff, side, fold, handed }) => {
+  const loopQuestion = ({ cfg, row, inner, model, turns, compactions, session, window, usable, held, handoff, side, fold, small, handed }) => {
     const rowUp = row.meta?.facts?.upstream;
     const outUp = rowUp ? findUpstream(cfg, String(rowUp)) || null : null;
     const fromAgent = !!outUp && isAgentUpstream(outUp);
@@ -2069,7 +2114,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       ...copyRangeOf(turns, compactions),
       ...sealedOf(compactions),
       // The way the card recommends and Filament takes with no card asked: one rule (core/card-picks.js).
-      suggested: switchPick({ loop: true, usable, ...limit, held, handoff, side, fold }),
+      suggested: switchPick({ loop: true, usable, ...limit, held, handoff, side, fold, small }),
       session,
       window,
       usable,
@@ -2079,6 +2124,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       handoff,
       side,
       fold,
+      small,
       ...(handed ? { handed: handedOf(handed) } : {}),
     };
   };
@@ -3875,7 +3921,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
   /**
    * The way on from a question the send asked (`refusal` 409 with `switchQuestion`, `resumeQuestion` or
    * `needsCompaction`), where Settings › Experimental says no card asks for it: Ask before a handoff
-   * (`experimental.askHandoff`) for a switch's, Ask before compacting (`experimental.askCompaction`) for the rest — the
+   * (`experimental.askHandoff`) for a switch's and a coding agent's model change's, Ask before compacting (`experimental.askCompaction`) for the rest — the
    * owner's of 12-07, "an automatic handoff strategy which does not need an input". It answers as the card recommends
    * (core/card-picks.js) and as the page answers a card: the message again with the form picked (`carry`), or past the
    * question (`sendAsIs`), room made first where that is the answer (`compact` with `sending`, the page's Compact and
@@ -3898,9 +3944,11 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const kind = x?.switchQuestion ? "switch" : x?.resumeQuestion ? String(x.resumeQuestion.why) : x?.needsCompaction ? "size" : null;
     if (!kind || asked.has(kind)) return null;
     const cfg = config.get();
-    if (kind === "switch" ? cfg.experimental?.askHandoff === true : cfg.experimental?.askCompaction === true) return null;
+    // A model change on a coding agent's session is a handoff to the new model (the owner's of 12-19).
+    const handoff = kind === "switch" || kind === "model";
+    if (handoff ? cfg.experimental?.askHandoff === true : cfg.experimental?.askCompaction === true) return null;
     asked.add(kind);
-    const said = (/** @type {string} */ words, how = "as its card recommends") => chose.push(`asked: ${words}, ${how}: Settings › Experimental › ${kind === "switch" ? "Ask before a handoff" : "Ask before compacting"} is off`);
+    const said = (/** @type {string} */ words, how = "as its card recommends") => chose.push(`asked: ${words}, ${how}: Settings › Experimental › ${handoff ? "Ask before a handoff" : "Ask before compacting"} is off`);
     const formName = (/** @type {string} */ form) => CARRY_WORDS.find((w) => w.id === form)?.name || form;
     if (kind === "switch") {
       const went = await carryOn(q, {
@@ -3931,7 +3979,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       said(`the agent's new session carries the chat as ${formName(carry)}`);
       return { ...input, sendAsIs: true, carry };
     }
-    if (kind === "cold") {
+    if (kind === "cold" && q.fresh !== true) {
       said("the message went as the chat stands after its cache went cold");
       return { ...input, sendAsIs: true };
     }
@@ -3946,16 +3994,20 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       const changed = kind === "changed";
       // The way recommended; past the line with none, any way that can run (`roomLastResort`): a message nobody is asked
       // about never waits on a card.
-      const recommended = askPick(changed ? "changed" : "size", { plan: open, agent: !!plan?.agent, now: now(), chosen: chosenKind(eff.context?.compaction) });
+      const recommended = askPick(changed ? "changed" : kind === "model" || kind === "cold" ? kind : "size", { plan: open, agent: !!plan?.agent, now: now(), chosen: chosenKind(eff.context?.compaction), fresh: q?.fresh === true, small: q?.small === true });
       const pick = recommended || roomLastResort({ plan: open, agent: !!plan?.agent, changed });
       if (pick === "send") {
-        said("the message went as the chat stands, what it sends ahead changed");
+        said(
+          kind === "model" ? "the session went on with the new model as it stands, no way to make room left"
+          : kind === "cold" ? (q?.small ? "the session went on as it stands after its cache went cold: the chat is within the instant line" : "the session went on as it stands after its cache went cold, no way to make room left")
+          : "the message went as the chat stands, what it sends ahead changed",
+        );
         return { ...input, ...carried, sendAsIs: true };
       }
       if (!pick || stopped || transfer?.attempted) return null;
       const made = await roomFirst(id, roomOf(pick), res, transfer);
       if (made === true) {
-        said(`room was made by ${ROOM_SAID[pick]}`, recommended ? "as its card recommends" : "the one way left that could run");
+        said(`room was made by ${ROOM_SAID[pick]}${kind === "cold" ? ", and a fresh session starts from it, as the session's cache went cold" : ""}`, recommended ? "as its card recommends" : "the one way left that could run");
         return { ...input, ...carried, sendAsIs: true };
       }
       if (made === null || made === "stopped") return null;
@@ -4633,12 +4685,19 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       // out (`letsGo`, below), unless a try since let it go already: the session there now is that try's fresh one.
       const spent = !!ref && !typedCommand ? agentSpent({ turns: seen, tried: all, compactions, upstream: String(agentUp), window, compaction: eff.context?.compaction }) : null;
       const letsGo = !!spent && !spent.tried;
+      // The person reset the agent's session (`reset`: `/reset`, the context popover's Reset; the owner's of 12-19), where no
+      // compaction made the next turn start fresh: it is let go of as the turn goes out, and this turn starts a fresh one
+      // from Filament's copy whole, asking nothing. The mark stands until a turn of the agent's ends after it: one the
+      // pipeline turns away before it reaches the agent leaves it for the next.
+      const resetMark = chain.meta?.reset;
+      const resetAsked = !!ref && !typedCommand && resetMark?.upstream === agentUp &&
+        !seen.some((t) => !t.meta?.command && t.meta?.facts?.upstream === agentUp && endedAtOf(t) > Number(resetMark.at));
       // A switch into the agent: another engine answered last (HarnessV3-ACP AC-R1). Not where a turn of this agent's that
       // failed after doing work, or that a restart cut off, came since (`madeAlready`): that turn was the switch, and the
       // chat goes on from it. This agent's own turn since is no such turn — the chat went on elsewhere, and the session
       // it ran in missed that (the review of cb2d2d1f0: it went on with none of it handed over).
       const madeAlready = !!agentUp && madeAlreadyOf(seen, movedRow, agentUp);
-      const none = !!ref && !typedCommand && (rewoundAway || ((lastUp === agentUp || madeAlready) && !fromOurs && !spent && agentSelf?.holds(ref) === false));
+      const none = !!ref && !typedCommand && !resetAsked && (rewoundAway || ((lastUp === agentUp || madeAlready) && !fromOurs && !spent && agentSelf?.holds(ref) === false));
       // The chat's last turn on this agent was refused by the model's provider: the bridge lets that session go, and this
       // turn starts a new one from the composition, which leaves the refused turn out. Nothing was lost to ask about.
       const lastTurnDone = done.at(-1);
@@ -4651,19 +4710,22 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       const switchedIn = !!agentUp && !typedCommand && !madeAlready && (!!lastUp || imported) && lastUp !== agentUp;
       if (selected && switchedIn && !personWrote && cfg.experimental?.askHandoff === true)
         throw refusal(409, "Confirm the account change in this chat before continuing.");
-      const at = agentUp && !typedCommand && !none && !switchedIn && !spent ? agentHeld({ turns: seen, compactions, upstream: agentUp, window }) : null;
+      const at = agentUp && !typedCommand && !none && !switchedIn && !spent && !resetAsked ? agentHeld({ turns: seen, compactions, upstream: agentUp, window }) : null;
       const agentAt = at ? agentLine(at, eff.context?.compaction) : null;
       // A live session takes only the turns it missed. The weight of the full archive is relevant only
       // when seeding a fresh session. A spent session that this turn lets go cannot resume.
-      const resumes = switchedIn && !!ref && !letsGo && !rewoundAway && agentSelf?.holds(ref) === true;
-      const seeds = !resumes && (switchedIn || none || (!at && fromOurs) || !!spent);
+      const holdsOwn = switchedIn && !!ref && !letsGo && !rewoundAway && !resetAsked && agentSelf?.holds(ref) === true;
+      // Back on an agent whose own session of the chat went cold meanwhile, with Start fresh after a cold cache on (the
+      // owner's of 12-19): going on in it would write all it held to the cache again, so it is let go as the turn goes
+      // out and the switch starts a fresh one from Filament's copy, by a switch's order.
+      const backCold = holdsOwn && backColdOf(cfg, chain, seen, String(agentUp));
+      const resumes = holdsOwn && !backCold;
+      const seeds = !resumes && (switchedIn || none || (!at && fromOurs) || !!spent || resetAsked);
       const agentName = agentUp ? agentTitle(findUpstream(cfg, agentUp) || { id: agentUp }) : "";
-      // The switch (HarnessV4_Tasks A7): another login of the same agent (`agentKey`) is an account switch, where the
-      // turns since the newest compaction go whole — what the session on the other account held, every call one of the
-      // same agent's tools — on the same model or another, as the card recommends (the owner's of 11-08, G7: the card
-      // said Whole and the server Words on another model). The form is the card's answer (`carry`), else that, else the
-      // session's own (`context.carry`). The login that answered last is read switched off too: a move off one whose plan
-      // ran out is an account switch still (the hunt of 11-08).
+      // The switch (HarnessV4_Tasks A7): another login of the same agent (`agentKey`) is an account switch, carried as
+      // any switch is (the owner's of 12-19): the card's answer (`carry`), else the session's own (`context.carry`), else
+      // Whole within the instant line and Folded past it. The login that answered last is read switched off too: a move
+      // off one whose plan ran out is an account switch still (the hunt of 11-08).
       const sides = switchSides(cfg, switchedIn && lastUp ? String(lastUp) : null,
         switchedIn ? String(movedRow?.meta?.facts?.model || (imported && movedRow?.model) || "") || null : null, agentUp, model);
       const { fromUp, lastModel, account: accountSwitch, sameModel: modelKept } = sides;
@@ -4673,7 +4735,6 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         throw refusal(409, "The backup account cannot take the interrupted history on this model.");
       const chosenForm = typeof input?.carry === "string" && CARRY_FORMS.includes(input.carry) ? input.carry : null;
       const sessionForm = carryOf(eff);
-      const switchForm = switchStartOf(eff, settings, accountSwitch);
       // A session the agent lost — the chat moved to another folder, where its sessions are by folder, or the agent let it
       // go — is the same agent on the same model: its fresh one is handed the turns whole, what the lost one held (the
       // owner's word of 11-06: a move carried five sub-agents' reports as one counted line). The card's answer stands,
@@ -4681,14 +4742,13 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       const lostForm = lostFormOf(settings, eff);
       // So does one lost to a move or a rewind, a Compact now since or not (`lostBy`, the hunt of carry-move).
       const lostTo = seeds && !switchedIn ? lostBy(chain.meta, agentUp, all, viewed) : null;
-      // Any other fresh start — after Filament's compaction among them, which a lost session's Compact and send makes
-      // first — carries the card's answer where one came, else the session's own (the review of 8bcb358fc).
-      const form = switchedIn ? chosenForm || switchForm : lost || lostTo ? chosenForm || lostForm : seeds ? chosenForm : null;
       /** Why the turn starts a fresh agent session from the composition, where it does. */
-      const freshWhy = accountSwitch
+      const freshFor = accountSwitch
         ? `you switched to ${agentName} from ${agentTitle(/** @type {any} */ (fromUp))}, another account of the same agent`
         : switchedIn
         ? "another model answered last"
+        : resetAsked
+          ? `you reset ${agentName}'s session`
         : rewoundAway
           ? `you rewound turns ${agentName} answered`
         : refusedLast
@@ -4704,6 +4764,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
           : none
             ? `${agentName} has no session of this chat yet`
             : "Filament compacted its copy of the chat since the agent's last turn";
+      const freshWhy = backCold ? `${freshFor}, and ${agentName}'s own session of this chat went cold meanwhile (Start fresh after a cold cache is on)` : freshFor;
       // What a message does past the line (`context.compaction.mode`, C26): `ask` stops it with the ways to make room,
       // `auto` makes room by the session's method and sends. Filament's own turns — a wake, a goal's next round, a
       // resume, a sync, a team's result, a flow's line — ask nothing either, as they pass the switch's, the change's and
@@ -4734,6 +4795,15 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
             ? agentCache(agentUp, at)
             : null;
       const askSwitch = switchedIn && !answering && !unattended && who.person && input?.sendAsIs !== true && !chosenForm;
+      // A switch its card does not answer takes the order's first step too (the owner's of 12-19): a window within the
+      // instant line goes whole where whole fits the agent's line, its own prompt and tools counted, as the card weighs it.
+      const first = switchedIn && !askSwitch && !chosenForm && !resumes && settings.sources["context.carry"] === "default"
+        ? await wholeFirstOf({ chain, eff, settings, turns: viewed, compactions, model, agentUp: String(agentUp), window: lineWindow, own: destinationOwn(viewed, String(agentUp), cwd, sides) })
+        : null;
+      const switchSmall = !!first?.fits;
+      // Any other fresh start — after Filament's compaction among them, which a lost session's Compact and send makes
+      // first — carries the card's answer where one came, else the session's own (the review of 8bcb358fc).
+      const form = switchedIn ? chosenForm || switchStartOf(eff, settings, switchSmall) : lost || lostTo ? chosenForm || lostForm : resetAsked ? chosenForm || "plain" : seeds ? chosenForm : null;
       // A switch into a model Filament calls (the owner's of 11-08: the card should offer a handoff, and a switch into
       // the loop asked nothing): the chat's last turn was a coding agent's, or another model's — by its name and by the
       // model its route sent, so an effort, an alias or another provider of the same model is none. Its instructions
@@ -4786,6 +4856,16 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       const staleWords = listsTools && ref && !printAsks.length ? await agentSelf?.staleTools?.(ref) : null;
       const staleAsks = staleWords ? [`${agentName} keeps the tool definitions its session first read, and ${staleWords} since`] : [];
       const changes = changeAsks && (!agentUp || (!switchedIn && !seeds)) ? [...printAsks, ...staleAsks] : [];
+      // The same coding agent's session going on with another model (the owner's of 12-19): no model reads another's
+      // cache, so going on writes the whole session to the new one's. Past the instant line room is made first, as a
+      // switch makes it (`modelPick`): the agent's own summary while its cache is warm — it runs on the model the session
+      // ran on, which takes the new one at the turn —, else the fold. Within the line it goes on as it is. By the model
+      // the route sends, as a switch weighs it, so an effort or an alias of the same model is none.
+      const ranModel = ref && lastUp === agentUp && !switchedIn && !seeds ? String(movedRow?.meta?.facts?.model || "") || null : null;
+      // The model it runs on now, read as its turns record it: a mode (`@plan`) and a session id (`#…`) are no model.
+      const runsModel = ranModel ? agentTurnModel(cfg, model)?.model || null : null;
+      const modelAsks = !!runsModel && !sameRouteModel(cfg, ranModel, runsModel) && !typedCommand && !answering && !goingOn && !unattended && who.person && input?.sendAsIs !== true && !agentAt?.over;
+      const modelMoved = modelAsks && (await agentFoldOf({ chain, eff, settings, turns: viewed, compactions, model, agentUp: String(agentUp), window: lineWindow }, "plain"))?.instant !== true;
       // A session whose cache has gone cold asks first (the cold question, `context.compaction.resumeQuestion`), where
       // the message could go as it is — unless it is the answer Send as it is (`sendAsIs`), answers a waiting turn, or
       // is a turn nobody is there for. What it sends ahead changed too: the same question says so (`changes`).
@@ -4834,11 +4914,16 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         if (fold.possible && smaller(fold.after) && (fold.instant || p.instantTokens > 0)) ways.push("fold");
         return ways;
       };
-      const askAgent = agentUp && !seeds && !agentAt?.over && (agentCold || changes.length);
+      const askAgent = agentUp && !seeds && !agentAt?.over && (modelMoved || agentCold || changes.length);
       if (askAgent) {
         const ways = await resumeWays();
+        // Its cache went cold, with Start fresh after a cold cache on (the owner's of 12-19): room made on Filament's copy
+        // first, from which a fresh session starts (core/card-picks.js `coldPick`), but where the chat is within the instant
+        // line whole (`small`): a fresh session would write as much.
+        const fresh = !modelMoved && agentCold && cfg.experimental?.freshAfterCold !== false;
+        const small = fresh && (await agentFoldOf({ chain, eff, settings, turns: viewed, compactions, model, agentUp: String(agentUp), window: lineWindow }, "plain"))?.instant === true;
         /** @type {import("./cache-clock.js").ResumeQuestion} */
-        const q = { ways, why: agentCold ? "cold" : "changed", ...(changes.length ? { changes } : {}), ...copyRangeOf(viewed, compactions), idleMs: cache?.idleMs ?? idleMs, held: at?.held ?? null, estimated: !!at?.estimated, window: at?.window ?? null, usable: agentAt?.usable ?? null, reads, cache };
+        const q = { ways, why: modelMoved ? "model" : agentCold ? "cold" : "changed", ...(fresh ? { fresh, small } : {}), ...(modelMoved && runsModel ? { from: String(ranModel), to: String(runsModel) } : {}), ...(changes.length ? { changes } : {}), ...copyRangeOf(viewed, compactions), idleMs: cache?.idleMs ?? idleMs, held: at?.held ?? null, estimated: !!at?.estimated, window: at?.window ?? null, usable: agentAt?.usable ?? null, reads, cache };
         if (ways.length) throw refusal(409, resumeWords(q), { resumeQuestion: q });
       }
       // Sub-agents' reports that reached the session while no turn ran open this turn's message, ahead of what the
@@ -5075,7 +5160,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         // From a coding agent, what the loop will be handed, read from the handover as the message would go now (the
         // bug hunt of 11-09: the card said the plan, the task graph and what is still open whatever it held).
         const handed = fromAgent ? c.handover : null;
-        const q = loopQuestion({ cfg, row: lastRow, inner, model, turns: viewed, compactions, session: sessionForm, window: c.report.window, usable: c.report.usable, held: c.report.sentTokens + c.report.fixedTokens, handoff: loopHandoff, side: loopSide, fold: loopFold, handed });
+        const q = loopQuestion({ cfg, row: lastRow, inner, model, turns: viewed, compactions, session: sessionForm, window: c.report.window, usable: c.report.usable, held: c.report.sentTokens + c.report.fixedTokens, handoff: loopHandoff, side: loopSide, fold: loopFold, small: withinInstant(eff, c.report.turns), handed });
         throw refusal(409, switchWords(q), { switchQuestion: q });
       }
       const coldNow = coldAsks && (lost || (!agentUp && cache?.state === "cold"));
@@ -5240,17 +5325,18 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       // C26): its fresh session starts from Filament's copy, the earlier turns in the form the session chose
       // (`context.carry`). One that made room first, or stops below for want of it, has its own words; one that starts
       // from Filament's compaction is said by the agent's bridge.
-      if ((switchedIn || none || letsGo || (seeds && fromOurs && (!!chosenForm || !!lostTo))) && !compacted && !c.report.needsCompaction) {
-        // Where a switch's form came from (HarnessV4_Tasks A7): the card's answer, an account switch — on the same model or
-        // another (G7, the hunt of 11-08: the note named context.carry for Whole on another model) —, or the session's choice.
+      if ((switchedIn || none || letsGo || resetAsked || (seeds && fromOurs && (!!chosenForm || !!lostTo))) && !compacted && !c.report.needsCompaction) {
+        // Where a switch's form came from (HarnessV4_Tasks A7): the card's answer, or the session's choice — an account
+        // switch's alike (the owner's of 12-19).
         // A lost session's: the card's answer, the session's choice, else the same agent on the same model (11-06); a
         // start after Filament's compaction says the card's answer where one came.
         const whence =
           switchedIn && chosenForm ? (send.carriedBy ? "as the switch's card recommends" : "chosen on the switch's card")
-          : switchedIn && accountSwitch ? `an account switch on ${modelKept ? "the same model" : "another model"} carries them whole`
           : chosenForm ? "chosen on the card"
           : (lost || lostTo) && settings.sources["context.carry"] === "default" ? `${lostTo === "rewind" ? "a rewind" : movedTo || lostTo ? "a move" : "a lost session"} keeps the agent and its model, so the turns go whole`
+          : switchSmall ? "a switch carries a chat within the instant line whole"
           : switchedIn && settings.sources["context.carry"] === "default" ? "a switch starts from Folded where no form was chosen"
+          : resetAsked ? "a reset starts from the copy whole"
           : "context.carry";
         const carried = `${nameIn(CARRY_WORDS, c.report.form)} (${whence})`;
         c.report.notes.push(
@@ -5287,11 +5373,12 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         // session's, picked on its card or its own (the review of 8bcb358fc).
         throw refusal(409, `${why} — choose how to make room and send again (Compact and send)${asks ? ", or set context.compaction.mode to auto" : ""}`, { needsCompaction: true, why, sentTokens: whole, usable: c.report.usable, window: c.report.window, estimated: true, reads, cache, ...((switchedIn || lost) && form ? { carry: form } : {}) });
       }
-      // The session the agent can go on no further in is let go of as the turn goes out (`letsGo`, `leftPast`), past every
+      // The session the agent can go on no further in, one gone cold it is switched back to, or one the person reset, is
+      // let go of as the turn goes out (`letsGo`, `backCold`, `leftPast`, `resetAsked`), past every
       // question of the send's that could stop it first: a message stopped there leaves that session as it was, the fork
       // its own compaction kept with it, for an Undo. The bridge then opens a fresh one from this composition; one the
       // pipeline still turns away (the agent cooling down) finds the next message starting afresh all the same.
-      if ((letsGo || !!leftPast) && ref) agentSelf?.forget(ref);
+      if ((letsGo || backCold || resetAsked || !!leftPast) && ref) agentSelf?.forget(ref);
       /**
        * The compactions this turn makes, in the order made — at its line, again for a seed its coding agent refused for
        * its size, in the middle of it for room in the whole chat — for its record, its stamp and its answer.
@@ -5718,8 +5805,10 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         // (HarnessV4_Overnight_Plan OV-D34).
         ...(unattended ? { unattended: true } : {}),
         // What the model the chat moved to is handed, with its first prompt or request (`handoverFor`), and the turn its
-        // session held already (`after`), which what is owed past an agent's own command keeps.
-        ...(handover?.text && movedFrom ? { handover: { from: movedFrom, text: handover.text, ...(after ? { after } : {}), ...(handover.held ? { held: handover.held } : {}) } } : {}),
+        // session held already (`after`), which what is owed past an agent's own command keeps. A coding agent is told
+        // of the move where nothing is handed too (a Whole carry shows what the turns read): what the agent before it saw
+        // is the chat's, not its own (acp-turn.js `setAside`).
+        ...(movedFrom && (handover?.text || agentUp) ? { handover: { from: movedFrom, text: handover?.text || "", ...(after ? { after } : {}), ...(handover?.held ? { held: handover.held } : {}) } } : {}),
         // A turn that answers the loop's pause: what stands ahead of the reply that asked (`aheadOf`), and whether the
         // chat was compacted since the pause — at this send, on the card, by Compact now —, which the resumed turn goes
         // on from rather than the conversation it paused with.
@@ -7376,7 +7465,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       const sides = switchSides(cfg, lastUp, lastModel, agentUp, name);
       const ref = { upstream: agentUp, chainId: chain.id, cwd, base: basesOf(compactions, turns).of(agentUp) };
       const spent = agentSpent({ turns, tried: all, compactions, upstream: agentUp, window: configured, compaction: eff.context?.compaction });
-      const resumes = !(spent && !spent.tried) && agentSelf?.holds(ref) === true;
+      const resumes = !(spent && !spent.tried) && agentSelf?.holds(ref) === true && !backColdOf(cfg, chain, turns, agentUp);
       const lineWindow = namedWindow(turns, agentUp, resumes ? "" : sides.windowName) || configured || (resumes ? null : DEFAULT_WINDOW);
       const question = await agentQuestion({ chain, cfg, eff, settings, all, turns, compactions, cwd, model: name, agentUp, agentName, sides, resumes, window: lineWindow, pending: probe });
       const handover = transferBlock(chain, eff, { source: () => turns, from: question.from.name, window: lineWindow || DEFAULT_WINDOW, recall: agentTakesMcp?.(agentUp) !== false, after: 0 });
@@ -7392,6 +7481,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       handoff: await handoffOf(chain, cfg, settings, all, turns, compactions, cwd, name, pendingOf(content ?? message)),
       side: await sideHandoffOf(chain, cfg, settings, all, turns, compactions, name),
       fold: await foldFirstOf(chain, cfg, settings, all, turns, compactions, name, measured.measure),
+      small: withinInstant(eff, c.turns),
       handed,
     });
     return { window: c.window, usable: c.usable, question };
@@ -8869,6 +8959,70 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const context = eff.context || {};
     return { ...eff, context: { ...context, compaction: { ...context.compaction, ...(model ? { model } : {}), writer: model ? "model" : writer } } };
   };
+
+  /**
+   * Reset (`/reset`, the context popover's Reset; the owner's of 12-19: "create a handoff with our desired strategies …
+   * a new session in coding agents so that the context is not bloated with skills that get's reloaded after every
+   * compaction"): a coding agent's chat's next turn starts a fresh agent session from Filament's copy, by a handoff's
+   * order (core/card-picks.js `resetPick`): the copy whole where it is within the instant line; else room made on it —
+   * the agent's summary from its warm cache, the instant fold, the side model's summary, the fold —, after which the next
+   * turn starts fresh as after any compaction of Filament's, and Undo on its row brings the session back; else the copy
+   * as it stands. A way that fails gives way to the next. A fresh start with no compaction is the chat's `reset` mark,
+   * which the agent's next turn takes (`turn`).
+   * @param {string} id @param {{ within?: any }} [o]  `within`: the turn a typed `/reset` runs in
+   * @returns {Promise<{ way: "plain" | "way:self" | "side" | "fold", note: string, compaction?: any, boundary?: any }>}  `compaction`
+   *   and `boundary`: the compaction it made, as Compact now answers them
+   */
+  async function reset(id, { within = null } = {}) {
+    const chain = chainOf(id);
+    if (!chain.meta?.native) throw clientSessionRefusal(chain, "its client owns the session", { fork: false });
+    const cfg = config.get();
+    const settings = settingsOf(chain.id);
+    const eff = settings.effective;
+    const model = String(eff.model?.name || chain.model || "").trim();
+    const inner = parseAgentModel(model)?.model || model;
+    const agentUp = inner ? agentSessionOf(cfg, inner) : null;
+    if (!agentUp) throw refusal(400, "Reset starts a coding agent's session afresh: this chat runs on Filament's own agent, which reads Filament's copy anew with every request. Compact now makes room in it.");
+    if (heldByOther(chain, within)) throw refusal(409, "a turn is running in this session; reset when it ends");
+    if (askingNow(chain.id)) throw refusal(409, "a question waits for your answer: answer it first, then reset");
+    if (compacting.has(chain.id)) throw refusal(409, "a compaction is being written for this session; reset when it ends");
+    const agentName = agentTitle(findUpstream(cfg, agentUp) || { id: agentUp });
+    const viewed = modelTurnsOf(archive().turnBodies(chain.id), bootAt);
+    if (!viewed.some((t) => t.meta?.facts?.upstream === agentUp)) throw refusal(409, `nothing to reset: ${agentName} has no session of this chat yet, and your next message starts one`);
+    const compactions = compactionsOf(chain.id);
+    const window = sessionWindowFor(cfg, inner, eff.model?.window).tokens || null;
+    const small = (await agentFoldOf({ chain, eff, settings, turns: viewed, compactions, model, agentUp, window }, "plain"))?.instant === true;
+    const plan = small ? null : (await preview(chain.id, { compaction: true })).compaction;
+    /** The ways that failed, given way to the next. @type {Set<string>} */
+    const off = new Set();
+    /** @type {"plain" | "way:self" | "side" | "fold"} */
+    let way = "plain";
+    /** @type {any} */
+    let made = null;
+    for (;;) {
+      way = small ? "plain" : resetPick({ plan: withoutStruck(plan, off, (m) => writerProblem(cfg, m)), now: now() });
+      if (way === "plain") break;
+      try {
+        made = await compact(chain.id, { ...roomOf(way), within });
+        break;
+      } catch (/** @type {any} */ e) {
+        // Every finished turn under the head already: the copy whole is what a fresh session starts from.
+        if (e?.extra?.covered) {
+          way = "plain";
+          break;
+        }
+        // Stopped, or another compaction of the session began meanwhile (a second Reset): this one ends, no way struck.
+        if (e?.extra?.stopped || compacting.has(chain.id)) throw e;
+        log("warn", `sessions: ${chain.id}: reset: ${ROOM_SAID[way]} could not make room (${e?.message || e}), the next way is taken`);
+        off.add(way);
+      }
+    }
+    if (way === "plain") archive().mergeMeta(chain.id, { reset: { upstream: agentUp, at: now() } });
+    const note = way === "plain"
+      ? `${agentName}'s next turn starts a fresh session from Filament's copy of the chat ${small ? "whole, as it is within your instant line" : "as it stands"}`
+      : `room was made by ${ROOM_SAID[way]}, and ${agentName}'s next turn starts a fresh session from it; Undo on its row brings the session back`;
+    return { way, note, ...(made ? { compaction: made.compaction, boundary: made.boundary } : {}) };
+  }
 
   /**
    * Compact now: make room by the session's compaction method — or `method`, for this one compaction — through the
@@ -10796,6 +10950,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     defaultsOf,
     patchDefaults,
     compact,
+    reset,
     blockAfterOwn,
     skillsLoaded,
     stopCompaction,

@@ -161,7 +161,8 @@ import { UNREAD_DEVICE, fullControl, heldGrant } from "../services/devices.js";
  * @property {{ from: string, text: string, after?: number, held?: { part: string, rest: string } } | null} [handover]  what the
  *   agent the session moved to is handed with its first prompt, from the model that answered last (sessions/reattach.js
  *   `handoverFor`); `after`, the newest turn its session held already, whose own went unhanded; `held`, its task graph's
- *   part and the handover without it, where its history may say the graph already
+ *   part and the handover without it, where its history may say the graph already; `text` empty where the move hands
+ *   nothing over
  * @property {boolean} [session]  a harness session's own turn, its page's or not: its typed `/compact` is the session's
  *   own compaction (AC5-5)
  * @property {{ upstream: string, sessionId: string, agent: string, tasks: any[], place?: number | null } | null} [ownCycle]  the agent's own
@@ -1071,8 +1072,9 @@ export function createAcpTurn(deps) {
     // (`newsGiven`, `reachedNow`): one that never did, or went as the agent's own command, leaves them for the next
     // (checkpoint.js: a prompt that never reached it says nothing). With nothing to tell, what the look found moves now.
     const sightings = memChain && !ownCycle && !host ? agentSightings(memChain) : null;
-    // A move to this agent: what the chat's agent before it saw is no sight of its own, and is told as the chat's.
-    if (sightings && memChain && handedOver) setAside(memChain, sightings, handedOver);
+    // A move to this agent, whether or not it hands anything over: what the chat's agent before it saw is no sight of its
+    // own, and is told as the chat's.
+    if (sightings && memChain && handover?.from && !ownCycle) setAside(memChain, sightings, handover);
     const news = sightings ? await newsOf(sightings, workCwd) : null;
     const newsNames = news?.names || "";
     const newsFact = newsNames ? { text: "", names: newsNames } : null;
@@ -5237,7 +5239,7 @@ export function createAcpTurn(deps) {
       if (id && compactions.has(id)) return;
       if (id) compactions.add(id);
       compactedTimes++;
-      if (!host && !ownCall && channel === "renew") mem?.prep?.agentMemory?.compacted?.();
+      if (!host && !ownCall && channel) mem?.prep?.agentMemory?.compacted?.();
       backPending = true;
       // The subfolders' notes it was told may be gone with its context: each is told again as its work reaches there.
       foldersTold.delete(folderKey());

@@ -1,9 +1,10 @@
 // @ts-check
 // Chat commands typed into a harness chat with a coding agent and answered by Filament itself: `/sessions`,
-// `/resume <id>`, `/new`, `/status`, `/help`, `/cost`, `/commands`, `/compact`, `/clear` and `/autocompact`. An outside
+// `/resume <id>`, `/new`, `/reset`, `/status`, `/help`, `/cost`, `/commands`, `/compact`, `/clear` and `/autocompact`. An outside
 // client's are its agent's, typed as they are: Filament answers none of them (acp-turn.js). Most call no agent:
 // `/resume` attaches the chat to one of its sessions and has the agent recap it, `/compact` has the agent compact its
-// session its own way (HarnessV3-ACP AC5-5), and `/status`, `/compact` and `/clear` go to the agent as typed where it
+// session its own way (HarnessV3-ACP AC5-5), `/reset` starts a fresh session from Filament's copy by a handoff's order
+// (sessions' `reset`), and `/status`, `/compact` and `/clear` go to the agent as typed where it
 // publishes its own. Any other `/word` is passed to the agent as text, with a note on the record saying whether the
 // agent published such a command.
 import { KNOWN_AGENTS } from "../../core/catalogues.js";
@@ -15,7 +16,7 @@ import { codexSpeedWords } from "../sessions/switch-runs-on.js";
 
 /** @typedef {import("../deps.js").AppDeps} AppDeps */
 
-const COMMAND_RE = /^\/(sessions|new|resume|compact|autocompact|clear|status|help|commands|cost)(?:\s+(.+?))?\s*$/i;
+const COMMAND_RE = /^\/(sessions|new|resume|reset|compact|autocompact|clear|status|help|commands|cost)(?:\s+(.+?))?\s*$/i;
 
 /**
  * The command the newest user message is, or null. `[1]` is the verb, `[2]` its argument.
@@ -79,8 +80,9 @@ const ago = (iso) => {
  * @property {string} modelId  the agent model id this turn resolved to
  * @property {string} agentName
  * @property {string | null} conversationId  the client's conversation id, if it sent one
- * @property {string} chain  the harness chat's chain: its `/compact` is the session's own compaction (AC5-5)
- * @property {any} [res]  the turn's response: a typed `/compact` compacts inside its turn
+ * @property {string} chain  the harness chat's chain: its `/compact` is the session's own compaction (AC5-5), its `/reset`
+ *   the session's fresh start
+ * @property {any} [res]  the turn's response: a typed `/compact` or `/reset` compacts inside its turn
  * @property {((ev: any) => void) | null} [onEvent]  the turn's events: the compaction's, as the agent says them
  */
 
@@ -128,6 +130,22 @@ async function compactOwn(deps, { chain, cmd, res, onEvent = null, agentName }) 
     reply: `**Compacted.** ${agentName} compacted its own context (${span})${figures}${d.ms ? `, in ${dur(d.ms)}` : ""}. ${undo}${untold}`,
     note: `acp: chat command ${typed} answered by Filament, which asked ${agentName} to compact its own context`,
   };
+}
+
+/**
+ * A harness chat's `/reset` (the owner's of 12-19): its next turn starts a fresh agent session from Filament's copy, by a
+ * handoff's order (sessions' `reset`), inside the command's turn. The answer in words, and the record's note.
+ * @param {AppDeps} deps @param {AgentCommandContext} ctx
+ * @returns {Promise<AgentCommandResult>}
+ */
+async function resetCommand(deps, { chain, cmd, res }) {
+  const typed = cmd[0].trim();
+  try {
+    const r = await deps.sessions.reset(String(chain), { within: res });
+    return { reply: `**Reset.** ${r.note[0].toUpperCase()}${r.note.slice(1)}.`, note: `acp: chat command ${typed} answered by Filament: ${r.note}` };
+  } catch (/** @type {any} */ e) {
+    return { reply: `**Not reset:** ${e.message}.`, note: `acp: chat command ${typed} answered by Filament: not reset — ${e.message}` };
+  }
 }
 
 /**
@@ -315,7 +333,7 @@ export async function answerAgentCommand(deps, ctx) {
         ? `- agent commands published: ${conv.commands.length} (type them as /name)`
         : `- agent commands published: none yet`,
       ``,
-      `Filament commands: \`/sessions\`, \`/resume <id>\`, \`/new\`, \`/compact\`, \`/clear\`, \`/status\`, \`/cost\`, \`/commands\`, \`/help\`, \`/autocompact\`; \`/compact\`, \`/clear\` and \`/status\` go to ${agentName} where it has its own. Other words starting with / go to ${agentName} as typed, but for the chat commands Filament answers first (COMMANDS.md).`,
+      `Filament commands: \`/sessions\`, \`/resume <id>\`, \`/new\`, \`/reset\`, \`/compact\`, \`/clear\`, \`/status\`, \`/cost\`, \`/commands\`, \`/help\`, \`/autocompact\`; \`/compact\`, \`/clear\` and \`/status\` go to ${agentName} where it has its own. Other words starting with / go to ${agentName} as typed, but for the chat commands Filament answers first (COMMANDS.md).`,
       `Console: ${deps.selfBase ? deps.selfBase() : selfAddress(config().server)}/`,
     ];
     if (verb === "help") {
@@ -325,6 +343,7 @@ export async function answerAgentCommand(deps, ctx) {
         `- \`/sessions\` — chats ${agentName} knows about, with the id to resume`,
         `- \`/resume <id or title words>\` — continue one of them in this chat`,
         `- \`/new\` — start a fresh agent session`,
+        `- \`/reset\` — start a fresh agent session from Filament's copy of the chat, by a handoff's order: whole where it is small, else from a summary or the instant fold`,
         `- \`/status\` — this chat's agent, model, mode, effort, Codex speed where applicable, context fill and upstream health; passed to ${agentName} where it has its own`,
         `- \`/compact [what to keep]\` — ${agentName} compacts its own context where it can, listed with Undo; else explained, or passed to it where it has its own`,
         `- \`/clear\` — explained (the agent manages its own context), or passed to it where it has its own`,
@@ -428,6 +447,7 @@ export async function answerAgentCommand(deps, ctx) {
       ["sessions", "chats the agent knows about, with the id to resume"],
       ["resume <id>", "continue one of them in this chat"],
       ["new", "start a fresh agent session"],
+      ["reset", "start a fresh agent session from Filament's copy of the chat, by a handoff's order: whole where it is small, else from a summary or the instant fold"],
       ["status", "this chat's agent, model, mode, effort, Codex speed where applicable, context fill and upstream health"],
       ["commands", "this list"],
       ["cost", "cost, durations, code changes, usage by model, cache stats for this session"],
@@ -454,6 +474,7 @@ export async function answerAgentCommand(deps, ctx) {
     };
   }
   if (verb === "autocompact") return lineCommand(deps, ctx);
+  if (verb === "reset") return resetCommand(deps, ctx);
   if (verb === "compact" || verb === "clear") {
     // `/compact`: the session's own compaction, where the agent has one Filament can ask for now.
     if (verb === "compact") {

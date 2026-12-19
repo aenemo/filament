@@ -2910,7 +2910,7 @@ export class CodexBridge extends TurnBridge {
     const has = givenTools({ graph: conv?.toolsGraph === true, launch: !!conv?.toolsLaunch, skills: conv?.toolsSkills === true, thread: conv?.toolsThread === true });
     // In the words for its own sub-agents as the thread holds them, on or off (`CODEX_OWN_AGENTS_OFF`).
     const standing = [...standingFor(context, has, ownOffIn(conv.opened), conv.given), ...ownBlocks(conv.toolsOffNamed || []), ...(await doored(conv.toolsDoor))];
-    const update = context ? contextUpdate(conv.given, standing) : null;
+    let update = context ? contextUpdate(conv.given, standing) : null;
     // A thread already loaded keeps the settings it was opened with: a policy, or a switch, changed since goes with
     // this turn.
     const setting = switched ? `switch:${switched}` : policy;
@@ -3052,6 +3052,9 @@ export class CodexBridge extends TurnBridge {
       } catch (/** @type {any} */ e) {
         if (signal?.aborted) throw e;
         kept = promptBlocks(false);
+        // Codex keeps a user's message whole through its compactions: memory's briefing rebuilt since one never rides it
+        // (the owner's of 12-14: a thread came to hold 16), and stays owed for a prompt whose context goes beside it.
+        if (update?.added.some((id) => standing.some((/** @type {import("../context.js").ContextBlock} */ b) => b.id === id && b.seated))) update = contextUpdate({ ...conv.given, reseat: undefined }, standing);
         const fallback = withPromptBlocks(promptText, kept.blocks);
         promptText = ahead(update?.text || "", promptText ? fallback : fallback.trimStart());
         notes.push(`codex: Filament's context went in the user role (Codex refused it as a developer item: ${String(e.message).slice(0, 120)})`);
@@ -3148,11 +3151,12 @@ export class CodexBridge extends TurnBridge {
     };
     let againSaid = false;
     // What went beside the prompt, as the compacted thread lacks it, into the running turn: Codex reads it at its next
-    // step. None of it counts as said, so the next prompt says the standing context's part once more.
+    // step. None of it counts as said, so the next prompt says the standing context's part once more. Memory's briefing
+    // is not among it: the one rebuilt on this compaction goes with that prompt alone (context.js `reseat`).
     const sayAgain = () => {
       if (againSaid) return;
       againSaid = true;
-      const text = besideAgain(contextUpdate(state, standing), kept.blocks);
+      const text = besideAgain(contextUpdate({ ...state, reseat: undefined }, standing), kept.blocks);
       if (!text) return;
       const window = state.said;
       const replay = proc.request("thread/inject_items", { threadId, items: [developerItem(text)] }, 15_000, signal).then(

@@ -28,7 +28,7 @@ import { compactionFacts, compactionWords } from "../lib/labels.js";
 import { group, row, section, segmented, tok, usd, clock, ago, kids, spanWords } from "./kit.js";
 import { windowFacts, heldFigure } from "./context.js";
 import { createModelSelect } from "../composer/model.js";
-import { roomPick, wayNow } from "../../lib/card-picks.js";
+import { coldPick, modelPick, roomPick, wayNow } from "../../lib/card-picks.js";
 
 /** The band the line may take, as the server's (app/sessions/compaction.js): under the lowest a compaction has next to
  *  no room to land beneath the line; past the highest the reply has no room. How low is worth it hangs on the window,
@@ -340,11 +340,15 @@ function agentWays(plan, a, agentName, now) {
  * cache — the recommended kind first. Empty without a plan of Filament's (a client's session). Where what the chat sends
  * ahead of its history changed (`changed`, the owner's of 11-06): the instant fold, else the side model's summary, is
  * recommended — the kind the session chose where it is one of them — and an agent's own compaction is not offered: its
- * session goes on, what it already loaded keeping its old form, where Filament's ways start a fresh one.
- * @param {{ plan: any, agent: boolean, agentName: string, now: number, chosen?: string | null, changed?: boolean, allowed?: string[] | null }} o
+ * session goes on, what it already loaded keeping its old form, where Filament's ways start a fresh one. Before the
+ * model changes on a coding agent's session (`model`, the owner's of 12-19), the way a switch's order gives
+ * (`modelPick`): none where it is Send it as it is. After a break where a coding agent's cold session starts fresh
+ * (`fresh`, Start fresh after a cold cache on; the owner's of 12-19), room made on Filament's copy (`coldPick`): none
+ * where the chat is within the instant line whole (`small`).
+ * @param {{ plan: any, agent: boolean, agentName: string, now: number, chosen?: string | null, changed?: boolean, model?: boolean, fresh?: boolean, small?: boolean, allowed?: string[] | null }} o
  * @returns {WayChoice[]}
  */
-export function askChoices({ plan, agent, agentName, now, chosen = null, changed = false, allowed = null }) {
+export function askChoices({ plan, agent, agentName, now, chosen = null, changed = false, model = false, fresh = false, small = false, allowed = null }) {
   if (!plan?.native || !plan.methods) return [];
   const a = agent ? plan.agent : null;
   const who = agentName || "The agent";
@@ -388,7 +392,7 @@ export function askChoices({ plan, agent, agentName, now, chosen = null, changed
   const kinds = order.map(kind);
   // The one rule the server answers by where no card asks (lib/card-picks.js): a fold past the instant line is offered,
   // never recommended, and an agent's own way comes before the kind chosen, which is its copy's (Ours).
-  const pick = roomPick({ plan, agent, now, chosen, changed, allowed });
+  const pick = model ? modelPick({ plan, now, allowed }) : fresh ? coldPick({ plan, fresh, small, allowed }) : roomPick({ plan, agent, now, chosen, changed, allowed });
   // A kind the session chose stays first on a cold cache, and still says what it costs.
   for (const r of [...own, ...kinds]) if (r.id === pick) Object.assign(r, { recommended: true, tag: r.tag || "Recommended" });
   return [...own, ...kinds.filter((k) => k.id === pick), ...kinds.filter((k) => k.id !== pick)].filter((r) => !allowed || (allowed.includes(r.id) && !r.disabled));

@@ -540,7 +540,8 @@ export class UsageStore extends EventEmitter {
 
   /**
    * A call's progress, broadcast. `quietMs` is how long ago its output last grew: zero as it grows, the wait since
-   * where the throttle held the word back.
+   * where the throttle held the word back. `tps`: its speed while it was writing, as the live list says it
+   * (`liveTpsWriting`); null before its first byte, or a quarter second of writing.
    * @param {any} rec @param {number} [now]
    */
   sayProgress(rec, now = performance.now()) {
@@ -548,7 +549,7 @@ export class UsageStore extends EventEmitter {
     rec._progressDue = null;
     rec._lastProgress = now;
     if (this.options?.broadcast !== false)
-      this.emit("event", { type: "progress", record: this.publicRecord(rec), quietMs: rec._lastOutput != null ? Math.max(0, Math.round(now - rec._lastOutput)) : 0 });
+      this.emit("event", { type: "progress", record: this.publicRecord(rec), quietMs: rec._lastOutput != null ? Math.max(0, Math.round(now - rec._lastOutput)) : 0, tps: rec.ttftMs != null ? writingRate(rec._writing) : null });
   }
   // In-flight requests as the dashboard shows them. phase: `pending` (sent on, no byte of the reply yet) or
   // `streaming` (the reply is arriving). Times: elapsed, the wait before the first byte, the streaming time. Output so
@@ -1212,10 +1213,9 @@ export function rateNow(samples, now, windowMs = 1000) {
   return Math.round(((last[1] - base[1]) / 4 / (dt / 1000)) * 10) / 10;
 }
 
-// Writing time, counted the way the composer's speed gauge counts it (ui/harness/lib/speed.js: PAUSE_MS, LEAST_MS), so
-// the tray says a call's average as the composer says a reply's: output that grows within WRITE_PAUSE_MS of its last
-// growth was being written — a provider may send its words in bursts (Z.AI's GLM, some two seconds apart); a longer
-// gap, or one an agent's stage says was no writing (its tools running, its question waiting), was a pause, and neither
+// Writing time, one count for the tray and the composer's speed gauge (which hears it on the turn's run:
+// app/live-speed.js): output that grows within WRITE_PAUSE_MS of its last growth was being written — a provider may
+// send its words in bursts (Z.AI's GLM, some two seconds apart); a longer gap, or one an agent's stage says was no writing (its tools running, its question waiting), was a pause, and neither
 // its time nor the output that ends it counts.
 export const WRITE_PAUSE_MS = 4000;
 const WRITE_LEAST_MS = 250;

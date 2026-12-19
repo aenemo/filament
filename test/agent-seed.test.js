@@ -23,6 +23,7 @@ import { CodexBridge } from "../src/adapters/agents/codex/bridge.js";
 import { CursorSdkBridge } from "../src/adapters/agents/cursor-sdk.js";
 import { COMPACTED_WORDS, COMPACTION_HEADER, EARLIER_WORDS } from "../src/adapters/agents/compactions.js";
 import { estimateTokens, estimateBodyTokens } from "../src/core/tokens.js";
+import { switchPick } from "../src/core/card-picks.js";
 import { flattenMessages, withShared } from "../src/core/wire/flatten.js";
 import { NODE } from "./helpers/runtime.js";
 
@@ -781,8 +782,9 @@ describe("through the app: a switch into an agent", () => {
   };
 
   /** A session on the model the chat starts on, its turns' address, and a turn posted as it is. */
-  const session = async () => {
-    const id = String((await json("/api/sessions", { method: "POST", body: { cwd: projDir, model: "m-1", preset: "plain", settings: { context: { compaction: { model: "m-1", mode: "auto" } } } } })).id);
+  /** A chat on m-1; `context` more of its context settings. @param {any} [context] */
+  const session = async (context = {}) => {
+    const id = String((await json("/api/sessions", { method: "POST", body: { cwd: projDir, model: "m-1", preset: "plain", settings: { context: { compaction: { model: "m-1", mode: "auto" }, ...context } } } })).id);
     const turns = `/api/sessions/${encodeURIComponent(id)}/turns`;
     return { turns, post: (/** @type {any} */ body) => shim.api(turns, { method: "POST", body: { stream: false, ...body } }) };
   };
@@ -806,8 +808,11 @@ describe("through the app: a switch into an agent", () => {
     assert.deepEqual(asked, {
       from: { upstream: "agent-loop", name: "m-1", model: "m-1" },
       to: { upstream: "ag", name: "ag", model: "fake-big" },
-      // Folded first where no layer chose a form (the lead's X12 B3).
-      account: false, sameModel: false, resumes: false, compacted: false, suggested: "fold", session: "words", window: 1_000_000, usable: 850_000, own: null,
+      // Whole for a chat within the instant line that fits, else Folded where no layer chose a form (the lead's X12 B3;
+      // the owner's order of 12-19).
+      account: false, sameModel: false, resumes: false, compacted: false, suggested: "plain", session: "words", window: 1_000_000, usable: 850_000, own: null,
+      // Whole within the instant line: the card's first choice (the order the owner approved on 12-19).
+      small: true,
     });
     assert.equal(fold?.instant, true, "one turn of words: within the instant line in the Folded form (B1)");
     assert.equal(body.error, "You switched to ag on fake-big from m-1. It starts a new session of this chat now, and Filament hands it the conversation from its own copy: every turn so far, in the form you choose below. The agent's thinking stays behind, and nothing of the chat is cached on ag yet. m-1 can write a summary of it first, for ag to start from.");
@@ -855,8 +860,9 @@ describe("through the app: a switch into an agent", () => {
   });
 
   // (fails before: yes — HarnessV4_Tasks A7: another account of the same agent was handed the turns as Words, each
-  // turn's calls a counted line, though the same model there holds as much as it did on the account before)
-  test("an account switch on the same model asks too, and carries the turns whole unless the card says less; back on the first account, its session goes on, handed the turns it missed", async () => {
+  // turn's calls a counted line, though the same model there holds as much as it did on the account before. The owner's
+  // of 12-19: an account switch goes by the one order every switch does, whole first where the chat is small)
+  test("an account switch on the same model asks too, as any switch does; back on the first account, its session goes on, handed the turns it missed", async () => {
     const { post } = await session();
     assert.equal((await post({ content: "one" })).status, 200);
     // ag's context holds more than a summary would: its own summary is offered (the owner's of 11-09: none where it would
@@ -866,25 +872,40 @@ describe("through the app: a switch into an agent", () => {
     const body = JSON.parse(await res.text());
     assert.equal(res.status, 409, JSON.stringify(body));
     const q = body.switchQuestion;
-    assert.deepEqual([q.from, q.to.upstream, q.to.model, q.account, q.sameModel, q.resumes, q.suggested, q.session], [{ upstream: "ag", name: "ag", model: "fake-big" }, "ag2", "fake-big", true, true, false, "plain", "words"]);
-    assert.equal(body.error, `You switched accounts: ${q.to.name} takes over from ag, on the same model (fake-big). It starts a new session of this chat now, and Filament hands it the conversation from its own copy: every turn so far, whole unless you choose less below: your words, the agent's, and every tool call with its result. The agent's thinking stays behind, and nothing of the chat is cached on this account yet. ag can write a summary of it first, from its cache while it is still warm, for ${q.to.name} to start from.`);
-    // Send as it is goes with the form the question suggests: Whole.
-    assert.deepEqual(await notesOf(await post({ content: "three", sendAsIs: true })), [`compose: agent: you switched to ${q.to.name} from ag, another account of the same agent, so this turn starts a fresh agent session from Filament's copy of the chat, earlier turns carried as Whole (an account switch on the same model carries them whole)`]);
+    assert.deepEqual([q.from, q.to.upstream, q.to.model, q.account, q.sameModel, q.resumes, q.suggested, q.session, q.small], [{ upstream: "ag", name: "ag", model: "fake-big" }, "ag2", "fake-big", true, true, false, "plain", "words", true]);
+    assert.equal(body.error, `You switched accounts: ${q.to.name} takes over from ag, on the same model (fake-big). It starts a new session of this chat now, and Filament hands it the conversation from its own copy: every turn so far, in the form you choose below. The agent's thinking stays behind, and nothing of the chat is cached on this account yet. ag can write a summary of it first, from its cache while it is still warm, for ${q.to.name} to start from.`);
+    // Send as it is goes with the form the question suggests, as for any switch: Whole, the chat within the instant line.
+    assert.deepEqual(await notesOf(await post({ content: "three", sendAsIs: true })), [`compose: agent: you switched to ${q.to.name} from ag, another account of the same agent, so this turn starts a fresh agent session from Filament's copy of the chat, earlier turns carried as Whole (a switch carries a chat within the instant line whole)`]);
     // Back on the first account: its session of the chat is still up, so it goes on in it, handed what it missed.
     const back = await post({ content: "four", settingsPatch: { model: { name: "ag/fake-big" } } });
     const asked = JSON.parse(await back.text());
     assert.equal(back.status, 409, JSON.stringify(asked));
-    assert.deepEqual([asked.switchQuestion.account, asked.switchQuestion.resumes, asked.switchQuestion.suggested], [true, true, "plain"]);
-    assert.match(asked.error, /^You switched accounts: ag takes over from .+, on the same model \(fake-big\)\. ag still has its own session of this chat from before: it goes on in it now, and Filament hands it the turns it missed from its own copy, whole unless you choose less below/);
+    assert.deepEqual([asked.switchQuestion.account, asked.switchQuestion.resumes, asked.switchQuestion.suggested], [true, true, "fold"]);
+    assert.match(asked.error, /^You switched accounts: ag takes over from .+, on the same model \(fake-big\)\. ag still has its own session of this chat from before: it goes on in it now, and Filament hands it the turns it missed from its own copy, in the form you choose below/);
     const opened = calls().filter((c) => c.method === "session/new").length;
     assert.deepEqual(await notesOf(await post({ content: "four", carry: "words" })), [`compose: agent: you switched to ag from ${q.to.name}, another account of the same agent, and ag's own session of this chat is still up: it goes on in it, handed the turns it missed from Filament's copy as Words (chosen on the switch's card)`]);
     assert.equal(calls().filter((c) => c.method === "session/new").length, opened, "no session opened");
     assert.match(String(prompts().at(-1)), /^Meanwhile, this conversation continued with another assistant[^]*### User\nthree[^]*Latest user message:\n\nfour$/);
   });
 
-  // (fails before: yes — the owner's of 11-08, G7: on an account switch to another model the card recommended Whole, the
-  // agent and its tools being the same, while the server suggested the session's Words and Send as it is carried them)
-  test("an account switch to another model suggests Whole, as its card does, and Send as it is carries it", async () => {
+  // (fails before: yes — the review of 12-19: with a form chosen under Carry earlier turns as, a small chat's card
+  // recommended Whole while Send as it is carried the form chosen)
+  test("a form the chat chose is its form, small or not: the card and Send as it is carry it alike", async () => {
+    const { post } = await session({ carry: "words" });
+    assert.equal((await post({ content: "one" })).status, 200);
+    const res = await post({ content: "two", settingsPatch: { model: { name: "ag/fake-big" } } });
+    const body = JSON.parse(await res.text());
+    assert.equal(res.status, 409, JSON.stringify(body));
+    const q = body.switchQuestion;
+    assert.deepEqual([q.small, q.suggested], [false, "words"]);
+    assert.equal(switchPick(q, { forms: body.forms }), "words", "the card's Recommended");
+    assert.deepEqual((await notesOf(await post({ content: "two", sendAsIs: true }))).map((n) => /carried as (\w+)/.exec(n)?.[1]).filter(Boolean), ["Words"]);
+  });
+
+  // (fails before: yes — the owner's of 11-08, G7: on an account switch to another model the card recommended one form
+  // while the server suggested the session's Words and Send as it is carried them. The owner's of 12-19: one order for
+  // every switch, account switches with it)
+  test("an account switch to another model suggests as any switch does, and Send as it is carries it", async () => {
     const { post } = await session();
     assert.equal((await post({ content: "one", settingsPatch: { model: { name: "ag/fake-big" } }, sendAsIs: true })).status, 200);
     const res = await post({ content: "two", settingsPatch: { model: { name: "ag2/fake-small" } } });
@@ -892,14 +913,14 @@ describe("through the app: a switch into an agent", () => {
     assert.equal(res.status, 409, JSON.stringify(body));
     const q = body.switchQuestion;
     assert.deepEqual([q.account, q.sameModel, q.suggested, q.session], [true, false, "plain", "words"]);
-    assert.match(body.error, /^You switched accounts and models: .+ takes over from ag on fake-big\. It starts a new session of this chat now, and Filament hands it the conversation from its own copy: every turn so far, whole unless you choose less below: your words, the agent's, and every tool call with its result\./);
+    assert.match(body.error, /^You switched accounts and models: .+ takes over from ag on fake-big\. It starts a new session of this chat now, and Filament hands it the conversation from its own copy: every turn so far, in the form you choose below\./);
     // (fails before: yes — the hunt of 11-08: the note gave the session's context.carry as Whole's reason, which says Words)
-    assert.deepEqual((await notesOf(await post({ content: "two", sendAsIs: true }))).map((n) => /carried as (.+)$/.exec(n)?.[1]).filter(Boolean), ["Whole (an account switch on another model carries them whole)"]);
+    assert.deepEqual((await notesOf(await post({ content: "two", sendAsIs: true }))).map((n) => /carried as (.+)$/.exec(n)?.[1]).filter(Boolean), ["Whole (a switch carries a chat within the instant line whole)"]);
   });
 
   // (fails before: yes — the hunt of 11-08: the login that answered last was looked up among those switched on alone, so
   // a move off one switched off since — its plan's limit reached — was asked as another model's, the session's Words)
-  test("an account switch from a login switched off since is an account switch still: Whole suggested, and Send as it is carries it", async () => {
+  test("an account switch from a login switched off since is an account switch still, and Send as it is carries what it suggests", async () => {
     const { post } = await session();
     assert.equal((await post({ content: "one", settingsPatch: { model: { name: "ag/fake-big" } }, sendAsIs: true })).status, 200);
     const cfg = (await (await shim.api("/api/state")).json()).config;

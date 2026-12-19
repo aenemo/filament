@@ -837,6 +837,13 @@ export function contextWidget(ctx, io = {}) {
         ctx.summon?.();
       },
     }, icon(m, "foldVertical"), m("span", { class: "inst-btn-text" }, "Compact now…"));
+    // Reset (the owner's of 12-19): in a coding agent's chat, its next turn starts a fresh session from Filament's copy, by
+    // a handoff's order — a session its re-read skills and files have bloated. Between turns.
+    const resetBtn = m("button", {
+      class: "inst-btn",
+      type: "button",
+      onclick: () => { if (resetBtn.disabled) return; close(); ctx.reset?.(); },
+    }, icon(m, "rotateCcw"), "Reset");
     const stopBtn = m("button", {
       class: "inst-btn",
       type: "button",
@@ -872,8 +879,8 @@ export function contextWidget(ctx, io = {}) {
     // The sheet with the rest (§4.12 step 4): your line, how room is made, what every request carries.
     const howLink = footLink(m, HOW_LINK, "Your line, how room is made and what every request carries — for this chat, its project or every new chat", () => { close(); ctx.openHow?.(); });
     const actionRow = m("div", { class: "inst-actions" });
-    /** How the row offers Stop and compact — in Compact now…'s place, beside it while a turn runs, or not; "" before its
-     *  first paint. @type {"" | "instead" | "beside" | "none"} */
+    /** How the row offers Stop and compact — in Compact now…'s place, beside it while a turn runs, or not — and whether
+     *  Reset with it, a coding agent's chat's; "" before its first paint. */
     let offering = "";
     painter = () => {
       const l = live();
@@ -963,11 +970,14 @@ export function contextWidget(ctx, io = {}) {
       // changes only when that does. A client's session has neither: its client compacts it.
       const offer = stopOffered({ held, line: cl, agent: agent(), running: !!l.streaming, point });
       const how = offer ? "instead" : l.streaming ? "beside" : "none";
-      if (how !== offering) {
-        offering = how;
+      const resets = agent() && !!ctx.reset ? [resetBtn] : [];
+      if (`${how} ${resets.length}` !== offering) {
+        offering = `${how} ${resets.length}`;
         stopBtn.classList.toggle("is-primary", offer);
-        actionRow.replaceChildren(...(client ? [] : how === "instead" ? [stopBtn] : how === "beside" ? [compactBtn, stopBtn] : [compactBtn]), howLink);
+        actionRow.replaceChildren(...(client ? [] : how === "instead" ? [stopBtn] : how === "beside" ? [compactBtn, stopBtn] : [compactBtn, ...resets]), howLink);
       }
+      resetBtn.disabled = !!l.streaming;
+      resetBtn.setAttribute("title", `Start a fresh ${who()} session from Filament's copy of the chat: whole where it is small, else from a summary or the instant fold, the cheapest first — for a session the skills and files it read again have filled`);
       // A coding agent's turn compacts its own context as it works: the card comes once the turn ends.
       const waits = agent() && !!l.streaming && !offer;
       compactBtn.disabled = waits;

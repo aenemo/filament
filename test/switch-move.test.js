@@ -739,7 +739,8 @@ describe("a move to another engine, provider or account while the turn runs", ()
   test("a summary chosen for the move that fails: no second summary is made, and the turn goes on, said in its notes", async () => {
     rmSync(gate, { force: true });
     const { at, id } = await newChat("ag/fake-big");
-    const side = await shim.api(`${at}/settings`, { method: "PATCH", body: { patch: { context: { compaction: { model: "brain-side" } } } } });
+    // A line under the chat's copy, which then does not go whole first (the owner's order of 12-19).
+    const side = await shim.api(`${at}/settings`, { method: "PATCH", body: { patch: { context: { compaction: { model: "brain-side", instantTokens: 2000 } } } } });
     assert.equal(side.status, 200, await side.clone().text());
     writeFileSync(gate, "");
     const first = await shim.api(`${at}/turns`, { method: "POST", body: { content: `one ${"words ".repeat(3000)}`, stream: false } });
@@ -1108,11 +1109,10 @@ describe("a move to another engine, provider or account while the turn runs", ()
       const [moved, on] = await finished(id, 2);
       assert.deepEqual(moved.meta?.moved, { to: "ag/fake-big" }, "nobody named a form");
       assert.deepEqual([on.meta?.by, on.meta?.facts?.upstream], ["switch", "ag"]);
-      // Into another coding agent, no layer having chosen a form, Folded fits its million-token window: it carries that
-      // (the lead's X12 B3; the owner's of 12-15).
-      assert.equal(on.meta?.composed?.form, "fold");
+      // Into another coding agent, a chat within the instant line goes whole (the owner's order of 12-19).
+      assert.equal(on.meta?.composed?.form, "plain");
       const notes = (await shim.record(String(on.requestIds?.at(-1) || "")))?.changes || [];
-      assert.ok(notes.includes("compose: asked: ag's fresh session carries the chat as Folded, as the switch's card recommends"), JSON.stringify(notes));
+      assert.ok(notes.includes("compose: asked: ag's fresh session carries the chat as Whole, as the switch's card recommends"), JSON.stringify(notes));
     } finally {
       await shim.api("/api/config/fields", { method: "PATCH", body: { set: { "experimental.askHandoff": true } } });
     }

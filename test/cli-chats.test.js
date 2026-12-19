@@ -636,7 +636,7 @@ describe("filament chats, against a running Filament", () => {
     assert.deepEqual(JSON.parse((await run(["chats", "detach", other.id, "--json"])).out.join("\n")), { id: other.id, lead: lead.id }, "--json: the route's answer");
 
     const help = (await run(["help", "chats"])).out.join("\n");
-    for (const w of ["chats stop|archive|unarchive|detach|pin|unpin <id>", "--threads", "filament chats detach <id>", "(thread of <its lead's id>)"]) assert.ok(help.includes(w), w);
+    for (const w of ["chats stop|reset|archive|unarchive|detach|pin|unpin <id>", "filament chats reset <id>", "--threads", "filament chats detach <id>", "(thread of <its lead's id>)"]) assert.ok(help.includes(w), w);
   });
 });
 

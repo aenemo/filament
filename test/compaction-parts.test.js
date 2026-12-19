@@ -400,6 +400,18 @@ test("askChoices where what the chat sends ahead changed: the instant fold recom
   assert.deepEqual(changed(over).filter((x) => x.recommended).map((x) => x.id), ["side"], "a fold past the instant line is offered, never recommended");
 });
 
+// (fails before: yes — the owner's of 12-19: a coding agent's cold session went on as it stood; with Start fresh after a
+// cold cache on, room made on Filament's copy starts a fresh one)
+test("askChoices after a break where a coding agent's cold session starts fresh: the instant fold, else the side model, recommended — never its own way; none within the line whole", () => {
+  const plan = { ...COLD_PLAN, agent: { own: "live", self: "live", opens: true, way: "own", warmUntil: 0, held: 120_000 } };
+  /** @param {any} p @param {boolean} [small] */
+  const fresh = (p, small = false) => askChoices({ plan: p, agent: true, agentName: "Claude Code", now: 1000, fresh: true, small }).filter((x) => x.recommended).map((x) => x.id);
+  assert.deepEqual(fresh(plan), ["fold"]);
+  assert.deepEqual(fresh({ ...plan, methods: { ...plan.methods, fold: { ...plan.methods.fold, instant: false } } }), ["side"], "the fold past its line: the side model");
+  assert.deepEqual(fresh(plan, true), [], "within the instant line whole: Send it as it is, which the card recommends");
+  assert.deepEqual(askChoices({ plan, agent: true, agentName: "Claude Code", now: 1000 }).filter((x) => x.recommended).map((x) => x.id), ["way:own"], "the switch off: the ways as before, the agent's own way it chose — behind Send it as it is, which the card recommends");
+});
+
 // (fails before: yes — the owner's rules of 10-31: "offered when the result is 20K or less"; a side model's turns too
 // big for its window fold first, then go in slices only as the last resort)
 // (fails before: yes — the owner's of 11-05: over the instant line the fold could not be chosen at all, "sometimes the

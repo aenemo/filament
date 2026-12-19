@@ -198,6 +198,8 @@ describe("through the app: what a switch made while the turn runs weighs", () =>
       to: { upstream: "ag", name: "ag", model: "fake-big" },
       // Folded first where no layer chose a form (the lead's X12 B3).
       account: false, sameModel: false, resumes: false, compacted: false, suggested: "fold", session: "words", window: 1_000_000, usable: 850_000, own: null,
+      // Three files of some 12,000 tokens: past the instant line, so the window does not go whole first.
+      small: false,
     });
     assert.equal(fold?.instant, true, "folded, a line a call: within the instant line (B1)");
     assert.equal(handoff, null, "the only turn is still answering the person, so there is no earlier turn to summarize");
@@ -231,6 +233,8 @@ describe("through the app: what a switch made while the turn runs weighs", () =>
         to: { upstream: "agent-loop", name: "brain-model", model: "brain-model" },
         account: false, sameModel: false, resumes: false, loop: true, fromAgent: true, answeredBefore: false, compacted: false,
         suggested: "send", session: "words", window: 200000, usable: 170000, own: null,
+        // The copy the loop reads is one short message and the running turn, within the instant line: it goes whole.
+        small: true,
       });
       assert.ok(held > 0 && held < 170000, `the copy as the loop would read it: ${held}`);
       const shown = (await (await shim.api(`${at}/compose?dry=1&form=plain`)).json()).current;

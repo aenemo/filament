@@ -4097,12 +4097,12 @@ describe("a switch Filament answers where Ask before a handoff is off (the owner
     const out = await switched({ ask: true, walled: (name) => (name === "m" ? "its allowance is spent" : null) });
     const asked = await out.s.turn(out.id, { content: "two" }, fakeReq(), new FakeRes()).then(() => null, (/** @type {any} */ e) => e);
     assert.equal(asked?.extra?.switchQuestion?.handoff ?? null, null, "no handoff by a model held out");
-    // (fails before: yes — the lead's X12 B1: the copy fit, and went as it stood, the window whole)
+    // The owner's order of 12-19: a chat within the instant line whole goes as it stands, first.
     const off = await switched();
     const r = await off.s.turn(off.id, { content: "two" }, fakeReq(), new FakeRes());
     assert.equal(off.s.transcript(off.id).turns.length, 2, "the turn ran");
-    assert.deepEqual(r.report.notes.filter((/** @type {string} */ n) => n.startsWith("asked: ")), ["asked: the switch to m2 went from Filament's instant fold, as its card recommends: Settings › Experimental › Ask before a handoff is off"]);
-    assert.deepEqual(archive.getCompactions(off.id).map((/** @type {any} */ c) => c.method), ["fold"], "within the instant line, the fold, with no model call");
+    assert.deepEqual(r.report.notes.filter((/** @type {string} */ n) => n.startsWith("asked: ")), ["asked: the switch to m2 went as the chat stands, as its card recommends: Settings › Experimental › Ask before a handoff is off"]);
+    assert.deepEqual(archive.getCompactions(off.id), [], "within the instant line whole: nothing compacted");
   });
 
   // (fails before: yes — the lead's X12 B1: a switch into a coding agent weighed no fold, and suggested Words whatever
