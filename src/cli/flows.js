@@ -431,9 +431,9 @@ export function limitsOf(rows, now = Date.now()) {
     const policy = row?.priority?.policy;
     if (!policy || seen.has(row.agent)) continue;
     seen.add(row.agent);
-    const { failover, askHandoff } = row.priority;
+    const { askHandoff } = row.priority;
     priorities.push({
-      agent: row.agent, order: policy.order, failover, askHandoff,
+      agent: row.agent, order: policy.order, askHandoff,
       returnToPrimary: !!policy.returnToPrimary, onPaymentDenied: policy.onPaymentDenied || "skip",
       paidBlocked: policy.blockPaid === true || policy.monthlyLimitCents != null,
       monthlyLimitCents: policy.monthlyLimitCents ?? null,

@@ -201,7 +201,7 @@ outside it, is refused), the Prompts page (`agentLoop.systemPrompt`), Rules, Rou
 - **New chat model.** General › **New chats start on** or `filament set model.name <model> --defaults`.
   If unavailable, the app uses the last model and the CLI picks one. Use `model.name` to avoid ambiguity.
   While the desktop app runs, the person picks modes (`…@<mode>`) there.
-- Set `model.accountPriority` and `model.accountRecovery` in the chat’s model picker. See **filament-proxy**.
+- Set `model.fallbackOrder` and `model.accountRecovery` in the chat’s model picker. See **filament-proxy**.
 - **Codex speed.** `filament set model.codexSpeed fast --chat <id>` requests priority from next turn.
   See **filament-coding-agents** for cost, choices and availability.
 - **Reasoning.** `filament set model.effort high --defaults` or the tour's **How hard it thinks**.

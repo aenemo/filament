@@ -718,7 +718,7 @@ export const COMMANDS = [
         const l = limitsOf((await client.get("/agent-accounts")).agents || []);
         if (json(r, l)) return;
         for (const p of l.priorities || []) {
-          r.out(`${p.agent} · ${p.order.join(" → ")} · backups ${p.failover ? "on" : "off"} · ${p.askHandoff ? "ask before handoff" : "automatic handoff when safe"}`);
+          r.out(`${p.agent} · ${p.order.join(" → ")} · ${p.askHandoff ? "ask before handoff" : "automatic handoff when safe"}`);
           if (p.paidBlocked) r.out("Automatic paid use is blocked for this order.");
           for (const a of p.accounts) {
             const paid = a.until ? "approved until " + new Date(a.until).toISOString() : a.billing && a.billing !== "plan" ? "no payment approval" : "";

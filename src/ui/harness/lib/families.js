@@ -279,7 +279,7 @@ const nameAxes = (f) => /** @type {(keyof Tuning)[]} */ (["effort", "speed", "th
 /** A member's word on one axis, its plain value when its id says nothing. @param {Member} m @param {keyof Tuning} a */
 const memberValue = (m, a) => (a === "effort" ? m.effort : a === "speed" ? m.speed || "standard" : a === "thinking" ? m.thinking || "off" : m.window || 0);
 
-/** @typedef {{ name?: string | null, accountPriority?: string | null, effort?: string | null, codexSpeed?: string, fast?: boolean | null, flex?: boolean | null, window?: number | null, thinking?: { budget?: number | null } | null }} ModelSection */
+/** @typedef {{ name?: string | null, fallbackOrder?: boolean | null, effort?: string | null, codexSpeed?: string, fast?: boolean | null, flex?: boolean | null, window?: number | null, thinking?: { budget?: number | null } | null }} ModelSection */
 
 /** Only a model pick can fit a preference to a new offer. A stale offer on the same model must stay visible.
  * @param {Family} f @param {unknown} speed */
@@ -326,10 +326,9 @@ export function planWrite(f, want, o = {}) {
   /** @type {Record<string, any>} */
   const model = {};
   const moved = member.id !== bareName(eff.name);
-  if (moved || (!o.changed && eff.accountPriority)) {
+  if (moved) {
     model.name = member.id;
-    if (moved && !o.changed && fitToStandard(f, eff.codexSpeed)) model.codexSpeed = "standard";
-    if (o.changed && eff.accountPriority) model.accountPriority = eff.accountPriority;
+    if (!o.changed && fitToStandard(f, eff.codexSpeed)) model.codexSpeed = "standard";
   }
   const setting = (/** @type {string} */ axis) => /** @type {any} */ (f)[axis]?.via === "setting";
   const effort = setting("effort") && want.effort && f.effort.levels.includes(want.effort) ? want.effort : null;
@@ -366,8 +365,7 @@ export function planReset(f, o = {}) {
   const running = f.members.find((m) => m.id === bareName(o.eff?.name));
   if (running) for (const a of nameAxes(f)) if (!f.members.some((m) => memberValue(m, a) === want[a])) /** @type {any} */ (want)[a] = memberValue(running, a);
   const member = memberFor(f, want);
-  const keep = o.eff?.accountPriority ? { accountPriority: o.eff.accountPriority } : {};
-  return { name: member.id, patch: member.id !== bareName(o.eff?.name) ? { model: { name: member.id, ...keep } } : null, unset: TUNING_PATHS.filter((p) => own.has(p)) };
+  return { name: member.id, patch: member.id !== bareName(o.eff?.name) ? { model: { name: member.id } } : null, unset: TUNING_PATHS.filter((p) => own.has(p)) };
 }
 
 /**

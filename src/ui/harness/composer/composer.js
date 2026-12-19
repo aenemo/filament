@@ -145,9 +145,9 @@ export function createComposer(host, cb) {
   const model = createModelSelect({
     includeOrchestrators: true,
     accountChoice: () => accountChoice(),
-    automatic: () => !!(currentChat()?.chainId ? effModel()?.accountPriority : currentChat()?.held?.["model.accountPriority"]),
+    automatic: () => !!orderAgent(),
     onPick: (f) => pickFamily(f),
-    onUseDefault: () => { clearHeldAccount(); markModel(); cb.onSettingChange?.("model.name", null); },
+    onUseDefault: () => { markModel(); cb.onSettingChange?.("model.name", null); },
     onPickMeta: (card) => cb.onPickMeta?.(card),
     onClearMeta: () => cb.onClearMeta?.(),
     onOpenWorkers: () => cb.onOpenWorkers?.(),
@@ -323,12 +323,16 @@ export function createComposer(host, cb) {
       }),
     };
   };
-  const clearHeldAccount = () => {
+  /**
+   * The coding agent whose logins in the order the chat walks on its model (core/account-priority.js `orderOf`), where it
+   * uses the order: the server's read for a started chat (`orderAgent`); for one not yet started, which uses it unless
+   * held otherwise (sessions `create`), its model's login among the accounts.
+   */
+  const orderAgent = () => {
     const chat = currentChat();
-    if (chat && !chat.chainId && chat.held) {
-      delete chat.held["model.accountPriority"];
-      delete chat.held["model.accountRecovery"];
-    }
+    if (chat?.chainId) return viewSettings?.orderAgent ?? null;
+    if (chat?.held?.["model.fallbackOrder"] === false) return null;
+    return accounts.find((r) => r.upstream === model.family()?.upstream && r.priority?.policy)?.agent ?? null;
   };
   /** @returns {import("./model.js").AccountChoice | null} */
   const accountChoice = () => {
@@ -338,14 +342,14 @@ export function createComposer(host, cb) {
     const eff = effModel();
     if (session && (!eff || !cb.onSettingsWrite)) return null;
     const name = model.name();
-    const automatic = session ? eff?.accountPriority : chat.held?.["model.accountPriority"];
+    const automatic = orderAgent();
     const recovery = session ? eff?.accountRecovery : chat.held?.["model.accountRecovery"];
     const tune = session ? null : tuningNow()?.tuning;
     const order = () => {
       const upstream = model.family()?.upstream;
       const row = accounts.find((r) => r.upstream === upstream);
       const p = row?.priority;
-      return { route: JSON.stringify([upstream, row?.agent, p?.failover, p?.askHandoff]), policy: JSON.stringify(p?.policy) };
+      return { route: JSON.stringify([upstream, row?.agent, p?.askHandoff]), policy: JSON.stringify(p?.policy) };
     };
     const before = order();
     return {
@@ -361,16 +365,14 @@ export function createComposer(host, cb) {
           return false;
         }
         if (session) {
-          return await cb.onSettingsWrite?.(agent ? { patch: { model: { accountPriority: agent, accountRecovery: resume } } }
-            : { unset: ["model.accountPriority", "model.accountRecovery"] }) !== false;
+          return await cb.onSettingsWrite?.(agent ? { patch: { model: { fallbackOrder: true, accountRecovery: resume } } }
+            : { patch: { model: { fallbackOrder: false } }, unset: ["model.accountRecovery"] }) !== false;
         }
-        clearHeldAccount();
-        if (agent) {
-          chat.held ??= {};
-          chat.model = name;
-          chat.held["model.accountPriority"] = agent;
-          if (resume) chat.held["model.accountRecovery"] = true;
-        }
+        chat.held ??= {};
+        chat.model = name;
+        chat.held["model.fallbackOrder"] = !!agent;
+        if (agent && resume) chat.held["model.accountRecovery"] = true;
+        else delete chat.held["model.accountRecovery"];
         model.set(name);
         cb.onHeldChange?.();
         return true;
@@ -391,10 +393,7 @@ export function createComposer(host, cb) {
   const writeTuning = (f, want, changed) => {
     if (!viewSettings || !cb.onSettingsWrite) {
       if (!viewSettings) {
-        if (!changed) {
-          clearHeldAccount();
-          model.set(model.name());
-        }
+        if (!changed) model.set(model.name());
         if (changed === "effort") pickNewEffort(true, want.effort ?? null);
         const chat = currentChat();
         const previous = chat?.held?.["model.codexSpeed"] ?? chat?.pickedCodexSpeed ?? (chat?.runOn ? "" : cb.newChatCodexSpeed?.());
@@ -1358,7 +1357,7 @@ export function createComposer(host, cb) {
         ta.focus();
       } }, "Wait"));
   const paintAccountStop = () => {
-    const stopped = currentChat()?.accountStop && effModel()?.accountPriority && !shut() && !readOnly;
+    const stopped = currentChat()?.accountStop && effModel()?.fallbackOrder === true && !shut() && !readOnly;
     accountBar.classList.toggle("hidden", !stopped);
     if (!stopped) return;
     const words = "No eligible account. Your draft is here until you send it." + (atts.list().length ? " Files stay in this tab until reload." : "");
@@ -1599,9 +1598,8 @@ export function createComposer(host, cb) {
       paintQueue();
       drain();
     },
-    /** @param {string} v @param {{pin?: boolean}} [options] */
-    setModel(v, { pin = false } = {}) {
-      if (pin) clearHeldAccount();
+    /** @param {string} v */
+    setModel(v) {
       const m = String(v || "");
       // A stored name that carries the suffix (D6): the display splits it, the effort shows the level with its
       // source "from the model name", and any choice writes the split form.

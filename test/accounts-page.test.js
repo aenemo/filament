@@ -620,7 +620,7 @@ const ordered = (until = 0) => rows().slice(0, 2).map((r, i) => ({
   account: { ...r.account, at: T },
   priority: {
     policy: { order: ["claude-code", "claude-code-work"] },
-    failover: false, askHandoff: true,
+    askHandoff: true,
     payment: i ? { billing: "extra", review: until ? null : "current", until: until || null,
       credits: { balance: "37", at: T, source: "balance" },
       extra: { spent: 470, limit: 1000, currency: "USD", at: T, source: "/usage" } } : { billing: "plan" },
@@ -685,7 +685,7 @@ test("a legacy spending setting stays blocked until the person changes it", asyn
 test("account order edits stay local through refresh, keep the previous policy and never approve payment", async () => {
   const list = ordered();
   const { body, dialogs, calls, writes, page } = open({ rows: list });
-  assert.match(textOf(body), /Backups off/);
+  assert.doesNotMatch(textOf(body), /Backups/, "the order itself is the consent: Backups governs a route's own backups alone");
   assert.match(textOf(body), /Ask before a handoff/);
   buttonsOf(body).find((b) => textOf(b) === "Edit order")?.dispatch("click");
   const d = dialogs[0];

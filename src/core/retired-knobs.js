@@ -27,6 +27,8 @@ export const RETIRED_KNOBS = Object.freeze({
   // folded out".
   "context.compaction.keepWhole": Object.freeze({ was: 1, why: "Instant fold folds every finished turn, the newest too, and keeps none whole" }),
   "context.compaction.follow": Object.freeze({ was: true, why: "Filament no longer calls a model in the background to summarize its copy of a coding agent's chat" }),
+  // The owner's of 12-19: one Fallback order for every chat, in place of each coding agent's own account order.
+  "model.accountPriority": Object.freeze({ was: null, why: "A chat's Automatic is the Fallback order now: `model.fallbackOrder` true uses it" }),
 });
 
 /** The retired setting a path is, or is part of (`subagents.byTeam.builders.workers`), or null. @param {string} path */

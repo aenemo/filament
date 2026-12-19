@@ -91,7 +91,7 @@ describe("the / panel and the box's picker", () => {
     } : null });
     const rows = /** @type {any} */ (["work", "home"].map((upstream) => ({
       upstream, agent: "codex", label: upstream === "home" ? "Personal" : "Work",
-      priority: { policy: { order: ["work", "home"] }, failover: true },
+      priority: { policy: { order: ["work", "home"] } },
     })));
     picker.setModels([{ id: "codex/gpt-test", upstream: "home" }]);
     picker.set("codex/gpt-test");
@@ -132,7 +132,7 @@ describe("the / panel and the box's picker", () => {
       session: "s1", model: "claude/opus", automatic: "claude-code", save: async () => assert.fail("changed chat settings"),
     }) });
     picker.setAccounts(/** @type {any} */ ([["codex", "Codex"], ["claude-code", "Claude"]].map(([agent, label]) => ({
-      agent, agentName: label, upstream: agent, label, priority: { policy: { order: [agent] }, failover: true },
+      agent, agentName: label, upstream: agent, label, priority: { policy: { order: [agent] } },
     }))));
     picker.setModels([{ id: "claude/opus", upstream: "claude-code" }]);
     picker.set("claude/opus");
@@ -159,7 +159,7 @@ describe("the / panel and the box's picker", () => {
     const policy = { order: ["work", "home"] };
     picker.setAccounts(/** @type {any} */ (["home", "work"].map((upstream) => ({
       upstream, agent: "codex", agentName: "Codex", label: upstream === "home" ? "Personal" : "Work",
-      priority: { policy, failover: true, askHandoff: true },
+      priority: { policy, askHandoff: true },
     }))));
     picker.setModels([{ id: "codex/gpt-test", upstream: "home" }]);
     picker.set("codex/gpt-test");

@@ -190,6 +190,8 @@ describe("replay-compare — end to end", () => {
     assert.equal(fork.turns.length, 3); assert.equal(fork.kind, "fork");
     const settingsOf = async (/** @type {string} */ sid) => (await shim.api(`/api/sessions/${encodeURIComponent(sid)}/settings`)).json();
     assert.equal((await settingsOf(started.forkId)).flat["memory.enabled"], false);
+    assert.equal((await settingsOf(started.forkId)).flat["model.fallbackOrder"], false, "the copy replays on its model alone, never the Fallback order");
+    assert.equal((await settingsOf(id)).flat["model.fallbackOrder"], true, "its chat, made at the door, uses it");
     assert.equal(fork.meta?.replayOf?.from, id); assert.equal(fork.meta?.replayOf?.under, "memory.enabled false");
     const src = await (await shim.api(`/api/sessions/${encodeURIComponent(id)}/transcript`)).json();
     assert.equal(src.turns.length, 3); assert.equal((await settingsOf(id)).flat["memory.enabled"], true);
@@ -209,6 +211,7 @@ describe("replay-compare — end to end", () => {
     const fork = await (await shim.api(`/api/sessions/${encodeURIComponent(started.forkId)}/transcript`)).json();
     assert.equal(fork.turns.length, 1, "the copy holds the one replayed turn"); const own = await (await shim.api(`/api/sessions/${encodeURIComponent(started.forkId)}/settings`)).json();
     assert.equal(own.flat["context.results"], "status", "the copy carries the settings it replays under"); assert.equal(own.sources["context.results"], "session"); assert.equal(fork.kind, "fork");
+    assert.equal(own.flat["model.fallbackOrder"], false, "a fresh copy replays on its model alone too");
     const bad = await shim.api(`/api/sessions/${encodeURIComponent(id)}/replay-compare`, { method: "POST", body: { settings: { context: { results: "no-such-form" } }, turns: 1 } });
     assert.equal(bad.status, 400, "a value no chat may hold");
     const none = await shim.api(`/api/sessions/nope/replay-compare`, { method: "POST", body: { turns: 1 } });

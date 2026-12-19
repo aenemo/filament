@@ -146,7 +146,6 @@ describe("what starts a program is a press, on one Filament", () => {
     const hook = { hooks: [{ on: "turn-end", command: "node -e 0" }] };
     /** @type {[string, string, any][]} */
     const rows = [
-      [`${S(id)}/settings`, "PATCH", { patch: { "model.accountPriority": "codex" } }],
       [`${S(id)}/settings`, "PATCH", { patch: { model: { accountRecovery: true } } }],
       [`${S(id)}/settings`, "PATCH", { patch: hook }],
       [`${S(id)}/settings`, "PATCH", hook],
@@ -171,7 +170,8 @@ describe("what starts a program is a press, on one Filament", () => {
     const now = await flat(id);
     assert.deepEqual([now.hooks, now["loop.verify.afterEdits"] ?? null, now["plugins.mcp"], now["plugins.on"], now["lsp.servers"]], [[], null, [], [], []], "the chat starts nothing it did not");
     assert.deepEqual((await call("/api/defaults/settings")).json.flat?.hooks ?? [], [], "nor your defaults");
-    // One emptied, taken back or switched off, a pick, and a write that names no such knob: no key.
+    // One emptied, taken back or switched off, a pick, a write that names no such knob, and the chat on the Fallback order —
+    // itself the person's consent to its rows (the owner's of 12-19): no key.
     for (const change of [
       { patch: { hooks: [] } },
       { unset: ["hooks", "plugins.mcp"] },
@@ -180,6 +180,7 @@ describe("what starts a program is a press, on one Filament", () => {
       { patch: { "plugins.on": [{ id: "tool@market", enabled: false }] } },
       { patch: { "lsp.servers": [{ name: "typescript", enabled: false }] } },
       { patch: { "model.effort": "high" } },
+      { patch: { "model.fallbackOrder": true } },
     ]) {
       const r = await call(`${S(id)}/settings`, { method: "PATCH", body: change });
       assert.equal(r.status, 200, `${JSON.stringify(change)}: ${r.text}`);

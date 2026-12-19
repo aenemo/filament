@@ -1,10 +1,11 @@
 // @ts-check
-// Automatic payment approval belongs to this host process. Neither an account
+// Automatic payment approval belongs to this host process. Neither the Fallback
 // order nor a settings import can grant it. A restart requires a new decision.
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { accountStyle, agentKey } from "../core/catalogues.js";
-import { automaticBilling, billingCurrent, currentReading, paidUseBlock } from "../core/account-priority.js";
+import { automaticBilling, billingCurrent, currentReading } from "../core/account-priority.js";
+import { inFallbackOrder, paidUseBlock } from "../core/fallback-order.js";
 import { findUpstream } from "../core/routing.js";
 import { isAgentUpstream } from "../core/schema.js";
 
@@ -18,13 +19,13 @@ export function createAccountPayments({ config, accounts, now = Date.now }) {
   function read(id) {
     const cfg = config.get();
     const up = findUpstream(cfg, id);
-    const order = isAgentUpstream(up) && accountStyle(up) ? cfg.sessions?.accountPriorities?.[agentKey(up)] : null;
+    const listed = isAgentUpstream(up) && accountStyle(up) && inFallbackOrder(cfg, id);
     const account = accounts.view(id);
     const billing = automaticBilling(account);
     const t = now();
-    const reason = !Array.isArray(order?.order) || !order.order.includes(id) ? "Outside the approved order."
+    const reason = !listed ? "Outside your Fallback order."
       : billing !== "metered" && billing !== "extra" ? "No automatic payment is available for this account."
-      : paidUseBlock(order);
+      : paidUseBlock(cfg, id);
     const changed = (entry) => reason || entry.billing !== billing || !isDeepStrictEqual(entry.up, up) ||
       !isDeepStrictEqual(entry.identity, account?.identity);
     const grant = grants.get(id);

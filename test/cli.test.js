@@ -1189,7 +1189,7 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
     const writes = /** @type {any[]} */ ([]);
     const f = await fakeFilament({
       "GET /agent-accounts": () => ({ agents: ["home", "office", "retired"].map((upstream) => ({
-        agent: "codex", upstream, off: upstream !== "home", priority: { policy, failover: false, askHandoff: true, payment: { review: "private-handle" } },
+        agent: "codex", upstream, off: upstream !== "home", priority: { policy, askHandoff: true, payment: { review: "private-handle" } },
       })) }),
       "PUT /account-priorities/codex": (body) => {
         writes.push(body);
@@ -1285,7 +1285,7 @@ describe("the review of 9fc83b83a, against a Filament that answers as told", () 
 
   test("agents limits and preview show the route, including payment status, without exposing the approval handle", async () => {
     const policy = { order: ["home", "office"], returnToPrimary: true, onPaymentDenied: "stop" };
-    const priority = { policy, failover: true, askHandoff: true };
+    const priority = { policy, askHandoff: true };
     const calls = /** @type {any[]} */ ([]);
     const until = Date.now() - 120000;
     const f = await fakeFilament({

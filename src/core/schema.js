@@ -1803,11 +1803,41 @@ export const CONFIG_SCHEMA = group("Filament configuration.", {
         "Your defaults for sessions.",
         "What a session takes where it has not chosen its own, in the session settings' own words (`{ context: { compaction: { thresholdPercent: 70 } } }`): the harness's Settings › Context writes it. It lies over the dashboard's rules where both name a setting, and under a session's own choice. It never carries one session's own state (its model). Outside clients' requests keep following the rules.",
       ),
-      accountPriorities: p(
-        "map",
-        {},
-        "Approved account order for each coding agent on this machine.",
-        "List connection IDs in order of preference, for example `{\"codex\":{\"order\":[\"codex\",\"codex-work\"]}}`. Renaming an account keeps its place. Adding a connection leaves it out until you include it. A saved order alone never changes a chat's selection or routes. Set `returnToPrimary` to true to return at a turn boundary after a fresh plan reading confirms room. Otherwise the chat stays on its current eligible account. Automatic API billing and plans with extra spending require separate time-limited approval on this host. Restarting clears approval. Only one automatic paid turn can use a connection at a time. Set `onPaymentDenied` to `skip` (default) or `stop`. Set `blockPaid` to true to block all automatic paid use for this order. False permits a separate request for approval. Agents cannot guarantee a spending cap. A legacy `monthlyLimitCents` value, including zero, keeps paid use blocked until explicitly replaced by `blockPaid`.",
+      fallbackOrder: group(
+        "Your Fallback order: where a chat goes on when the account or model it runs on has no room. One order for every chat that uses it on this machine; a chat can instead run on one row alone.",
+        {
+          rows: p(
+            "list",
+            [],
+            "The order's rows, the first tried first.",
+            "Each row names a connection (`upstream`) and either `model: null` — on a coding agent's own login, the chat's own model goes on there, in place — or the model it goes on with, as the model picker names it, with its `effort` if you choose one, for example `[{\"upstream\":\"claude-code-work\",\"model\":null},{\"upstream\":\"codex\",\"model\":\"codex/gpt-6.3\",\"effort\":\"high\"}]`. A row on another model hands the chat over by the handoff order: whole when it is small, else a summary from the warm cache, else the fold. Adding a row is your consent to use it; Settings › Backups governs only a route's own backup providers. A connection removed leaves the order with it. A row whose model no longer leads to its connection is passed over, said why.",
+          ),
+          then: p(
+            "enum",
+            "next",
+            "What a chat does when the row it runs on has no room.",
+            "`next` goes on with the next row that has room, said in one line in the chat. `ask` stops and asks first, on the card over the box. A turn nobody attends never asks: it waits for room, or for you.",
+            { options: ["next", "ask"] },
+          ),
+          goBack: p(
+            "boolean",
+            true,
+            "Go back to your pick when it has room again.",
+            "At the start of a chat's next turn, once a fresh reading says your pick has room again — a plan renewed after the chat moved, a provider's hold lifted by its own time —, the chat goes back to it, by the switch-back rule: its own session where what it missed is within the instant line, else a fresh session by the handoff order. Off: the chat stays on the row that has room.",
+          ),
+          goOn: p(
+            "boolean",
+            false,
+            "Go on in a new turn when a plan limit cuts a turn short.",
+            "Where a confirmed plan limit cuts a coding agent's turn short and another login of the same model has room, Filament goes on with the work there in a new turn, once the work done so far is checked against the files. Onto another model the card over the box asks instead.",
+          ),
+          paid: p(
+            "map",
+            {},
+            "Paid use of each paid connection in the order.",
+            "By connection: `skip` passes over it; `ask` (the default) asks before a paid turn on it, where you can allow paid turns there for up to an hour. Allowing is this computer's and this run's alone: a restart clears it. Only one automatic paid turn uses a connection at a time. A turn nobody attends never asks: it uses a paid row only while you have allowed it.",
+          ),
+        },
       ),
       resumeAfterRestart: p(
         "boolean",

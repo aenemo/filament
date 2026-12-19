@@ -20,7 +20,7 @@ import {
 import { credentialsAsText, flagOf, holdsCredential, keepUnreadable, keptAt, keptSlots, loadKey, oddCredentials, sealConfig, openConfig, secretSlots, shownCredential, stillUnreadable } from "./secrets.js";
 import { BILLINGS } from "../../core/pricing.js";
 import { KNOWN_AGENTS, RETIRED_SEEDS, agentHomeVar, agentKey, agentRoute, agentTitle, agentUpstream } from "../../core/catalogues.js";
-import { accountPriorityErrors } from "../../core/account-priority.js";
+import { fallbackOrderErrors, fallbackOrderFrom } from "../../core/fallback-order.js";
 import { withoutUpstreams } from "../../core/routing.js";
 import { dataFileRefusal } from "../../core/data-file.js";
 import { LAN_PORT_MAX, lanPortOf } from "../lan-tls.js";
@@ -129,6 +129,9 @@ export function normalizeConfig(raw) {
     if (cfg.agentLoop.subagents.workspace === "auto") cfg.agentLoop.subagents.workspace = "folder";
     cfg.agentLoop.subagents.worktree = true;
   }
+  // Each coding agent's own account order (before 12-19) is carried into the one Fallback order, where none is saved.
+  const order = raw?.sessions?.fallbackOrder === undefined && fallbackOrderFrom(raw?.sessions?.accountPriorities);
+  if (order) cfg.sessions.fallbackOrder = order;
   cfg.version = CONFIG_VERSION;
   const upstreamDefaults = defaultsOf(UPSTREAM);
   cfg.upstreams = (raw?.upstreams || []).map((u) => ({
@@ -355,7 +358,7 @@ export function validateConfig(cfg) {
       }
     }
   }
-  errors.push(...accountPriorityErrors(cfg));
+  errors.push(...fallbackOrderErrors(cfg));
   for (const [i, r] of (cfg.routes || []).entries()) {
     const at = `routes[${i}]`;
     if (!r.match) errors.push(`${at}.match is required`);
@@ -498,7 +501,7 @@ export function loadConfig(dataDir, { agents = [] } = {}) {
   const asText = credentialsAsText(opened.config);
   const read = normalizeConfig(asText);
   const config = withCurrentNames(withoutRetiredAgents(read));
-  let mustSave = config !== read || asText !== opened.config;
+  let mustSave = config !== read || asText !== opened.config || raw?.sessions?.accountPriorities !== undefined;
   // Cursor's SDK went behind Settings › Experimental's switch on 11-10, off by default: a config whose person runs an
   // account on it and never set the switch — one from before it — reads as on, or the account goes from the pickers on
   // upgrade with no word (the re-read of 11-11). Here alone, and it asks for no save: the file holds the switch once

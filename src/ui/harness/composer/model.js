@@ -684,8 +684,8 @@ export function createModelSelect(cb = {}) {
         return;
       }
       const { account, choice, group, priority } = context;
-      const { policy, failover, askHandoff } = priority;
-      const key = JSON.stringify([choice, account.agent, policy, failover, askHandoff, group.map((r) => {
+      const { policy, askHandoff } = priority;
+      const key = JSON.stringify([choice, account.agent, policy, askHandoff, group.map((r) => {
         const pay = r.priority?.payment;
         return [r.upstream, r.label, accountState(r), whoOf(r), pay?.billing, pay?.busy, pay?.until, pay?.reason,
           r.account?.windows?.map((w) => [w.id, w.state, w.usedPercent])];

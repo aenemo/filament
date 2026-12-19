@@ -362,9 +362,9 @@ describe("the picker names a coding agent's models in its own words (HarnessV3-A
     const eff = { name: "cx/old", codexSpeed: "fast" };
     assert.deepEqual(planWrite(f, t, { eff }).patch, { model: { name: "cx/new", codexSpeed: "standard" } });
     assert.equal(planWrite(f, t, { eff: { ...eff, name: f.id } }).patch, null);
-    const automatic = { ...eff, name: f.id, accountPriority: "codex" };
-    assert.deepEqual(planWrite(f, t, { eff: automatic }).patch, { model: { name: f.id } }, "explicitly picking even the same model ends automatic selection");
-    assert.equal(planWrite(f, t, { eff: automatic, changed: "effort" }).patch, null);
+    const ordered = { ...eff, name: f.id, fallbackOrder: true };
+    assert.equal(planWrite(f, t, { eff: ordered }).patch, null, "the same model picked again writes nothing: the chat keeps the Fallback order");
+    assert.equal(planWrite(f, t, { eff: ordered, changed: "effort" }).patch, null);
     assert.deepEqual(planWrite({ ...f, codexSpeed: { ...f.codexSpeed, supported: false } }, t, { eff }).patch, { model: { name: "cx/new" } });
   });
 

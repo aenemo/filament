@@ -629,9 +629,9 @@ describe("an outside client's requests take no lock; a harness turn holds its ch
 
 // (fails before: yes — `sessions.busyWaitSeconds` and `sessions.turnLeaseMinutes` were the turn gate's settings)
 test("the sessions settings hold no busy wait and no lease; an old config naming them loads as the defaults", () => {
-  assert.deepEqual(Object.keys(CONFIG_SCHEMA.sessions).filter((k) => k !== "_doc").sort(), ["accountPriorities", "commitTrailer", "defaults", "idleWakeMinutes", "resumeAfterRestart"]);
+  assert.deepEqual(Object.keys(CONFIG_SCHEMA.sessions).filter((k) => k !== "_doc").sort(), ["commitTrailer", "defaults", "fallbackOrder", "idleWakeMinutes", "resumeAfterRestart"]);
   const cfg = normalizeConfig({ sessions: { busyWaitSeconds: 9, turnLeaseMinutes: 2, resumeAfterRestart: false } });
-  assert.deepEqual(cfg.sessions, { accountPriorities: {}, defaults: {}, idleWakeMinutes: 5, resumeAfterRestart: false, commitTrailer: true }, "the old keys are dropped, the rest kept");
+  assert.deepEqual(cfg.sessions, { fallbackOrder: { rows: [], then: "next", goBack: true, goOn: false, paid: {} }, defaults: {}, idleWakeMinutes: 5, resumeAfterRestart: false, commitTrailer: true }, "the old keys are dropped, the rest kept");
 });
 
 describe("turnIntent: one answer for prepare and alignHistory (D12)", () => {

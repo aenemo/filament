@@ -301,8 +301,6 @@ export function accountOrderDialog(group, io = {}) {
   const link = (/** @type {string} */ section, /** @type {string} */ text) =>
     m("a", { href: routeFor("settings", { section }), onclick: () => d.close() }, text);
   const prerequisites = m("div", { class: "acl-requirements" },
-    m("div", {}, m("span", {}, priority.failover ? "Backups on for this machine" : "Backups off. Only the model’s own account can run."),
-      link("providers", "Backups")),
     m("div", {}, m("span", {}, priority.askHandoff ? "Ask before sharing chat history" : "A switch can share chat history without asking."),
       link("experimental", "Handoff settings")));
   editor.append(m("legend", {}, "Account order"),

@@ -368,10 +368,11 @@ describe("Orchestrator model picker, chip, and mid-chat helpers", () => {
     assert.deepEqual(clearChange({ effective: { model: { name: "m", effort: "high" } }, sources: { "model.name": "session", "model.effort": "orchestrator" } }), { patch: { model: { effort: "high" } }, unset: ["model.meta"] }, "a pinned model with the orchestrator's effort keeps that effort");
     assert.deepEqual(clearChange({ effective: { model: { name: "m", effort: "low" } }, sources: { "model.name": "session", "model.effort": "session" } }), { unset: ["model.meta"] });
     assert.deepEqual(orchestratorPins(null), {});
-    const automatic = { effective: { model: { name: "m", accountPriority: "codex" } }, sources: { "model.name": "orchestrator" } };
-    assert.deepEqual(clearChange(automatic).patch?.model, { name: "m", accountPriority: "codex" });
-    assert.deepEqual(pickChange({ tag: "read" }, automatic).patch.model, { meta: "read", name: "m", accountPriority: "codex" });
-    assert.deepEqual(pickChange({ tag: "build", models: ["other"] }, automatic), { patch: { model: { meta: "build" } }, unset: ["model.name"] });
+    // A model pinned keeps the chat's Fallback order: no write names it.
+    const ordered = { effective: { model: { name: "m", fallbackOrder: true } }, sources: { "model.name": "orchestrator" } };
+    assert.deepEqual(clearChange(ordered).patch?.model, { name: "m" });
+    assert.deepEqual(pickChange({ tag: "read" }, ordered).patch.model, { meta: "read", name: "m" });
+    assert.deepEqual(pickChange({ tag: "build", models: ["other"] }, ordered), { patch: { model: { meta: "build" } }, unset: ["model.name"] });
   });
 
   test("Run on refuses a held orchestrator in words, never starting a standard agent there", () => {

@@ -7,6 +7,7 @@ import { mergeRules, parseModelSuffix } from "./shaping.js";
 import { DEFAULT_OUTPUT_TOKENS, fittedMaxTokens } from "./tokens.js";
 import { thinksUnasked } from "./model-traits.js";
 import { autoHourCacheAt, autoMaxTokensFieldAt, autoWireApiAt } from "./providers.js";
+import { orderWithout } from "./fallback-order.js";
 
 /**
  * Whether an upstream is off: by its own switch, or as Cursor's SDK while Settings › Experimental's switch for it is
@@ -195,19 +196,14 @@ export function turnOnAgentRoute(routes, upstreamId, prefix, route) {
 }
 
 /**
- * The configuration without some upstreams (HarnessV3-ACP AC3-7, AC3-8): they go, and with them the routes to them and
- * the fallbacks that name them. A copy; `cfg` is left as it is.
+ * The configuration without some upstreams (HarnessV3-ACP AC3-7, AC3-8): they go, and with them the routes to them, the
+ * fallbacks that name them and their rows in the Fallback order. A copy; `cfg` is left as it is.
  * @param {any} cfg @param {ReadonlySet<string>} ids
  */
 export function withoutUpstreams(cfg, ids) {
   const next = structuredClone(cfg);
   next.upstreams = (next.upstreams || []).filter((/** @type {any} */ u) => !ids.has(u.id));
-  const priorities = next.sessions?.accountPriorities;
-  for (const [agent, policy] of Object.entries(priorities || {})) {
-    if (!Array.isArray(policy?.order)) continue;
-    policy.order = policy.order.filter((id) => !ids.has(id));
-    if (!policy.order.length) delete priorities[agent];
-  }
+  if (next.sessions?.fallbackOrder) next.sessions.fallbackOrder = orderWithout(next.sessions.fallbackOrder, ids);
   next.routes = (next.routes || [])
     .filter((/** @type {any} */ rt) => !ids.has(rt.upstream))
     .map((/** @type {any} */ rt) =>

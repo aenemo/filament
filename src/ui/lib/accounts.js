@@ -78,7 +78,7 @@
  * kept; nothing runs on it, and no other place offers it. `keyModels`: on an account that runs on an Anthropic API key,
  * the models the key offers beyond its agent's own list, and why they could not be asked for.
  * @typedef {{ upstream: string, name: string, type: string, agent: string, agentName: string, here: boolean, off?: boolean,
- *   priority?: { policy: AccountOrder | null, failover: boolean, askHandoff: boolean, payment: PaymentView },
+ *   priority?: { policy: AccountOrder | null, askHandoff: boolean, payment: PaymentView },
  *   keyModels?: { names: string[], note: string | null },
  *   says: boolean | null, login: string | null, account: AccountView | null, label: string, added: boolean,
  *   home: string | null, style: "folder" | "key" | null, oneAccount: string | null, ways: Way[], signsOut: boolean,

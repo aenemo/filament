@@ -8,6 +8,8 @@ import { isDeepStrictEqual } from "node:util";
 import { billingForModel, isWorkerSpeed, workerSpeed, outputCeiling, findRoute, findUpstream, renderUpstreamModel, priceCardFor, upstreamSupports, oneMToAdd, thinkingOnWire } from "../../core/routing.js";
 import { agentFollowsInTurn, agentFollowsNoneWhy, agentHoldsLineInTurn, agentKey, agentTitle, agentToolsAnew } from "../../core/catalogues.js";
 import { isAgentUpstream } from "../../core/schema.js";
+import { orderFor, orderOf } from "../../core/account-priority.js";
+import { goesOnAfterCut } from "../../core/fallback-order.js";
 import { nameIn, CARRY_WORDS } from "../../core/context-words.js";
 import { agentTurnModel, codingAgentOf, agentModeOf, agentSessionOf, harnessRunsLoop, upstreamsOffProblem } from "../engine.js";
 import { CACHE_COLD_HEADER, COMPACTION_HEADER, EARLIER_TRY_HEADER, LINE_HEADER, SEEN_HEADER, STANDS_ON_HEADER, marksSure, standsOn, standsOnHeader } from "../../adapters/agents/compactions.js";
@@ -1274,18 +1276,19 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const name = chain ? String(eff.model?.name || chain.model || "").trim() : model;
     if (!name || parseAgentModel(name)) throw refusal(400, "Pick a local coding agent for automatic accounts.");
     if (model && model !== name) throw refusal(409, "The chat’s model changed. Preview the new choice.");
-    const active = settings?.layers.session?.model?.accountPriority === automatic;
+    const ordered = orderOf(cfg, name);
+    const active = !!chain && orderFor(cfg, settings.layers.session, name)?.agent === automatic;
     const all = chain ? archive().turnBodies(chain.id) : [];
     const turns = modelTurnsOf(all, bootAt);
     const origin = accountOrigin(chain, turns);
     const choice = await accountRoute({
-      automatic, model: name, wire: chain ? turnModelName(cfg, eff, name) : name,
+      automatic, model: name, wire: chain ? turnModelName(cfg, eff, name) : name, order: ordered && ordered.agent === automatic ? ordered.order : undefined,
       effort: chain ? eff.model?.effort : effort, codexSpeed: chain ? eff.model?.codexSpeed : codexSpeed,
       previous: previousAccount(origin, automatic, name),
       current: () => {
         if (!chain) return true;
         const current = settingsBase(chainOf(chain.id)).resolved;
-        return current.hash === settings.hash && current.layers.session?.model?.accountPriority === settings.layers.session?.model?.accountPriority;
+        return current.hash === settings.hash && current.layers.session?.model?.fallbackOrder === settings.layers.session?.model?.fallbackOrder;
       },
     });
     const canCarry = (upstream, destination, backup) => {
@@ -2781,6 +2784,9 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       // Started read-only in a folder it shares (a read-only orchestrator's thread or flow box, `meta.readOnlyMeta`):
       // it changes no file whatever its orchestrator or mode, as turn.js and subagents.js hold it.
       readOnlyPinned: !!chain.meta?.readOnlyMeta,
+      // The coding agent whose logins its turns walk on the Fallback order (account-priority.js `orderOf`), as the turn
+      // reads it from the model's route: null where it runs on its route alone.
+      orderAgent: orderFor(config.get(), resolved.layers.session, modelNameOf(resolved.effective, chain.model))?.agent ?? null,
     };
   }
 
@@ -2789,9 +2795,9 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
   function codexSpeedOf(chain, { effective: eff, layers }) {
     const name = modelNameOf(eff, chain.model);
     const { facts, accountChoice } = archive().lastReplyReceipts(chain.id) || {};
-    const automatic = layers.session?.model?.accountPriority;
-    const chosen = automatic && accountChoice?.agent === automatic && accountChoice.model === name ? accountChoice : null;
     const cfg = config.get();
+    const automatic = orderFor(cfg, layers.session, name)?.agent;
+    const chosen = automatic && accountChoice?.agent === automatic && accountChoice.model === name ? accountChoice : null;
     const destination = chosen?.destination ? modelCapsFor(cfg, chosen.destination) : null;
     const caps = destination && destination.upstream === chosen.upstream
       ? destination : modelCapsFor(cfg, parseAgentModel(name)?.model || name);
@@ -3365,7 +3371,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     // `usage`, `derived` and `price` ride along (Step 6 §2.2): a write can move the derivations (and, with the model,
     // the price card), and the harness view's loader (`viewSettingsOf`) expects this answer to carry the same fields
     // a full read does — a field left out here reads as null on the page after every write.
-    return { hash: s.hash, native: s.native, effective: s.effective, flat: s.flat, sources: s.sources, layers: s.layers, window: s.window, engine: s.engine, usage: s.usage, derived: s.derived, price: s.price, cache: s.cache, rulesInForce: s.rulesInForce, readOnlyPinned: s.readOnlyPinned };
+    return { hash: s.hash, native: s.native, effective: s.effective, flat: s.flat, sources: s.sources, layers: s.layers, window: s.window, engine: s.engine, usage: s.usage, derived: s.derived, price: s.price, cache: s.cache, rulesInForce: s.rulesInForce, readOnlyPinned: s.readOnlyPinned, orderAgent: s.orderAgent };
   }
 
   /**
@@ -3502,7 +3508,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
   /**
    * A new session: the folder validated, its project row ensured (D3), the chain created with the harness as client
    * and the given session layer (plus `model.name`).
-   * @param {{ cwd: string, model?: string | null, title?: string | null, autoTitle?: boolean, settings?: any, kind?: string, preset?: string | null, parentId?: string | null, from?: { space: string } | null, thread?: string | null, agents?: boolean, ownCopy?: string, projectName?: string, source?: string | null, worktreeSet?: import('../../adapters/git/worktree-set.js').WorktreeSet | null }} args
+   * @param {{ cwd: string, model?: string | null, title?: string | null, autoTitle?: boolean, settings?: any, kind?: string, preset?: string | null, parentId?: string | null, from?: { space: string } | null, thread?: string | null, agents?: boolean, ownCopy?: string, projectName?: string, source?: string | null, worktreeSet?: import('../../adapters/git/worktree-set.js').WorktreeSet | null, order?: boolean }} args
    *   `preset`: none, as `draftOf` reads it. `autoTitle` (no `title`): named by the first line of its first message
    *   that reaches the model, never by a command Filament answers (backlog 18) — the archive writes it when that turn
    *   begins.
@@ -3516,8 +3522,11 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    *   its number folder; a project there already keeps its name. `source`: the chat it is made from where no link names
    *   it (a replay's fresh copy). One made from the person's chat in the copy Run on placed for it works in that copy
    *   too, where its folder lies in it (`adoptCopy`).
+   *   `order`: the chat uses the Fallback order (`model.fallbackOrder`, the owner's of 12-19: one order for every chat,
+   *   itself the consent to use its rows) where its settings do not say: one made from a chat takes that chat's choice;
+   *   another machine's agents' chat never runs on this machine's order. False: its settings alone say.
    */
-  function create({ cwd, model = null, title = null, autoTitle = false, settings = null, kind = "interactive", preset, parentId = null, from = null, thread = null, agents = false, ownCopy = "", projectName = "", source = null, worktreeSet = null }) {
+  function create({ cwd, model = null, title = null, autoTitle = false, settings = null, kind = "interactive", preset, parentId = null, from = null, thread = null, agents = false, ownCopy = "", projectName = "", source = null, worktreeSet = null, order = true }) {
     const a = archive();
     if (kind !== "interactive" && kind !== "fork") throw refusal(400, `kind must be interactive or fork, not "${kind}"`);
     if (thread != null && (kind !== "interactive" || !a.hasChain(String(thread)))) throw refusal(400, "a thread is an interactive chat started from one that is there");
@@ -3531,6 +3540,10 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const keeps = typeof device === "string" && theirs?.leadKeeps && typeof theirs.leadKeeps === "object" ? { leadKeeps: theirs.leadKeeps } : {};
     // Made from the person's chat in the copy Run on placed for it: that copy is a folder it may work in too.
     const fromCopy = madeFrom && !agents && typeof device !== "string" && !ownCopy ? copyLease?.own?.(String(madeFrom)) || "" : "";
+    if (order && !agents && typeof device !== "string" && settings?.model?.fallbackOrder === undefined) {
+      const on = madeFrom ? resolveChainSettings(a, config.get(), String(madeFrom))?.layers.session?.model?.fallbackOrder === true : true;
+      settings = { ...settings, model: { ...settings?.model, fallbackOrder: on } };
+    }
     const draft = draftOf({ cwd, model, settings, preset, theirs: agents || typeof device === "string", ownCopy: ownCopy || fromCopy });
     const real = draft.cwd;
     if (source && !worktreeSet) {
@@ -4607,7 +4620,8 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       const typedCommand = !!own || !!parseStatusCommand(typed.trim()) || (!!agentUp && !!parseAgentCommand(typed.trim()));
       // Resolve the account while this chat holds the turn, before measuring
       // history or asking about migration. Only this chat can opt itself in.
-      const automatic = settings.layers.session?.model?.accountPriority;
+      const ordered = orderFor(cfg, settings.layers.session, inner);
+      const automatic = ordered?.agent;
       /** @type {import("./account-route.js").AccountRoute | null} */
       let selected = null;
       let origin = null;
@@ -4616,7 +4630,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         if (!accountRoute || parseAgentModel(model)) throw refusal(409, "Pick a local coding agent for automatic accounts.");
         origin = accountOrigin(chain, viewed);
         const choice = await accountRoute({
-          automatic, model: inner, wire: model, effort: eff.model?.effort, codexSpeed: eff.model?.codexSpeed,
+          automatic, model: inner, wire: model, order: ordered?.order, effort: eff.model?.effort, codexSpeed: eff.model?.codexSpeed,
           tried: recovering?.tried,
           verify: recovering ? () => filesProblem(recovering, archive(), chain.id, live.cancel.signal) : undefined,
           from: origin ? accountOfTurn(origin) || null : undefined,
@@ -4633,7 +4647,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
             const current = chainOf(chain.id);
             const next = settingsBase(current).resolved;
             if (recovering && (recoveryHold(current) || recoveryChanged(recovering, current, cwdOf(current), config.get(), next))) return false;
-            return next.hash === settings.hash && next.layers.session?.model?.accountPriority === automatic;
+            return next.hash === settings.hash && orderFor(config.get(), next.layers.session, inner)?.agent === automatic;
           },
         });
         selected = choice.route;
@@ -6106,7 +6120,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
         if (recovering) recovery.ended(recovering, row);
         if (selected?.interrupted && selected.work && row?.meta?.accountRecovery && row.turnId === mine.at(-1)?.id) {
           const current = chainOf(chain.id);
-          const reason = settings.layers.session?.model?.accountRecovery !== true ? "Automatic continuation is turned off." :
+          const reason = !goesOnAfterCut(cfg, settings.layers.session) ? "Automatic continuation is turned off." :
             cfg.experimental?.askHandoff === true ? "Confirm the account change before continuing." :
             !personWrote || operation || left || moveAt || live.switching?.pending || live.cancel.signal.aborted || planOn || planHeld
               ? "Review the interrupted turn before continuing." : workProblem(row, selected.work) || recoveryHold(current);
@@ -6116,7 +6130,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
           if (reason) recovery.pause(sourceTurn, reason, changed);
           else follow = {
             source: sourceTurn, n: row.n, from: selected.upstream, tried: selected.interrupted, work: selected.work, changed,
-            cwd, cfg, automatic, hash: settings.hash, goal: structuredClone(current.meta?.goal), graph: structuredClone(current.meta?.graph),
+            cwd, cfg, hash: settings.hash, goal: structuredClone(current.meta?.goal), graph: structuredClone(current.meta?.graph),
           };
         }
       }
@@ -6606,7 +6620,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const cfg = config.get();
     const settings = settingsBase(chain).resolved;
     const eff = settings.effective;
-    if (settings.layers.session?.model?.accountPriority || (typeof input?.carry === "string" && CARRY_FORMS.includes(input.carry))) return null;
+    if (orderFor(cfg, settings.layers.session, modelNameOf(eff, chain.model)) || (typeof input?.carry === "string" && CARRY_FORMS.includes(input.carry))) return null;
     const all = archive().turnBodies(chain.id);
     const ahead = switchAheadOf(chain, cfg, eff, all);
     if (!ahead) return null;
@@ -7102,7 +7116,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       // the engine sends at its next step, and, on a coding agent whose session keeps the turn's compaction line, another
       // model where its window is the one the turn runs in (`otherWindow`).
       const takes = takesOf(cfg, sw);
-      const automatic = sources["model.accountPriority"] === "session" && eff.model?.accountPriority;
+      const automatic = sources["model.fallbackOrder"] === "session" && !!orderFor(cfg, eff, read.name);
       const stays = automatic ? "Automatic account selection checks this change before the next turn"
         : takes && k.kind !== "engine" ? (!k.changed.every((p) => takes.parts.includes(p)) ? takes.why : k.kind === "model" && takes.line ? otherWindow(cfg, eff, sw, read) : null) : null;
       const set = knobsThatMove(cfg, eff, chain.model, sw.knobs, read);
@@ -10700,7 +10714,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     let modelName = String(eff.model?.name || head.model || "").trim();
     // A worker on the main model belongs to the account that answered, including
     // after failover. It gets neither a new account choice nor a paid reservation.
-    const automatic = eff.model?.accountPriority;
+    const automatic = orderFor(config.get(), eff, modelName)?.agent;
     if (automatic) {
       const choice = liveTurns.get(head.id)?.accountRoute?.receipt() || a.lastReplyReceipts(head.id)?.accountChoice;
       modelName = choice?.agent === automatic && choice.model === modelName && accountRoute

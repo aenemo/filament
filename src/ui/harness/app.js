@@ -1789,7 +1789,7 @@ function pickFirstModel() {
  */
 function pickStart() {
   const chat = chatOf(state.currentId);
-  if (startPicked === null || chat?.chainId || chat?.held?.["model.accountPriority"] || composer.modelName() !== startPicked) {
+  if (startPicked === null || chat?.chainId || chat?.held?.["model.fallbackOrder"] !== undefined || composer.modelName() !== startPicked) {
     startPicked = null;
     return;
   }
@@ -2323,7 +2323,7 @@ async function switchAccount(upstream) {
     chat.model = name;
     chat.backingTouched = true;
     startPicked = null;
-    composer.setModel(name, { pin: true });
+    composer.setModel(name);
     transcript.startChanged();
   }
   toast(`The next turn runs on ${accountName(to)}`);
@@ -3159,9 +3159,9 @@ const transcript = createTimeline(shell.convFrame, {
   onHeld: ({ patch }) => {
     const chat = chatOf(state.currentId);
     if (!chat || chat.chainId) return;
-    const before = chat.held?.["model.accountPriority"];
+    const before = chat.held?.["model.fallbackOrder"];
     chat.held = patch || {};
-    if (before !== chat.held["model.accountPriority"]) composer.setAccounts(state.accounts);
+    if (before !== chat.held["model.fallbackOrder"]) composer.setAccounts(state.accounts);
     // The picker shows the held changes' own mode — display only; with none, "New chats start in".
     const perm = chat.held["loop.permissions"];
     chat.heldPerm = typeof perm === "string" && perm ? perm : null;
@@ -3638,7 +3638,7 @@ async function pickOrchestrator(card) {
       const first = card.models.find((/** @type {string} */ m) => (state.models || []).some((/** @type {any} */ r) => r.id === m)) || card.models[0];
       chat.model = first;
       startPicked = null;
-      composer.setModel(first, { pin: true });
+      composer.setModel(first);
     }
     composer.newChatDefaultsRead();
     paintDock();

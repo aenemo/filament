@@ -10,6 +10,7 @@ import { heldGrant } from "../../services/devices.js";
 import { houseAuth } from "../../services/house.js";
 import { loopbackPost } from "../../services/loopback.js";
 import { parseModelSuffix } from "../../core/shaping.js";
+import { accountOrderView, isLogin, withAccountOrder } from "../../core/fallback-order.js";
 import { parseAgentModel } from "../../app/agent/turn.js";
 import { callRoom, findUpstream, aggregateModels, placeAgentRoute, turnOnAgentRoute, maxOutputForModel } from "../../core/routing.js";
 import { withAgentWords } from "../../app/model-book.js";
@@ -110,8 +111,7 @@ export function upstreamRoutes(a) {
       login: u.acp?.home ? signInLine(u, process.platform) : u.type === "cursor-sdk" ? null : known?.login || null,
       account: accounts.view(u.id),
       ...(a.payments && accountStyle(u) ? { priority: {
-        policy: config.get().sessions?.accountPriorities?.[agent] ?? null,
-        failover: config.get().rules?.resilience?.failover === true,
+        policy: accountOrderView(config.get(), agent),
         askHandoff: config.get().experimental?.askHandoff === true,
         payment: a.payments.view(u.id),
       } } : {}),
@@ -429,26 +429,23 @@ export function upstreamRoutes(a) {
         const cfg = config.get();
         if (!cfg.upstreams.some((u) => isAgentUpstream(u) && accountStyle(u) && agentKey(u) === agent))
           return sendJson(r.res, 404, { error: "No such coding agent with separate accounts." });
-        const held = cfg.sessions?.accountPriorities?.[agent] ?? null;
+        // The agent's logins in the one Fallback order, read and written as its own account order (fallback-order.js).
+        const held = accountOrderView(cfg, agent);
         if (!isDeepStrictEqual(body?.was, held)) return sendJson(r.res, 409, { error: "The account order changed. Open it again before saving." });
         if (body.policy !== null && !Array.isArray(body.policy?.order))
           return sendJson(r.res, 400, { error: "Give an account order or null to disable it." });
+        const policy = body.policy && { ...body.policy, ...(Object.hasOwn(body.policy, "monthlyLimitCents") && !Object.hasOwn(body.policy, "blockPaid") ? { blockPaid: true } : {}) };
+        if (policy?.order.some((/** @type {unknown} */ id) => typeof id !== "string" || !isLogin(cfg, id, agent)))
+          return sendJson(r.res, 400, { error: "Each entry must name a local account of this coding agent." });
         const next = structuredClone(cfg);
-        const orders = next.sessions.accountPriorities ??= {};
-        if (body.policy === null) delete orders[agent];
-        else {
-          const policy = { ...held, ...body.policy };
-          if (Object.hasOwn(body.policy, "blockPaid") && !Object.hasOwn(body.policy, "monthlyLimitCents")) delete policy.monthlyLimitCents;
-          if (Object.hasOwn(body.policy, "monthlyLimitCents") && !Object.hasOwn(body.policy, "blockPaid")) delete policy.blockPaid;
-          orders[agent] = policy;
-        }
+        next.sessions.fallbackOrder = withAccountOrder(cfg, agent, policy);
         try {
           changeConfig(config, next);
         } catch (/** @type {any} */ e) {
           return sendJson(r.res, e.status || 500, { error: e.message });
         }
         a.events.publish("accounts", { type: "accounts", agent });
-        return sendJson(r.res, 200, { agent, policy: config.get().sessions.accountPriorities?.[agent] ?? null });
+        return sendJson(r.res, 200, { agent, policy: accountOrderView(config.get(), agent) });
       },
     ],
     [
@@ -458,7 +455,7 @@ export function upstreamRoutes(a) {
         const body = (await r.json()) || {};
         const { model, effort, codexSpeed, session } = body;
         const automatic = r.params.agent;
-        const order = () => config.get().sessions?.accountPriorities?.[automatic] ?? null;
+        const order = () => accountOrderView(config.get(), automatic);
         const held = order();
         if (Object.hasOwn(body, "was") && !isDeepStrictEqual(body.was, held))
           return sendJson(r.res, 409, { error: "The account order changed. Reopen it before previewing." });

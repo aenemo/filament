@@ -540,7 +540,7 @@ describe("a new chat's start", () => {
     assert.match(app, /const pageSets = \(name\) => \{\s*pickingStart = true;\s*try \{\s*composer\.setModel\(name\);\s*\} finally \{\s*pickingStart = false;\s*\}\s*startPicked = composer\.modelName\(\);/, "the page's own pick is marked as it is made");
     assert.match(app, /const startMoved = \(name\) => \{\s*if \(!pickingStart && startPicked !== null && name !== startPicked\) startPicked = null;/, "any other move lets it go");
     assert.match(app, /onModel: \(name\) => \{\s*startMoved\(name\);/, "every move of the box's model is weighed");
-    assert.match(app, /function pickStart\(\) \{\s*const chat = chatOf\(state\.currentId\);\s*if \(startPicked === null \|\| chat\?\.chainId \|\| chat\?\.held\?\.\["model\.accountPriority"\] \|\| composer\.modelName\(\) !== startPicked\) \{\s*startPicked = null;\s*return;/, "a started chat, a held account order or a changed model ends the page's own pick");
+    assert.match(app, /function pickStart\(\) \{\s*const chat = chatOf\(state\.currentId\);\s*if \(startPicked === null \|\| chat\?\.chainId \|\| chat\?\.held\?\.\["model\.fallbackOrder"\] !== undefined \|\| composer\.modelName\(\) !== startPicked\) \{\s*startPicked = null;\s*return;/, "a started chat, a held Fallback order choice or a changed model ends the page's own pick");
     assert.doesNotMatch(app, /composer\.setModel\(now\)/, "a pick again is the page's own, through pageSets");
   });
 

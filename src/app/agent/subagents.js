@@ -66,6 +66,7 @@ import { MERGE_RETURNS, commandPassed } from "../../core/task-graph.js";
 import { byCardProblem, poolName, poolNote, poolOf, poolProblem, poolRoom, poolTotal, seatFree, seatsOf, slotsBusy, takeSeat, waitSeat } from "../../core/pool.js";
 import { slotFree, slotOf, slotWords, slotsOf } from "../../core/slots.js";
 import { CODEX_SPEEDS, SUBAGENT_EFFORTS, isAgentUpstream, isMachineUpstream } from "../../core/schema.js";
+import { orderFor } from "../../core/account-priority.js";
 import { agentKey } from "../../core/catalogues.js";
 import { takesCodexSpeed } from "../../core/model-caps.js";
 import { changeSource, heldInChange } from "../sessions/changes-view.js";
@@ -4023,6 +4024,12 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     const doc = (chainId && ctx?.settings(chainId)) || resolveSettings({ global: globalLayer(config()) }).effective;
     return { doc, sub: doc?.subagents || {} };
   };
+  /**
+   * Whether a chat whose settings are `doc` walks the Fallback order's logins (account-priority.js `orderFor`): on its own
+   * pick, as its turns read it — not on the model its session answered on last, which a stale account takes away.
+   * @param {any} doc @param {string | null | undefined} live  its session's model
+   */
+  const onOrder = (doc, live) => !!orderFor(config(), doc, doc?.model?.name || live || "");
 
   /**
    * The ids of a session's sub-agents at work whose end comes to its main agent, the oldest first: those whose report
@@ -6689,7 +6696,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
         await target?.check();
         const reservation = reserveWorker(chainId, name, {
           upstream: place.upstream, model: place.model, profile: target?.key() ?? null,
-          inherited: !!settingsOf(chainId).doc?.model?.accountPriority && ctx?.session(chainId)?.model === name,
+          inherited: onOrder(settingsOf(chainId).doc, ctx?.session(chainId)?.model) && ctx?.session(chainId)?.model === name,
         });
         return () => {
           if (!current()) throw new Error(changed);
@@ -6876,7 +6883,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     // that weighs the person's message aside (the owner's forked steer of 11-04).
     const second = unseated && spec.second === true;
     const weighs = unseated && forkBody && typeof spec.weighs === "string" && spec.weighs ? spec.weighs : null;
-    const liveMain = parentName || (doc?.model?.accountPriority ? session?.model : doc?.model?.name || session?.model);
+    const liveMain = parentName || (onOrder(doc, session?.model) ? session?.model : doc?.model?.name || session?.model);
     const resolvedWorker = forkModel || among.length ? null : workerListFor(chainId, card, liveMain);
     // A graph task under a plain chat's agent runs on the planner's own model (the owner's word of 10-26). Under an
     // active orchestrator, graph tasks follow the full 7-step worker precedence (falling back to the live backing model).
@@ -6949,7 +6956,7 @@ export function createSubagentRegistry({ config, log, events, runs, liveWords = 
     const model = taken.model;
     // A held launch carries the account shown on the card. Recheck it at acceptance.
     const inherited = !wanted && parentName && model === parentName;
-    if (doc?.model?.accountPriority && (!model || (inherited && withoutEffort(session?.model || "", config()) !== parentName)))
+    if (onOrder(doc, session?.model) && (!model || (inherited && withoutEffort(session?.model || "", config()) !== parentName)))
       return { ok: false, error: "This worker needs the main agent's eligible plan account. Refresh Accounts & limits or send a new chat message to confirm the account." };
     if (!model) return { ok: false, error: `no model to run the sub-agent on: name one, or give the session's pool a model (subagents.pool)` };
     const problem = alias(model) || workerProblem(model);

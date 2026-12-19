@@ -1,6 +1,7 @@
 // @ts-check
-// A priority is local to this machine. Its entries name connections, never labels or logins.
-import { accountStyle, agentKey, KNOWN_AGENTS } from "./catalogues.js";
+// The account level of the Fallback order (core/fallback-order.js): which login of a coding agent a chat's model runs
+// on. The order is local to this machine. Its rows name connections, never labels or logins.
+import { agentKey, KNOWN_AGENTS } from "./catalogues.js";
 import { CODEX_SPEEDS, isAgentUpstream } from "./schema.js";
 import { findUpstream, renderUpstreamModel } from "./routing.js";
 import { prefixRouteOf } from "./providers.js";
@@ -8,49 +9,14 @@ import { effortOf } from "./model-choice.js";
 import { capsAt, levelOfName, placeOfName, readModelName } from "./model-caps.js";
 import { allowedEffortsFor, mergeRules } from "./shaping.js";
 import { bounds, planStop } from "./agent-limits.js";
-
-const record = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
-
-function priorityProblem(cfg, agent, policy) {
-  if (!record(policy) || !Array.isArray(policy.order) || !policy.order.length || Object.keys(policy).some((key) => !["order", "onPaymentDenied", "blockPaid", "monthlyLimitCents", "returnToPrimary"].includes(key)))
-    return "give an order with at least one connection ID";
-  if (Object.hasOwn(policy, "returnToPrimary") && typeof policy.returnToPrimary !== "boolean")
-    return "choose whether to return to the primary account after a reset";
-  if (Object.hasOwn(policy, "onPaymentDenied") && !["stop", "skip"].includes(policy.onPaymentDenied))
-    return "choose stop or skip for an account without payment approval";
-  if (Object.hasOwn(policy, "blockPaid") && (typeof policy.blockPaid !== "boolean" || Object.hasOwn(policy, "monthlyLimitCents")))
-    return "set blockPaid to true or false and remove the legacy monthlyLimitCents setting";
-  if (Object.hasOwn(policy, "monthlyLimitCents") && (!Number.isSafeInteger(policy.monthlyLimitCents) || policy.monthlyLimitCents < 0))
-    return "give the monthly ceiling as a non-negative whole number of US cents";
-  const type = agent === "cursor" ? "cursor-sdk" : KNOWN_AGENTS.find((a) => a.id === agent)?.type || "acp";
-  const seen = new Set();
-  for (const id of policy.order) {
-    const up = (cfg.upstreams || []).find((u) => u.id === id);
-    if (typeof id !== "string" || !isAgentUpstream(up) || up.type !== type || agentKey(up) !== agent || !accountStyle(up))
-      return "each entry must name a local account of this coding agent";
-    if (seen.has(id)) return "list each account only once";
-    seen.add(id);
-  }
-  return null;
-}
-
-export function accountPriorityErrors(cfg) {
-  const priorities = cfg.sessions?.accountPriorities;
-  if (priorities === undefined) return [];
-  if (!record(priorities)) return ["sessions.accountPriorities must map coding agents to account orders"];
-  const errors = [];
-  for (const [agent, policy] of Object.entries(priorities)) {
-    const problem = priorityProblem(cfg, agent, policy);
-    if (problem) errors.push(`sessions.accountPriorities.${agent}: ${problem}`);
-  }
-  return errors;
-}
+import { isLogin, loginOrder, orderRules, paidUseBlock } from "./fallback-order.js";
 
 /**
  * The calling chat or worker supplies its own destination check. A plain model check that
  * succeeds because a different backup could run is not enough here.
  * @typedef {{ upstream: string, identity?: import("./agent-limits.js").Identity | null }} Attempt
- * @typedef {{ model: string, automatic?: string, pinned?: boolean, within?: readonly string[],
+ * `order`: the logins to walk where not the order's own for the agent (`loginOrder`).
+ * @typedef {{ model: string, automatic?: string, pinned?: boolean, within?: readonly string[], order?: readonly string[],
  *   previous?: { upstream: string, at: number } | null,
  *   effort?: string | null, codexSpeed?: string, tried?: readonly Attempt[], signal?: AbortSignal }} AccountRequest
  * @typedef {{ cfg: any, families: readonly import("./model-families.js").Family[], now: number,
@@ -121,13 +87,6 @@ export function automaticBilling(account) {
     (extra?.enabled !== false && !extra?.off && (extra?.status === "allowed" || extra?.status === "warning")) ? "extra" : "plan";
 }
 
-/** @param {any} policy */
-export function paidUseBlock(policy) {
-  if (Object.hasOwn(policy, "monthlyLimitCents"))
-    return "A saved spending ceiling blocks automatic paid use. This agent cannot guarantee a cap.";
-  return policy.blockPaid === true ? "Automatic paid use is blocked for this account order." : null;
-}
-
 const loginOf = (identity) => String(identity?.email || "").trim().toLowerCase();
 // A paid extension on one connection cannot restore included usage on an alias.
 const includedSpent = (account, sent) => account.windows.some((w) => w.state === "spent" && bounds(w, sent));
@@ -142,7 +101,7 @@ export function billingCurrent(account, agent, now) {
   return true;
 }
 
-/** @param {AccountRequest} request @param {AccountBook} book @param {string} sent @param {AccountRow} row */
+/** @param {AccountRequest} request @param {AccountBook} book @param {string} sent @param {AccountRow} row @param {import("./fallback-order.js").OrderRules} policy */
 function statusProblem(request, book, sent, row, policy) {
   const { upstream } = row;
   const tried = request.tried || [];
@@ -162,7 +121,7 @@ function statusProblem(request, book, sent, row, policy) {
   }
   const billing = row.billing = automaticBilling(account);
   if (billing !== "plan") {
-    const denied = !billing ? "Unknown billing for this account." : paidUseBlock(policy) ||
+    const denied = !billing ? "Unknown billing for this account." : paidUseBlock(book.cfg, upstream) ||
       (book.payments ? book.payments.problem(upstream, billing) : "Separate payment approval is required.");
     if (denied) {
       if (policy.onPaymentDenied === "stop") row.stop = true;
@@ -203,6 +162,25 @@ function statusProblem(request, book, sent, row, policy) {
 }
 
 /**
+ * The coding agent whose logins a chat on the Fallback order (`model.fallbackOrder`) walks on model `name`, with the
+ * logins in order: the order's own, the login the model's route leads to first where the order does not list it. Null
+ * where the order lists no login of that agent, or the model leads to none: the chat runs on its route.
+ * @param {any} cfg @param {string} name @returns {{ agent: string, order: string[] } | null}
+ */
+export function orderOf(cfg, name) {
+  const place = name ? placeOfName(cfg, name) : null;
+  const up = place && (cfg.upstreams || []).find((/** @type {any} */ u) => u.id === place.route.upstream);
+  if (!isAgentUpstream(up)) return null;
+  const agent = agentKey(up);
+  const listed = loginOrder(cfg, agent)?.order;
+  if (!listed) return null;
+  return { agent, order: listed.includes(up.id) || !isLogin(cfg, up.id, agent) ? listed : [up.id, ...listed] };
+}
+
+/** `orderOf` for a chat whose settings are `eff`, where it uses the order. @param {any} cfg @param {any} eff @param {string} name */
+export const orderFor = (cfg, eff, name) => (eff?.model?.fallbackOrder === true ? orderOf(cfg, name) : null);
+
+/**
  * Null leaves a manual or pinned choice to its own route. An automatic choice with no
  * destination is a refusal. Nothing falls through to an ordinary route's backups.
  * @param {AccountRequest} request @param {AccountBook} book @returns {AccountSelection | null}
@@ -213,9 +191,9 @@ export function accountChoices(request, book) {
   const { cfg } = book;
   const stop = (error) => ({ rows: [], chosen: null, error });
   if (request.signal?.aborted) return stop("Stopped before choosing an account.");
-  const priorities = cfg.sessions?.accountPriorities;
-  const policy = record(priorities) && Object.hasOwn(priorities, agent) && priorities[agent];
-  if (!policy || priorityProblem(cfg, agent, policy)) return stop("Check the saved account order for this coding agent.");
+  const policy = orderRules(cfg);
+  const order = request.order ?? loginOrder(cfg, agent)?.order;
+  if (!order?.length) return stop("Your Fallback order lists no account of this coding agent.");
   const place = placeOfName(cfg, request.model);
   const origin = place && cfg.upstreams.find((up) => up.id === place.route.upstream);
   if (!place || !isAgentUpstream(origin) || agentKey(origin) !== agent || !place.sent)
@@ -224,13 +202,14 @@ export function accountChoices(request, book) {
   const { base } = readModelName(cfg, request.model);
   /** @type {AccountRow[]} */
   const rows = [];
-  for (const id of policy.order) {
+  // The order itself is the consent to use its rows (the owner's of 12-19): Backups governs a route's own backups alone.
+  for (const id of order) {
     /** @type {AccountRow} */
     const row = { upstream: id, model: null, reason: null, refresh: false };
     rows.push(row);
     const up = findUpstream(cfg, id);
     if (!up) row.reason = "This account is switched off.";
-    else if (id !== origin.id && cfg.rules?.resilience?.failover !== true) row.reason = "Backups are off for this machine.";
+    else if (!isLogin(cfg, id, agent)) row.reason = "This is not an account of this coding agent.";
     else if (up.type !== origin.type || !onRoute(place, base, id)) row.reason = "This route does not allow that account.";
     else {
       const dest = offered(book, id, place.sent);
@@ -269,11 +248,11 @@ export async function selectAccount(request, read, refresh) {
   const place = placeOfName(book.cfg, request.model);
   const approved = new Set(result.rows.filter((row) => row.refresh || !row.reason).map((row) => row.upstream));
   const remaining = new Set(approved);
-  const policy = book.cfg.sessions.accountPriorities[request.automatic || ""];
-  const primary = request.previous && policy.returnToPrimary ? policy.order[0] : null;
+  const order = request.order ?? loginOrder(book.cfg, request.automatic || "")?.order;
+  const primary = request.previous && orderRules(book.cfg).returnToPrimary ? order?.[0] : null;
   while (remaining.size) {
     // A healthy backup otherwise hides the stale reading that could confirm a reset.
-    const checkPrimary = remaining.has(primary) && result.rows.find((row) => row.upstream === primary && row.refresh);
+    const checkPrimary = primary != null && remaining.has(primary) && result.rows.find((row) => row.upstream === primary && row.refresh);
     const next = checkPrimary || result.rows.find((row) => row.stop || !row.reason || (row.refresh && remaining.has(row.upstream)));
     if (!next?.refresh || !remaining.has(next.upstream)) break;
     remaining.delete(next.upstream);

@@ -19,6 +19,8 @@ function choice(path, knob, root) {
     "hooks": [{ on: "pre-tool", command: "unavailable", enabled: false }], "plugins.mcp": [{ name: "sample", enabled: false }],
     "plugins.on": [{ id: "docs@local", enabled: false }], "lsp.servers": [{ name: "sample", command: "unavailable", extensionToLanguage: { ".example": "example" } }],
     "worktree.copy": ["tmp"], "privacy.redact": ["example"], "privacy.bashDeny": ["example"],
+    // A chat starts on the Fallback order (sessions `create`): one alone is its change.
+    "model.fallbackOrder": false,
   };
   if (path in sample) return sample[path];
   if (knob.type === "bool") return !knob.default;
@@ -36,7 +38,6 @@ test("the schema names every setting that can change the tools or standing instr
   const pin = () => archive.getChain(id).meta.loopPrefix;
   const before = pin().sent;
   for (const [path, k] of Object.entries(KNOBS)) {
-    if (path === "model.accountPriority") continue; // Only coding agents can take an automatic account order.
     archive.setChainSettings(id, unflatten({ ...base, [path]: choice(path, k, root) }));
     // An update uses the candidate regardless of the flag. Compare the bytes it actually saved.
     archive.mergeMeta(id, { loopPrefix: { ...pin(), build: "before this build" } });
@@ -291,13 +292,6 @@ test("every chat setting rewrites the accepted prefix only when its bytes change
     assert.deepEqual(validateLayer(changed, { at: "session" }).errors, [], path);
     for (const settings of [changed, unflatten(base)]) {
       assert.ok(archive.setChainSettings(id, settings));
-      // An automatic account order requires a coding agent. No native model request can carry one.
-      if (path === "model.accountPriority" && settings === changed) {
-        const count = chat.rounds.length;
-        await assert.rejects(chat.send("continue"), /Pick a local coding agent for automatic accounts/);
-        assert.equal(chat.rounds.length, count);
-        continue;
-      }
       const after = await chat.send("continue", { sendAsIs: true });
       const check = ticks(chat).at(-1).promptChecks[0];
       const pin = archive.getChain(id).meta.loopPrefix;

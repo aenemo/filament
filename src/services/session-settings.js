@@ -26,6 +26,7 @@ import { EXTENSION_RE } from "../core/plugin-parts.js";
 import { CARD_WAIT_MAX_MINUTES, CARD_WAIT_MINUTES } from "../core/card-wait.js";
 import { RETIRED_TOOLS } from "../core/legacy-teams.js";
 import { RETIRED_KNOBS, retiredOf, retiredWords } from "../core/retired-knobs.js";
+import { orderWidens } from "../core/fallback-order.js";
 
 /** The phase of HarnessV2 that is built; knobs with a later phase are declared, stored and inert. */
 export const BUILT_PHASE = 5;
@@ -257,7 +258,7 @@ const REACHES = Object.freeze(["every", "filament", "screens"]);
 export const KNOBS = {
   // 5.1 model
   "model.name": K("string", null, 2, "The model this session's turns go to.", { nullable: true, scope: "session", reach: "filament", mirror: { column: "model" } }),
-  "model.accountPriority": K("string", null, 5, "Use this coding agent's account order in this chat. A manual model pick clears the choice.", { nullable: true, scope: "session", reach: "filament", turns: false }),
+  "model.fallbackOrder": K("bool", false, 5, "Use your Fallback order in this chat: where the account or model it runs on has no room, it goes on with the order's next row that has. Off: it runs on its own pick alone. A model picked here keeps it.", { scope: "session", reach: "filament", turns: false }),
   "model.accountRecovery": K("bool", false, 5, "After a confirmed plan limit interrupts work, allow one new turn on another eligible account if the work can be verified.", { scope: "session", reach: "filament", turns: false }),
   "model.meta": K("string", null, 5, "The card this session runs as, by its tag: an orchestrator preset (for example orchestrator or bughunter), or a worker agent of yours or Filament's as a Custom agent (for example reviewer); null = a plain model chat. Its backing model is model.name and its effort is model.effort.", { nullable: true, scope: "session", reach: "filament" }),
   "model.effort": K("enum", null, 2, "Reasoning effort: the level joined to the model name as Filament's own suffix (-high); null = the model's own default. The harness offers the levels the model takes — its row on the Upstreams page, else its provider's model list, else rules.effort.modelCaps, else Filament's built-in traits — and a level the model does not take is clamped on the wire (rules.effort.onUnsupported).", { options: ["low", "medium", "high", "xhigh", "max"], nullable: true, scope: "mode", reach: "filament" }),
@@ -798,10 +799,13 @@ export function validateLayer(doc, { at } = {}) {
 export function readLayer(doc, at) {
   /** @type {Record<string, any>} */
   const out = {};
-  for (const [path, raw] of Object.entries(flatten(doc))) {
+  const flat = flatten(doc);
+  for (const [path, raw] of Object.entries(flat)) {
     const v = path === "loop.rules" ? unmarkedRules(raw) : raw;
     if (knobOf(path) && layerHolds(path, at) && !valueProblems(path, v).length) out[path] = v;
   }
+  // A chat's Automatic of before 12-19 (`model.accountPriority`, a coding agent's account order) is its Fallback order.
+  if (at === "session" && typeof flat["model.accountPriority"] === "string" && flat["model.accountPriority"] && out["model.fallbackOrder"] === undefined) out["model.fallbackOrder"] = true;
   return out;
 }
 
@@ -991,7 +995,7 @@ export const namesMore = (now, was) => {
 export function asksLess(change) {
   const set = flatten(change?.patch);
   if (namesMode(set["model.name"]) || set["model.meta"] != null || Object.keys(STARTING_KNOBS).some((k) => startsMore(k, set[k])) || WHOM_KNOBS.some((k) => namesMore(set[k]))) return true;
-  if (set["model.accountPriority"] != null || (set["model.accountRecovery"] != null && set["model.accountRecovery"] !== false)) return true;
+  if (set["model.accountRecovery"] != null && set["model.accountRecovery"] !== false) return true;
   if (set[PARALLEL_KNOB] != null && set[PARALLEL_KNOB] !== false) return true;
   const gone = [...(Array.isArray(change?.unset) ? change.unset.map(String) : []), ...Object.keys(set).filter((p) => set[p] === null)];
   const under = (/** @type {string} */ p, /** @type {string} */ k) => p === k || k.startsWith(`${p}.`);
@@ -1095,12 +1099,13 @@ const parallelOn = (cfg) => cfg?.experimental?.parallelizeTasks === true;
  * the model endpoints asking for no key, a host name added to those a browser may reach Filament under (`doorsOf`);
  * the web hands let reach this computer's own addresses (`reachesPrivate`). A route that names no mode, the key asked
  * for again, a name taken out and that reach switched off are no press. Or gives the person's consent to more agents
- * started unasked (`parallelOn`): Parallelize tasks switched on. Off is no press.
+ * started unasked (`parallelOn`): Parallelize tasks switched on. Off is no press. Or lets chats do more by themselves on
+ * the Fallback order (`orderWidens`): a row added or moved up, going on where it asked first, paid use asked about where
+ * it was skipped. A row taken out is no press.
  * @param {any} was @param {any} now
  */
 export function configAsksLess(was, now) {
-  const orders = now?.sessions?.accountPriorities || {};
-  if (Object.keys(orders).some((agent) => JSON.stringify(orders[agent]) !== JSON.stringify(was?.sessions?.accountPriorities?.[agent]))) return true;
+  if (orderWidens(was, now)) return true;
   const [before, after] = [agentModes(was), agentModes(now)];
   if ([...after].some(([id, m]) => before.get(id) !== m)) return true;
   const routed = modeRoutes(was);
@@ -1437,10 +1442,9 @@ export function settingsHash(flat) {
 export function applyPatch(layer, { patch = {}, unset = [] } = {}, { at, beneath = null } = {}) {
   const cur = flatten(layer);
   const { flat: add, errors } = validateLayer(patch, at ? { at } : {});
-  if (Object.hasOwn(cur, "model.accountPriority") && !Object.hasOwn(add, "model.accountPriority") &&
-      (Object.hasOwn(add, "model.name") || unset.includes("model.name"))) unset = [...unset, "model.accountPriority"];
+  // Going on after a cut is the Fallback order's: it goes with it.
   if (Object.hasOwn(cur, "model.accountRecovery") && !Object.hasOwn(add, "model.accountRecovery") &&
-      (unset.includes("model.accountPriority") || (Object.hasOwn(add, "model.accountPriority") && add["model.accountPriority"] !== cur["model.accountPriority"])))
+      (unset.includes("model.fallbackOrder") || add["model.fallbackOrder"] === false))
     unset = [...unset, "model.accountRecovery"];
   for (const u of unset) if (!knobOf(u)) errors.push(retiredWords(u) ?? `unknown setting "${u}"`);
   // A page sees an MCP server's credentials as the placeholder and sends it back unchanged: the layer's own value

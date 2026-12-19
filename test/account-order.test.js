@@ -7,17 +7,20 @@ import { test } from "node:test";
 import { writeWhole } from "../src/adapters/agents/whole-file.js";
 import { removeDirs } from "./helpers/wait.js";
 import { createAccountRoutes } from "../src/app/sessions/account-route.js";
-import { accountChoices, selectAccount } from "../src/core/account-priority.js";
+import { accountChoices, orderFor, orderOf, selectAccount } from "../src/core/account-priority.js";
 import { agyIdentity, claudeIdentity, claudeUsageWindows, claudeWindow, codexCredits, codexIdentity, grokUsage, notSignedIn, planStop, statusReading } from "../src/core/agent-limits.js";
 import { agentRoute, agentUpstream, KNOWN_AGENTS } from "../src/core/catalogues.js";
 import { buildFamilies } from "../src/core/model-families.js";
 import { createAccountPayments } from "../src/services/account-payments.js";
 import { createAgentAccounts } from "../src/services/agent-accounts.js";
 import { withoutUpstreams } from "../src/core/routing.js";
+import { accountOrderView, fallbackOrderFrom, withAccountOrder } from "../src/core/fallback-order.js";
 import { createConfigStore, normalizeConfig, sparseConfig, validateConfig } from "../src/services/config/store.js";
 import { applyPatch, configAsksLess, harnessGlobalLayer, resolveSettings } from "../src/services/session-settings.js";
 
 const order = ["codex-work", "codex"];
+const logins = (/** @type {string[]} */ ids) => ids.map((upstream) => ({ upstream, model: null }));
+// Saved as each agent's own account order was before 12-19: the config is read into the one Fallback order.
 function config() {
   const upstreams = ["codex", "codex-work", "codex-other"].map((id) => ({
     id, type: "codex", enabled: true, acp: { command: "codex", account: id },
@@ -25,62 +28,108 @@ function config() {
   return normalizeConfig({
     upstreams,
     routes: upstreams.map(({ id }) => ({ match: `${id}/*`, upstream: id, upstreamModel: "{1}" })),
-    rules: { resilience: { failover: true } },
     sessions: { accountPriorities: { codex: { order: [...order] } } },
   });
 }
+/** Codex's logins in `cfg`'s order set as its account order with `change`, as `/account-priorities` saves it. @param {any} cfg @param {object} change */
+const setOrder = (cfg, change) => { cfg.sessions.fallbackOrder = withAccountOrder(cfg, "codex", { ...accountOrderView(cfg, "codex"), ...change }); };
+
+test("each agent's account order is read into the one Fallback order: its logins in order, its rules and paid use", () => {
+  assert.deepEqual(config().sessions.fallbackOrder, { rows: logins(order), then: "next", goBack: false, goOn: false, paid: {} });
+  const two = fallbackOrderFrom({
+    codex: { order: ["codex-work", "codex"], returnToPrimary: true, onPaymentDenied: "stop", blockPaid: true },
+    "claude-code": { order: ["claude-code", "codex"], returnToPrimary: true, monthlyLimitCents: 0 },
+  });
+  assert.deepEqual(two, { rows: logins(["codex-work", "codex", "claude-code"]), then: "ask", goBack: true, goOn: false, paid: { "codex-work": "skip", codex: "skip", "claude-code": "skip" } });
+  for (const none of [undefined, null, [], {}, { codex: null }, { codex: { order: [] } }]) assert.equal(fallbackOrderFrom(none), null, JSON.stringify(none));
+  // A saved Fallback order is kept as it is; the older one beside it is read no more.
+  const saved = { rows: logins(["codex"]), then: "next", goBack: true, goOn: false, paid: {} };
+  assert.deepEqual(normalizeConfig({ upstreams: config().upstreams, sessions: { fallbackOrder: saved, accountPriorities: { codex: { order } } } }).sessions.fallbackOrder, saved);
+});
 
 test("editing the order through the whole configuration needs the same approval as the account page", () => {
   const cfg = config();
   const off = structuredClone(cfg);
-  delete off.sessions.accountPriorities;
+  off.sessions.fallbackOrder.rows = [];
   assert.equal(configAsksLess(off, cfg), true);
   assert.equal(configAsksLess(cfg, off), false);
   const next = structuredClone(cfg);
   assert.equal(configAsksLess(cfg, next), false);
-  next.sessions.accountPriorities.codex.order.reverse();
-  assert.equal(configAsksLess(cfg, next), true);
+  next.sessions.fallbackOrder.rows.reverse();
+  assert.equal(configAsksLess(cfg, next), true, "a row moved up");
+  const fewer = structuredClone(cfg);
+  fewer.sessions.fallbackOrder.rows.shift();
+  assert.equal(configAsksLess(cfg, fewer), false, "a row taken out");
+  const asks = structuredClone(cfg);
+  asks.sessions.fallbackOrder.then = "ask";
+  asks.sessions.fallbackOrder.paid = { codex: "skip" };
+  assert.equal(configAsksLess(cfg, asks), false, "asking first, skipping paid use");
+  assert.equal(configAsksLess(asks, cfg), true, "going on where it asked, paid use asked about where it was skipped");
+  const goes = structuredClone(cfg);
+  goes.sessions.fallbackOrder.goOn = true;
+  assert.equal(configAsksLess(cfg, goes), true, "going on after a cut");
+  const model = structuredClone(cfg);
+  model.sessions.fallbackOrder.rows.push({ upstream: "codex-other", model: "codex-other/gpt-6", effort: "high" });
+  assert.equal(configAsksLess(cfg, model), true, "a row added");
 });
 
 test("an order survives a rename and a restart without changing a chat's settings or routes", () => {
   const cfg = config();
   const before = structuredClone(cfg);
-  delete before.sessions.accountPriorities;
-  assert.deepEqual(normalizeConfig(before).sessions.accountPriorities, {});
-  assert.equal(sparseConfig(normalizeConfig(before)).sessions?.accountPriorities, undefined);
+  delete before.sessions.fallbackOrder;
+  assert.deepEqual(normalizeConfig(before).sessions.fallbackOrder, { rows: [], then: "next", goBack: true, goOn: false, paid: {} });
+  assert.equal(sparseConfig(normalizeConfig(before)).sessions?.fallbackOrder, undefined);
   cfg.upstreams[1].acp.account = "Office";
   assert.deepEqual(validateConfig(cfg).errors, []);
   const reloaded = normalizeConfig(JSON.parse(JSON.stringify(sparseConfig(cfg))));
-  assert.deepEqual(reloaded.sessions.accountPriorities, { codex: { order } });
+  assert.deepEqual(reloaded.sessions.fallbackOrder, cfg.sessions.fallbackOrder);
+  assert.equal(reloaded.sessions.accountPriorities, undefined);
   assert.deepEqual(reloaded.routes, before.routes);
   const chat = (settings) => resolveSettings({ global: harnessGlobalLayer(settings), session: { model: { name: "codex/gpt-6" } } });
   assert.deepEqual(chat(reloaded), chat(before));
 });
 
-test("a priority names only different local accounts of the named coding agent", () => {
+test("a row names a connection that exists once with its model, and one that keeps the chat's model a coding agent's own login", () => {
   const cfg = config();
   cfg.upstreams.push({ id: "other", type: "acp", acp: { command: "codex" } });
   cfg.upstreams.push({ id: "elsewhere", type: "filament", machine: "laptop" });
+  const good = cfg.sessions.fallbackOrder;
   for (const bad of [
-    null, [], false, { codex: null }, { codex: order }, { codex: { order: [] } },
-    { codex: { order: "codex" } }, { codex: { order: [["codex"]] } }, { codex: { order, pay: true } },
-    { "claude-code": { order } }, { codex: { order: ["other"] } },
-    ...["codex", "missing", "elsewhere", "other", "Office", ""].map((id) => ({ codex: { order: ["codex", id] } })),
+    null, [], false, { ...good, rows: null }, { ...good, rows: "codex" }, { ...good, rows: [null] }, { ...good, rows: [["codex"]] },
+    { ...good, rows: [{ upstream: "codex", model: null, pay: true }] }, { ...good, rows: [{ upstream: "codex", model: "" }] },
+    { ...good, rows: [{ upstream: "codex", model: 5 }] }, { ...good, rows: [{ upstream: "codex", model: null, effort: "high" }] },
+    { ...good, rows: [{ upstream: "codex", model: "codex/gpt-6", effort: "extreme" }] },
+    ...["codex", "missing", "elsewhere", "other", "Office", ""].map((upstream) => ({ ...good, rows: logins(["codex", upstream]) })),
+    { ...good, then: "maybe" }, { ...good, goBack: "yes" }, { ...good, goOn: 1 },
+    { ...good, paid: [] }, { ...good, paid: { missing: "skip" } }, { ...good, paid: { codex: "allow" } },
   ]) {
-    cfg.sessions.accountPriorities = bad;
-    assert.ok(validateConfig(cfg).errors.some((e) => e.includes("sessions.accountPriorities")), JSON.stringify(bad));
+    cfg.sessions.fallbackOrder = bad;
+    assert.ok(validateConfig(cfg).errors.some((e) => e.includes("sessions.fallbackOrder")), JSON.stringify(bad));
   }
+  cfg.sessions.fallbackOrder = { ...good, rows: [...logins(["codex"]), { upstream: "codex", model: "codex/gpt-6", effort: "high" }, { upstream: "elsewhere", model: "elsewhere/glm-5" }] };
+  assert.deepEqual(validateConfig(cfg).errors, []);
 });
 
 test("removing an account revokes its place even if the ID is reused", () => {
   const cfg = config();
+  cfg.sessions.fallbackOrder.paid = { "codex-work": "skip" };
   const one = withoutUpstreams(cfg, new Set(["codex-work"]));
-  assert.deepEqual(one.sessions.accountPriorities, { codex: { order: ["codex"] } });
+  assert.deepEqual([one.sessions.fallbackOrder.rows, one.sessions.fallbackOrder.paid], [logins(["codex"]), {}]);
   one.upstreams.push(cfg.upstreams[1]);
   assert.deepEqual(validateConfig(one).errors, []);
   const none = withoutUpstreams(one, new Set(["codex"]));
-  assert.deepEqual(none.sessions.accountPriorities, {});
-  assert.deepEqual(cfg.sessions.accountPriorities, { codex: { order } });
+  assert.deepEqual(none.sessions.fallbackOrder.rows, []);
+  assert.deepEqual(cfg.sessions.fallbackOrder.rows, logins(order));
+});
+
+test("a chat on the order walks its own login first where the order does not list it, else the logins as the order lists them", () => {
+  const cfg = config();
+  assert.deepEqual(orderOf(cfg, "codex-other/gpt-6-astra"), { agent: "codex", order: ["codex-other", ...order] });
+  assert.deepEqual(orderOf(cfg, "codex/gpt-6-astra"), { agent: "codex", order });
+  assert.deepEqual(orderFor(cfg, { model: { fallbackOrder: true } }, "codex/gpt-6-astra"), { agent: "codex", order });
+  assert.equal(orderFor(cfg, { model: { fallbackOrder: false } }, "codex/gpt-6-astra"), null, "a chat on its own pick alone");
+  cfg.sessions.fallbackOrder.rows = [];
+  assert.equal(orderOf(cfg, "codex/gpt-6-astra"), null, "no login of its agent in the order: it runs on its route");
 });
 
 const now = 1_800_000_000_000;
@@ -110,7 +159,7 @@ function setup() {
   return { cfg, read, report, accounts, advance: (ms) => { at += ms; } };
 }
 
-test("only an explicit automatic model uses the order, within the global switch and this launch's providers", () => {
+test("only an explicit automatic model uses the order, whatever Backups says, within this launch's providers", () => {
   const { cfg, read } = setup();
   const book = read();
   for (const request of [{ model }, { ...ask, pinned: true }, { ...ask, automatic: "" }])
@@ -120,13 +169,21 @@ test("only an explicit automatic model uses the order, within the global switch 
   assert.equal(accountChoices({ ...ask, within: [model] }, book)?.chosen?.upstream, "codex");
   assert.equal(accountChoices({ ...ask, within: [] }, book)?.chosen, null);
   assert.equal(accountChoices({ ...ask, within: ["codex-other/gpt-6-astra"] }, book)?.chosen, null);
-  cfg.rules.resilience.failover = false;
+  // The order itself is the consent to use its rows (the owner's of 12-19): before, Backups off left the model's own
+  // account alone. Backups governs a route's own backups only.
+  assert.equal(cfg.rules.resilience.failover, false);
+  cfg.rules.resilience.failover = true;
+  assert.equal(accountChoices(ask, read())?.chosen?.upstream, "codex-work");
+  cfg.upstreams[1].enabled = false;
   assert.equal(accountChoices(ask, read())?.chosen?.upstream, "codex");
   cfg.upstreams[0].enabled = false;
   assert.equal(accountChoices(ask, read())?.chosen, null);
-  cfg.rules.resilience.failover = true;
-  assert.equal(accountChoices(ask, read())?.chosen?.upstream, "codex-work");
-  cfg.sessions.accountPriorities = {};
+  cfg.upstreams[0].enabled = cfg.upstreams[1].enabled = true;
+  assert.equal(accountChoices({ ...ask, order: ["codex", "codex-work"] }, read())?.chosen?.upstream, "codex", "an order given for the turn");
+  cfg.upstreams.push({ id: "api", type: "openai", enabled: true });
+  const api = accountChoices({ ...ask, order: ["api", "codex-other"] }, read());
+  assert.deepEqual([api?.rows[0].reason, api?.chosen?.upstream], ["This is not an account of this coding agent.", "codex-other"]);
+  cfg.sessions.fallbackOrder.rows = [];
   assert.match(accountChoices(ask, read())?.error || "", /order/);
 });
 
@@ -237,13 +294,13 @@ test("refresh checks only eligible accounts in order, once, re-reading permissio
   const result = await selectAccount(ask, read, async (id) => {
     calls.push(id);
     report(id);
-    if (id === "codex-work") cfg.sessions.accountPriorities.codex.order = ["codex"];
+    if (id === "codex-work") setOrder(cfg, { order: ["codex"] });
   });
   assert.deepEqual(calls, order);
   assert.equal(result?.chosen?.upstream, "codex");
   advance(61_000);
   calls.length = 0;
-  cfg.sessions.accountPriorities.codex.order = [...order];
+  setOrder(cfg, { order: [...order] });
   let refused = false;
   const worker = () => ({ ...read(), problem: () => refused ? "Worker no longer permitted" : null });
   const lost = await selectAccount(ask, worker, async (id) => {
@@ -291,7 +348,7 @@ test("a refresh cannot add a destination or substitute the model behind an alias
   for (const change of ["new account", "new model"]) {
     const { cfg, read, report, advance } = setup();
     advance(61_000);
-    cfg.sessions.accountPriorities.codex.order = ["codex"];
+    setOrder(cfg, { order: ["codex"] });
     const route = { match: "focus", upstream: "codex", upstreamModel: "gpt-6-astra" };
     if (change === "new model") cfg.routes.unshift(route);
     const request = change === "new model" ? { ...ask, model: "focus" } : ask;
@@ -307,7 +364,7 @@ test("a refresh cannot add a destination or substitute the model behind an alias
         route.upstreamModel = "gpt-6-nano";
         report("codex");
       } else {
-        cfg.sessions.accountPriorities.codex.order = ["codex-work"];
+        setOrder(cfg, { order: ["codex-work"] });
         report("codex-work");
       }
     });
@@ -374,7 +431,7 @@ function oneAccount(agent, name) {
   const cfg = normalizeConfig({
     upstreams: [agentUpstream(known, { enabled: true })],
     routes: [agentRoute(known, { enabled: true })],
-    sessions: { accountPriorities: { [agent]: { order: [agent] } } },
+    sessions: { fallbackOrder: { rows: logins([agent]) } },
   });
   const model = known.prefix + "/" + name;
   const families = buildFamilies(cfg, [{ id: model, upstream: agent, codingAgent: true, source: "discovered" }]);
@@ -425,8 +482,7 @@ test("catalogue ACP accounts keep their own prefix and cannot retry an unidentif
     const cfg = normalizeConfig({
       upstreams: entries.map((a) => agentUpstream(a, { enabled: true })),
       routes: entries.map((a) => agentRoute(a, { enabled: true })),
-      rules: { resilience: { failover: true } },
-      sessions: { accountPriorities: { [agent]: { order: [agent, second] } } },
+      sessions: { fallbackOrder: { rows: logins([agent, second]) } },
     });
     assert.deepEqual(validateConfig(cfg).errors, []);
     for (const { id } of entries) {
@@ -490,19 +546,19 @@ test("Claude extra usage can cover a manual model choice without authorizing an 
   assert.equal(select()?.chosen, null);
 });
 
-test("saving the payment fallback or a monthly ceiling never authorizes payment", () => {
+test("saving what a chat does when a row has no room, or paid use, never authorizes payment", () => {
   const cfg = config();
-  const policy = cfg.sessions.accountPriorities.codex;
-  for (const field of [{ onPaymentDenied: null }, { onPaymentDenied: "allow" }, { blockPaid: "false" }, { blockPaid: null }, { pay: true }, { approved: true },
-    ...[-1, null, false, 1.1, "10", Number.MAX_SAFE_INTEGER + 1].map((monthlyLimitCents) => ({ monthlyLimitCents }))]) {
-    cfg.sessions.accountPriorities.codex = { ...policy, ...field };
-    assert.ok(validateConfig(cfg).errors.some((e) => e.includes("accountPriorities")), JSON.stringify(field));
+  const good = cfg.sessions.fallbackOrder;
+  for (const field of [{ then: null }, { then: "allow" }, { paid: { codex: "allow" } }, { paid: { codex: null } }, { paid: { codex: true } }]) {
+    cfg.sessions.fallbackOrder = { ...good, ...field };
+    assert.ok(validateConfig(cfg).errors.some((e) => e.includes("fallbackOrder")), JSON.stringify(field));
   }
-  for (const onPaymentDenied of ["skip", "stop"]) {
-    cfg.sessions.accountPriorities.codex = { ...policy, onPaymentDenied, monthlyLimitCents: 0 };
+  assert.equal("pay" in normalizeConfig({ ...cfg, sessions: { fallbackOrder: { ...good, pay: true } } }).sessions.fallbackOrder, false, "a key the order does not know is dropped");
+  for (const then of ["next", "ask"]) {
+    cfg.sessions.fallbackOrder = { ...good, then, paid: { "codex-work": "skip", codex: "ask" } };
     assert.deepEqual(validateConfig(cfg).errors, []);
     const after = normalizeConfig(JSON.parse(JSON.stringify(sparseConfig(cfg))));
-    assert.deepEqual(after.sessions.accountPriorities, cfg.sessions.accountPriorities);
+    assert.deepEqual(after.sessions.fallbackOrder, cfg.sessions.fallbackOrder);
   }
 });
 
@@ -524,12 +580,11 @@ function paidSetup() {
 
 test("blocking paid starts invalidates approval and leaves included plans available", () => {
   const { id, payments, grant, choose, changed, cfg, restart } = paidSetup();
-  const policy = cfg.sessions.accountPriorities.codex;
   assert.ok(payments.approve(id, grant));
   const slot = payments.reserve(id, grant.billing);
   assert.ok(slot);
   assert.ok(slot.current());
-  policy.blockPaid = true;
+  setOrder(cfg, { blockPaid: true });
   changed();
   assert.deepEqual(validateConfig(cfg).errors, []);
   assert.equal(slot.current(), false);
@@ -538,26 +593,28 @@ test("blocking paid starts invalidates approval and leaves included plans availa
   assert.equal(payments.view(id).review, null);
   const { reason } = payments.view(id);
   assert.ok(reason);
-  assert.match(reason, /paid use is blocked/i);
+  assert.match(reason, /skips paid use/i);
   assert.equal(choose()?.chosen?.upstream, "codex");
   assert.equal(restart().approve(id, grant), false);
-  policy.blockPaid = false;
+  setOrder(cfg, { blockPaid: false });
   changed();
   assert.equal(payments.reserve(id, "metered"), null);
   assert.ok(payments.view(id).review);
   assert.equal(choose()?.chosen?.upstream, "codex");
 });
 
-test("a saved block survives config reload and cannot conflict with a legacy ceiling", () => {
+test("a saved skip survives config reload, and an older order's ceiling is read as one", () => {
   for (const blockPaid of [true, false]) {
     const cfg = config();
-    const policy = cfg.sessions.accountPriorities.codex;
-    policy.blockPaid = blockPaid;
+    setOrder(cfg, { blockPaid });
     assert.deepEqual(validateConfig(cfg).errors, []);
     const after = normalizeConfig(JSON.parse(JSON.stringify(sparseConfig(cfg))));
-    assert.deepEqual(after.sessions.accountPriorities.codex, policy);
-    policy.monthlyLimitCents = 0;
-    assert.ok(validateConfig(cfg).errors.some((e) => e.includes("accountPriorities")));
+    assert.deepEqual(after.sessions.fallbackOrder, cfg.sessions.fallbackOrder);
+    assert.equal(accountOrderView(after, "codex")?.blockPaid, blockPaid);
+  }
+  for (const monthlyLimitCents of [0, 12000]) {
+    const legacy = normalizeConfig({ upstreams: config().upstreams, sessions: { accountPriorities: { codex: { order, monthlyLimitCents } } } });
+    assert.deepEqual(legacy.sessions.fallbackOrder.paid, { "codex-work": "skip", codex: "skip" });
   }
 });
 
@@ -595,7 +652,7 @@ test("only separate current approval admits an API connection with no plan windo
   assert.equal(payments.approve(id, grant), true);
   advance(50_000);
   assert.equal(choose()?.chosen?.upstream, "codex", "expires at the boundary");
-  cfg.sessions.accountPriorities.codex.onPaymentDenied = "stop";
+  cfg.sessions.fallbackOrder.then = "ask";
   assert.equal(choose()?.chosen, null);
   signIn(codexIdentity(null, false));
   assert.equal(payments.approve(id, { ...grant, until: now + 90_000 }), false);
@@ -608,9 +665,9 @@ test("approvals cannot follow another login or a removed and restored connection
   for (const change of ["logout", "different billing", "removed", "disabled", "profile"]) {
     assert.ok(payments.approve(id, grant), change);
     if (change === "removed") {
-      cfg.sessions.accountPriorities.codex.order = ["codex"];
+      setOrder(cfg, { order: ["codex"] });
       changed();
-      cfg.sessions.accountPriorities.codex.order = [...order];
+      setOrder(cfg, { order: [...order] });
     } else if (change === "disabled") {
       cfg.upstreams[1].enabled = false;
       changed();
@@ -629,23 +686,22 @@ test("approvals cannot follow another login or a removed and restored connection
   }
 });
 
-test("a requested hard ceiling stops all paid starts, even with a reported balance or repeated simultaneous choices", async () => {
+test("paid use skipped in the order stops all paid starts, even with a reported balance or repeated simultaneous choices", async () => {
   const { id, accounts, read, choose, payments, cfg, grant } = paidSetup();
   assert.ok(payments.approve(id, grant));
-  const policy = cfg.sessions.accountPriorities.codex;
   for (const credits of [null, { has: true, unlimited: false, balance: "1000" }]) {
     accounts.report(id, { source: "account/rateLimits/read", credits });
-    policy.monthlyLimitCents = 10000;
+    setOrder(cfg, { blockPaid: true });
     assert.equal(choose()?.chosen?.upstream, "codex");
-    assert.match(choose()?.rows[0].reason || "", /ceiling/i);
+    assert.match(choose()?.rows[0].reason || "", /skips paid use/i);
     assert.equal(payments.reserve(id, "metered"), null);
-    policy.onPaymentDenied = "stop";
+    cfg.sessions.fallbackOrder.then = "ask";
     const calls = [];
     const result = await selectAccount(ask, read, async (up) => { calls.push(up); });
     assert.equal(result?.chosen, null);
-    assert.match(result?.error || "", /ceiling/i);
+    assert.match(result?.error || "", /skips paid use/i);
     assert.deepEqual(calls, []);
-    policy.onPaymentDenied = "skip";
+    cfg.sessions.fallbackOrder.then = "next";
   }
   assert.equal(payments.approve(id, grant), false);
 });
@@ -690,11 +746,11 @@ test("reserve at most one automatic paid start and recheck permission at the las
 
 test("revoke while usage is being checked, stop before any later automatic account", async () => {
   const { payments, grant, cfg, read, id, report, signIn, advance } = paidSetup();
-  cfg.sessions.accountPriorities.codex.onPaymentDenied = "stop";
+  cfg.sessions.fallbackOrder.then = "ask";
   advance(61_000);
   signIn();
   assert.ok(payments.approve(id, { ...grant, until: now + 120_000 }));
-  cfg.sessions.accountPriorities.codex.order = ["codex", id, "codex-other"];
+  setOrder(cfg, { order: ["codex", id, "codex-other"] });
   const calls = [];
   const result = await selectAccount(ask, read, async (up) => {
     calls.push(up);
@@ -762,7 +818,7 @@ test("the saved order and original credit reading survive a real restart without
   const { store, accounts, payments } = open();
   try {
     const cfg = config();
-    cfg.sessions.accountPriorities.codex.onPaymentDenied = "stop";
+    cfg.sessions.fallbackOrder.then = "ask";
     store.set(cfg);
     store.save();
     const credits = { has: true, unlimited: false, balance: "5" };
@@ -771,15 +827,15 @@ test("the saved order and original credit reading survive a real restart without
     await accounts.saved();
     assert.ok(payments.approve(id, { billing: "extra", until: now + 30_000, uncapped: true }));
     const after = open();
-    assert.deepEqual(after.store.get().sessions.accountPriorities, cfg.sessions.accountPriorities);
+    assert.deepEqual(after.store.get().sessions.fallbackOrder, cfg.sessions.fallbackOrder);
     assert.deepEqual(after.payments.view(id).credits, { ...credits, at: now, source: "account/rateLimits/read" });
     assert.equal(after.payments.view(id).until, null);
     assert.equal(after.payments.reserve(id, "extra"), null);
     const next = structuredClone(store.get());
-    next.sessions.accountPriorities.codex.monthlyLimitCents = 1;
+    next.sessions.fallbackOrder.paid = { [id]: "skip" };
     store.set(next);
     store.set(cfg);
-    assert.equal(payments.reserve(id, "extra"), null, "removing the ceiling does not restore prior uncapped consent");
+    assert.equal(payments.reserve(id, "extra"), null, "asking about paid use again does not restore prior uncapped consent");
   } finally {
     await accounts.saved();
     await removeDirs(dataDir);
@@ -788,9 +844,8 @@ test("the saved order and original credit reading survive a real restart without
 
 test("stop on a denied payment also holds when a stale API sign-in cannot be refreshed", async () => {
   const { cfg, id, report, read, advance } = paidSetup();
-  const policy = cfg.sessions.accountPriorities.codex;
-  policy.onPaymentDenied = "stop";
-  policy.monthlyLimitCents = 0;
+  setOrder(cfg, { blockPaid: true });
+  cfg.sessions.fallbackOrder.then = "ask";
   advance(61_000);
   report("codex");
   const calls = [];
@@ -799,9 +854,9 @@ test("stop on a denied payment also holds when a stale API sign-in cannot be ref
   assert.deepEqual(calls, [id]);
   assert.equal(result?.chosen, null);
   assert.match(result?.error || "", /sign-in/);
-  policy.onPaymentDenied = "skip";
+  cfg.sessions.fallbackOrder.then = "next";
   assert.equal((await selectAccount(ask, read, check))?.chosen?.upstream, "codex");
-  policy.onPaymentDenied = "stop";
+  cfg.sessions.fallbackOrder.then = "ask";
   const exhausted = await selectAccount(ask, read, async (up) => {
     report(up, undefined, [{ ...room, usedPercent: 100 }]);
   });
@@ -857,10 +912,9 @@ test("a working account stays selected until an opted-in return has new evidence
   const request = { ...ask, previous: { upstream: "codex", at: now } };
   const chosen = () => accountChoices(request, read())?.chosen?.upstream;
   assert.equal(chosen(), "codex");
-  const policy = cfg.sessions.accountPriorities.codex;
-  policy.returnToPrimary = "yes";
-  assert.ok(validateConfig(cfg).errors.some((s) => s.includes("accountPriorities")));
-  policy.returnToPrimary = true;
+  cfg.sessions.fallbackOrder.goBack = "yes";
+  assert.ok(validateConfig(cfg).errors.some((s) => s.includes("fallbackOrder")));
+  cfg.sessions.fallbackOrder.goBack = true;
   assert.deepEqual(validateConfig(cfg).errors, []);
   advance(10);
   assert.equal(chosen(), "codex", "the old reading is not a reset");
@@ -868,32 +922,35 @@ test("a working account stays selected until an opted-in return has new evidence
   assert.equal(chosen(), "codex");
   report("codex-work");
   assert.equal(chosen(), "codex-work");
-  policy.returnToPrimary = false;
+  cfg.sessions.fallbackOrder.goBack = false;
   assert.equal(chosen(), "codex");
 });
 
-test("a manual model pick clears automatic selection, even on the same model, with no change to the settings hash", () => {
+// (fails before: yes — the owner's of 12-19, one Fallback order for every chat: a model picked cleared Automatic)
+test("a model picked keeps the Fallback order, with no change to the settings hash; Automatic of before reads as on", () => {
   const original = { model: { name: model } };
-  const picked = applyPatch(original, { patch: { model: { accountPriority: "codex" } } });
-  assert.deepEqual(picked.errors, []);
-  assert.equal(picked.layer.model.accountPriority, "codex");
-  assert.equal(resolveSettings({ session: picked.layer }).hash, resolveSettings({ session: original }).hash);
-  assert.deepEqual(applyPatch(picked.layer, { patch: original }).layer, original);
-  assert.deepEqual(applyPatch(picked.layer, { unset: ["model.name"] }).layer, {});
+  const on = applyPatch(original, { patch: { model: { fallbackOrder: true } } });
+  assert.deepEqual(on.errors, []);
+  assert.equal(on.layer.model.fallbackOrder, true);
+  assert.equal(resolveSettings({ session: on.layer }).hash, resolveSettings({ session: original }).hash);
+  assert.deepEqual(applyPatch(on.layer, { patch: { model: { name: "codex/gpt-6" } } }).layer.model, { name: "codex/gpt-6", fallbackOrder: true });
+  const old = { model: { name: model, accountPriority: "codex" } };
+  assert.equal(resolveSettings({ session: old }).effective.model.fallbackOrder, true);
+  assert.equal(resolveSettings({ session: old }).hash, resolveSettings({ session: original }).hash);
+  assert.equal(resolveSettings({ session: { model: { ...old.model, fallbackOrder: false } } }).effective.model.fallbackOrder, false, "one set alone since stays alone");
+  assert.match(applyPatch(original, { patch: { model: { accountPriority: "codex" } } }).errors.join(" "), /retired.*fallbackOrder/);
 });
 
-test("continuation consent is local to the chosen automatic agent and leaves the prompt hash alone", () => {
+test("continuation consent goes with the Fallback order and leaves the prompt hash alone", () => {
   const original = { model: { name: model } };
-  const choice = { accountPriority: "codex", accountRecovery: true };
+  const choice = { fallbackOrder: true, accountRecovery: true };
   const picked = applyPatch(original, { patch: { model: choice } });
   assert.deepEqual(picked.errors, []);
   assert.deepEqual(picked.layer.model, { name: model, ...choice });
   assert.equal(resolveSettings({ session: picked.layer }).hash, resolveSettings({ session: original }).hash);
-  assert.deepEqual(applyPatch(picked.layer, { patch: original }).layer, original);
-  assert.deepEqual(applyPatch(picked.layer, { unset: ["model.accountPriority"] }).layer, original);
-  const switched = applyPatch(picked.layer, { patch: { model: { accountPriority: "claude-code" } } });
-  assert.deepEqual(switched.errors, []);
-  assert.deepEqual(switched.layer.model, { name: model, accountPriority: "claude-code" });
+  assert.deepEqual(applyPatch(picked.layer, { patch: original }).layer, picked.layer);
+  assert.deepEqual(applyPatch(picked.layer, { unset: ["model.fallbackOrder"] }).layer, original);
+  assert.deepEqual(applyPatch(picked.layer, { patch: { model: { fallbackOrder: false } } }).layer.model, { name: model, fallbackOrder: false });
 });
 
 test("the automatic account reservation belongs to this prompt and cannot survive a changed decision", async () => {
@@ -931,10 +988,10 @@ test("blocking paid use mid-turn stops follow-ups even if the block is then lift
   assert.equal(route.begin(id, model), null);
   const send = () => route.beforePrompt(read().account(id)?.identity);
   send();
-  cfg.sessions.accountPriorities.codex.blockPaid = true;
+  setOrder(cfg, { blockPaid: true });
   changed();
   assert.throws(send, { code: "ACCOUNT_CHANGED" });
-  cfg.sessions.accountPriorities.codex.blockPaid = false;
+  setOrder(cfg, { blockPaid: false });
   changed();
   assert.throws(send, { code: "ACCOUNT_CHANGED" });
   route.release();
@@ -960,9 +1017,9 @@ test("an inherited worker needs a confirmed plan on this host and a current read
   assert.equal(prepare.workerModel(choice), "");
   report(id);
   assert.equal(prepare.workerModel(choice), work);
-  cfg.sessions.accountPriorities.codex.order = ["codex"];
+  setOrder(cfg, { order: ["codex"] });
   assert.equal(prepare.workerModel(choice), "", "the saved order no longer allows Work");
-  cfg.sessions.accountPriorities.codex.order = [...order];
+  setOrder(cfg, { order: [...order] });
   const other = join(tmpdir(), "other-profile");
   cfg.upstreams[1].acp.home = other;
   assert.equal(prepare.workerModel(choice), "", "the same account name cannot move to a new profile");
@@ -994,7 +1051,7 @@ test("a follow-up in the same active turn never reroutes when a plan reading age
 test("a return to the primary checks its stale plan once, only when the person opted in", async () => {
   for (const enabled of [false, true]) {
     const { read, advance, report, cfg } = setup();
-    cfg.sessions.accountPriorities.codex.returnToPrimary = enabled;
+    cfg.sessions.fallbackOrder.goBack = enabled;
     const request = { ...ask, previous: { upstream: "codex", at: now } };
     report("codex-work", undefined, [{ ...room, usedPercent: 100 }]);
     advance(61_000);

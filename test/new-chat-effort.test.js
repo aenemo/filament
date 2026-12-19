@@ -50,7 +50,9 @@ const box = (defaults) => {
   return { c, chat, now };
 };
 
-test("a chat can use an account order on its first message, and picking the same model restores manual selection", async (t) => {
+// (fails before: yes — the owner's of 12-19, one Fallback order for every chat: a new chat started on one account
+// alone, and a model picked ended Automatic)
+test("a new chat starts on the Fallback order, keeps it through a model pick, and can run on one account alone", async (t) => {
   const element = g.HTMLElement;
   const fetch = g.fetch;
   g.fetch = async () => ({ ok: true, status: 200, json: async () => ({ chosen: { upstream: "a" }, rows: [{ upstream: "a", billing: "plan" }] }) });
@@ -61,12 +63,13 @@ test("a chat can use an account order on its first message, and picking the same
   const page = /** @type {any} */ (doc.document.body);
   b.c.setFamilies([{ ...FAMILIES[0], codingAgent: true }]);
   const row = { upstream: "a", agent: "claude-code", agentName: "Claude Code", label: "Home", account: null };
-  const priority = { policy: { order: ["a", "b"] }, failover: true, askHandoff: false };
+  const priority = { policy: { order: ["a", "b"] }, askHandoff: false };
   b.c.setAccounts(/** @type {any} */ ([{ ...row, priority }, { ...row, upstream: "b", label: "Office", priority }]));
+  assert.equal(b.now().body.settings, undefined, "untouched: the server puts it on the order");
   b.c.openModel();
   const pick = page.querySelector(".mp-account");
   assert.ok(pick);
-  assert.match(pick.textContent, /Manual.*Home/);
+  assert.match(pick.textContent, /Automatic/);
   pick.dispatch("click");
   const sheet = page.querySelector(".zc-dialog");
   assert.deepEqual(sheet.querySelectorAll(".acl-name").map((r) => r.textContent), ["1. Home", "2. Office"]);
@@ -75,28 +78,26 @@ test("a chat can use an account order on its first message, and picking the same
   recovery.checked = true;
   sheet.querySelectorAll(".zc-dialog-foot button").at(-1).dispatch("click");
   await new Promise((done) => setImmediate(done));
-  assert.deepEqual(b.now().body.settings?.model, { accountPriority: "claude-code", accountRecovery: true });
+  assert.deepEqual(b.now().body.settings?.model, { fallbackOrder: true, accountRecovery: true });
   assert.match(page.querySelector(".model-name").textContent, /Automatic/);
   b.chat.meta = "orchestrator";
   b.chat.metaPinsModel = true;
-  assert.equal(b.now().body.model, "a/opus", "the order belongs to this model");
+  assert.equal(b.now().body.model, "", "an orchestrator's chat keeps its card's list");
+  delete b.chat.meta;
+  delete b.chat.metaPinsModel;
+  b.c.openModel();
+  page.querySelector(".mp-row").dispatch("click");
+  assert.deepEqual(b.now().body.settings?.model, { fallbackOrder: true, accountRecovery: true }, "a model picked keeps the order");
   b.c.openModel();
   page.querySelector(".mp-account").dispatch("click");
   const buttons = page.querySelectorAll(".zc-dialog-foot button");
   buttons.find((/** @type {any} */ button) => button.textContent === "Use manual").dispatch("click");
   await new Promise((done) => setImmediate(done));
-  assert.equal(b.now().body.model, "", "removing the order restores the orchestrator's list");
-  delete b.chat.meta;
-  delete b.chat.metaPinsModel;
-  b.c.openModel();
-  page.querySelector(".mp-account").dispatch("click");
-  page.querySelectorAll(".zc-dialog-foot button").at(-1).dispatch("click");
-  await new Promise((done) => setImmediate(done));
-  assert.ok(b.now().body.settings?.model?.accountPriority);
+  assert.deepEqual(b.now().body.settings?.model, { fallbackOrder: false });
+  assert.doesNotMatch(page.querySelector(".model-name").textContent, /Automatic/);
   b.c.openModel();
   page.querySelector(".mp-row").dispatch("click");
-  assert.equal(b.now().body.settings, undefined);
-  assert.doesNotMatch(page.querySelector(".model-name").textContent, /Automatic/);
+  assert.deepEqual(b.now().body.settings?.model, { fallbackOrder: false }, "and one account alone likewise");
   b.chat.runOn = "other";
   b.c.openModel();
   assert.equal(page.querySelector(".mp-account"), null);
@@ -119,7 +120,7 @@ test("an exhausted order can be saved for later, but a stale preview cannot chan
   const b = box({ effort: "high" });
   b.c.setFamilies([{ ...FAMILIES[0], codingAgent: true }]);
   b.c.setAccounts(/** @type {any} */ ([{ upstream: "a", agent: "claude-code", agentName: "Claude Code", label: "Home",
-    priority: { policy: { order: ["a"] }, failover: true, askHandoff: false } }]));
+    priority: { policy: { order: ["a"] }, askHandoff: false } }]));
   b.c.openModel();
   page.querySelector(".mp-account").dispatch("click");
   const sheet = page.querySelector(".zc-dialog");
@@ -128,7 +129,7 @@ test("an exhausted order can be saved for later, but a stale preview cannot chan
   use.dispatch("click");
   await new Promise((done) => setImmediate(done));
   assert.match(sheet.textContent, /settings changed/);
-  assert.equal(b.now().body.settings, undefined);
+  assert.equal(b.now().body.settings, undefined, "as it starts");
   stale = false;
   const again = sheet.querySelectorAll("button").find((/** @type {any} */ btn) => btn.textContent === "Check again");
   again.dispatch("click");
@@ -139,17 +140,17 @@ test("an exhausted order can be saved for later, but a stale preview cannot chan
   again.dispatch("click");
   await new Promise((done) => setImmediate(done));
   assert.equal(checks, before + 1);
-  assert.deepEqual(b.now().body.settings?.model, { accountPriority: "claude-code", accountRecovery: true });
+  assert.deepEqual(b.now().body.settings?.model, { fallbackOrder: true, accountRecovery: true });
 });
 
-test("restoring a draft keeps its account order until a manual account or backing model is chosen", () => {
+test("restoring a draft keeps its Fallback order choice through a backing model picked", () => {
   const b = box({ effort: "high" });
-  for (const name of ["a/opus", "b/opus"]) {
-    b.chat.held = { "model.accountPriority": "claude-code", "model.accountRecovery": true, "loop.permissions": "ask" };
+  for (const order of [true, false]) {
+    const held = { "model.fallbackOrder": order, "model.accountRecovery": true, "loop.permissions": "ask" };
+    b.chat.held = { ...held };
     b.c.setModel("a/opus");
-    assert.equal(b.chat.held["model.accountRecovery"], true);
-    b.c.setModel(name, { pin: true });
-    assert.deepEqual(b.chat.held, { "loop.permissions": "ask" });
+    b.c.setModel("b/opus");
+    assert.deepEqual(b.chat.held, held);
   }
 });
 
@@ -170,11 +171,11 @@ test("a saved chat can preview the order, end Automatic or reject an edit opened
   const chat = { chainId: "saved", turns: [] };
   const c = createComposer(page, { getChat: () => chat, onStop() {}, onSend: () => true, onSettingsWrite: (change) => { writes.push(change); } });
   c.setFamilies([{ ...FAMILIES[0], codingAgent: true }]);
-  const priority = { policy: { order: ["a", "b"] }, failover: true, askHandoff: false };
+  const priority = { policy: { order: ["a", "b"] }, askHandoff: false };
   const accounts = ["a", "b"].map((upstream, i) => ({ upstream, label: i ? "Office" : "Home", agent: "claude-code", agentName: "Claude Code", priority }));
   c.setAccounts(/** @type {any} */ (accounts));
-  const model = { name: "a/opus", accountPriority: "claude-code", accountRecovery: true };
-  c.setSessionView({ settings: { effective: { model } } }, true);
+  const model = { name: "a/opus", fallbackOrder: true, accountRecovery: true };
+  c.setSessionView({ settings: { effective: { model }, orderAgent: "claude-code" } }, true);
   const open = () => {
     c.openModel();
     page.querySelector(".mp-account").dispatch("click");
@@ -189,7 +190,7 @@ test("a saved chat can preview the order, end Automatic or reject an edit opened
   assert.equal(writes.length, 0);
   sheet.querySelectorAll(".zc-dialog-foot button")[1].dispatch("click");
   await new Promise((done) => setImmediate(done));
-  assert.deepEqual(writes, [{ unset: ["model.accountPriority", "model.accountRecovery"] }]);
+  assert.deepEqual(writes, [{ patch: { model: { fallbackOrder: false } }, unset: ["model.accountRecovery"] }]);
   const next = open();
   chat.chainId = "another";
   next.querySelectorAll(".zc-dialog-foot button").at(-1).dispatch("click");

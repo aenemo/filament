@@ -106,16 +106,16 @@ A coding agent's account is under Settings › Coding agents instead, and every 
 - Run `filament agents order codex --json` for the connections and saved order. Substitute the agent ID.
   Preview `filament agents order codex set <first-id> <next-id>` with the complete list. Other changes
   use `return on|off`, `denied stop|skip`, `paid block|review` or `disable` in place of `set …`.
-  Explain that the order applies to all chats on Automatic for that agent. Pinned chats stay pinned.
+  Explain that the order applies to every chat that uses the Fallback order. Pinned chats stay pinned.
   After explicit approval, repeat with `--yes` and verify the saved order. If the desktop needs the
   person's confirmation, relay the review instructions. Never change global Backups to fix one order.
 - Read `filament agents limits --json` for saved orders and billing. Use
   `filament agents preview codex chat <id>` to check the chat or
   `filament agents preview codex model <model>` for a model. This may refresh readings. It sends no
   message and reserves nothing. Report the current account, the next choice, any eligible backup
-  and why others were skipped. Check **Backups** if only the original account can run.
-  With permission use `filament set model.accountPriority codex --chat <id>` or
-  `filament set model.accountPriority --unset --chat <id>` for manual. Preview again to verify.
+  and why others were skipped.
+  With permission use `filament set model.fallbackOrder true --chat <id>` or
+  `filament set model.fallbackOrder false --chat <id>` for one account alone. Preview again to verify.
   If no account qualifies, leave the unsent draft for the person to review. **Wait** keeps it without
   scheduling a send. Files in the draft need reattaching after a reload.
 - A move can share chat history with the destination. **Ask before a handoff** requires confirmation.

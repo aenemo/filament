@@ -138,16 +138,18 @@ export function createReplayCompare({ sessions, archive, usage, runs, events, co
     if (atTurn >= 1) {
       const f = await sessions.fork(id, { atTurn, strategy, settings: defaults ? "project" : "inherit" });
       forkId = String(f.chainId);
-      if (patch)
-        try {
-          sessions.patchSettings(forkId, { patch }, { via: "replay-compare" });
-        } catch (/** @type {any} */ e) {
-          throw Object.assign(new Error(`the copy ${forkId} could not take the settings: ${e?.message || e}`), { status: 400 });
-        }
+      // It replays on the model it names alone, as a fresh copy does: no Fallback order where the patch names none.
+      const alone = { ...patch, model: { ...patch?.model, fallbackOrder: patch?.model?.fallbackOrder ?? false } };
+      try {
+        sessions.patchSettings(forkId, { patch: alone }, { via: "replay-compare" });
+      } catch (/** @type {any} */ e) {
+        throw Object.assign(new Error(`the copy ${forkId} could not take the settings: ${e?.message || e}`), { status: 400 });
+      }
     } else {
       // A fresh copy starts as a new chat does, from your defaults, the patch over them — made from its chat, so one of
-      // the person's in the copy Run on placed for it works there too (sessions `create`'s `source`).
-      const row = sessions.create({ cwd: chain.meta?.cwd || a.getProject(chain.project_id)?.cwd || process.cwd(), model: chain.model || null, title: `replay of ${chain.title || id}`, settings: patch, kind: "fork", source: id });
+      // the person's in the copy Run on placed for it works there too (sessions `create`'s `source`). It replays on the
+      // model it names alone: no Fallback order.
+      const row = sessions.create({ cwd: chain.meta?.cwd || a.getProject(chain.project_id)?.cwd || process.cwd(), model: chain.model || null, title: `replay of ${chain.title || id}`, settings: patch, kind: "fork", source: id, order: false });
       forkId = String(row.id);
       a.mergeMeta(forkId, { replayOf: { from: id, atTurn: 0 } });
     }

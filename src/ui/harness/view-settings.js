@@ -31,6 +31,9 @@ export const viewSettingsOf = (doc) => ({
   // Started read-only in a folder it shares (a read-only orchestrator's thread or flow box): the mode chip says it reads,
   // whatever its orchestrator or mode now.
   readOnlyPinned: doc.readOnlyPinned === true,
+  // The coding agent whose logins its turns walk on the Fallback order, as the server reads its model's route: the
+  // model chip's Automatic, whether or not this page's catalogue lists the model.
+  orderAgent: typeof doc.orderAgent === "string" ? doc.orderAgent : null,
   ...(doc.knobs ? { knobs: doc.knobs } : {}),
 });
 

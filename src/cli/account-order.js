@@ -33,7 +33,7 @@ export async function accountOrder({ client, flags, out }, [agent, action, ...ar
   const rows = agents.filter((row) => row.agent === agent && row.priority);
   if (!rows.length) throw new CliError("No account order available for this coding agent. Check filament agents list.");
   const connections = rows.map((r) => ({ id: r.upstream, off: !!r.off, billing: r.priority.payment?.billing || null }));
-  const { policy: was, failover, askHandoff } = rows[0].priority;
+  const { policy: was, askHandoff } = rows[0].priority;
   const next = action ? change(was, action, args, connections) : was;
   let policy = next;
   let desktop = false;
@@ -53,13 +53,13 @@ export async function accountOrder({ client, flags, out }, [agent, action, ...ar
   const review = desktop ? "Review this change in Library › Accounts & limits in the desktop app."
     : needsPerson ? "Repeat with --yes to save this order." : "";
   if (flags.json === true) {
-    out(JSON.stringify({ agent, connections, failover, askHandoff, policy, paidBlocked, applied, needsPerson,
+    out(JSON.stringify({ agent, connections, askHandoff, policy, paidBlocked, applied, needsPerson,
       ...(needsPerson && { was, review }) }));
   } else {
     const state = needsPerson ? "Proposed" : applied ? "Saved" : "Current";
     out(`${state} for ${agent} · ${policy?.order.join(" → ") || "no order"}`);
     out(`Connections · ${connections.map((c) => c.id + (c.off ? " (off)" : "")).join(", ")}`);
-    out(`Machine backups ${failover ? "on" : "off"} · ${askHandoff ? "ask before handoff" : "automatic handoff when safe"}`);
+    out(askHandoff ? "Ask before handoff" : "Automatic handoff when safe");
     if (policy) {
       out(`Return to primary ${policy.returnToPrimary ? "on" : "off"} · ${policy.onPaymentDenied || "skip"} when payment is denied`);
       out(paidBlocked ? "Automatic paid use is blocked." : "Paid use needs separate, time-limited approval for each account.");

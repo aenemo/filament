@@ -41,7 +41,7 @@ const PAGE = `<!doctype html><html data-motion="off"><meta charset="utf-8">
   picker.set("codex/gpt-test");
   const rows = ["home", "work"].map(upstream => ({
     upstream, agent: "codex", agentName: "Codex", label: upstream.padEnd(40, "W"),
-    priority: { policy: { order: ["home", "work"] }, failover: true, askHandoff: true },
+    priority: { policy: { order: ["home", "work"] }, askHandoff: true },
   }));
   window.paid = async () => {
     const preview = window.fetch;

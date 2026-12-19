@@ -6,10 +6,11 @@ import { resolve } from "node:path";
 import { diffFiles } from "../../adapters/git/changes.js";
 import { folderKey } from "../../adapters/git/discover.js";
 import { snapshotTree } from "../../adapters/git/snapshot.js";
+import { goesOnAfterCut } from "../../core/fallback-order.js";
 
 /** @typedef {NonNullable<import("./account-route.js").AccountRoute["work"]>} Work
  * @typedef {{ source: number, n: number, from: string, tried: import("../../core/account-priority.js").Attempt[],
- *   cwd: string, cfg: any, automatic: string, hash: string, goal: any, graph: any, work: Work,
+ *   cwd: string, cfg: any, hash: string, goal: any, graph: any, work: Work,
  *   changed?: (receipt: any) => void, checkedRounds?: import("../../core/types.js").RoundChange[] }} Continuation
  */
 
@@ -73,8 +74,9 @@ export async function filesProblem(step, archive, id, signal) {
 
 /** @param {Continuation} step @param {any} chain @param {string} cwd @param {any} cfg @param {any} settings */
 export function recoveryChanged(step, chain, cwd, cfg, settings) {
-  return cfg !== step.cfg || settings.hash !== step.hash || settings.layers.session?.model?.accountPriority !== step.automatic ||
-    settings.layers.session?.model?.accountRecovery !== true || step.cwd !== cwd ||
+  // The same config and settings hash keep the model, so the agent whose logins the turn walked: the chat on the order.
+  return cfg !== step.cfg || settings.hash !== step.hash || settings.layers.session?.model?.fallbackOrder !== true ||
+    !goesOnAfterCut(cfg, settings.layers.session) || step.cwd !== cwd ||
     !isDeepStrictEqual(step.goal, chain.meta?.goal) || !isDeepStrictEqual(step.graph, chain.meta?.graph);
 }
 

@@ -13,7 +13,7 @@ const call = { type: "tool_use", id: "one" };
 const result = { type: "tool_result", tool_use_id: "one" };
 const turn = { turnId: 14, n: 3, meta: { failed: { cause: "limit" } }, work: [{ content: [call] }, { content: [result] }] };
 const work = { completed: ["one"], commands: 0, files: [], reason: "" };
-const step = { source: 14, n: 3, from: "a", tried: [{ upstream: "a" }], cfg: {}, cwd: "project", hash: "settings", automatic: "codex", graph: { rev: 1 }, goal: { status: "active" }, work };
+const step = { source: 14, n: 3, from: "a", tried: [{ upstream: "a" }], cfg: {}, cwd: "project", hash: "settings", graph: { rev: 1 }, goal: { status: "active" }, work };
 
 test("only the matching completed calls in a failed turn permit continuation", () => {
   assert.equal(workProblem(turn, work), null);
@@ -28,13 +28,16 @@ test("only the matching completed calls in a failed turn permit continuation", (
 
 test("a new goal, task update, account choice, folder or revocation cancels pending recovery", () => {
   const meta = { graph: structuredClone(step.graph), goal: structuredClone(step.goal) };
-  const model = { accountPriority: "codex", accountRecovery: true };
+  const model = { fallbackOrder: true, accountRecovery: true };
   const settings = { layers: { session: { model } }, hash: step.hash };
   assert.equal(recoveryChanged(step, { meta }, step.cwd, step.cfg, settings), false);
   for (const change of [{ graph: { rev: 2 } }, { goal: { status: "done" } }])
     assert.ok(recoveryChanged(step, { meta: { ...meta, ...change } }, step.cwd, step.cfg, settings));
-  for (const change of [{ accountPriority: "other" }, { accountRecovery: false }])
+  for (const change of [{ fallbackOrder: false }, { accountRecovery: false }])
     assert.ok(recoveryChanged(step, { meta }, step.cwd, step.cfg, { ...settings, layers: { session: { model: { ...model, ...change } } } }));
+  // The Fallback order's own Go on stands for the chat's consent.
+  const goOn = { sessions: { fallbackOrder: { goOn: true } } };
+  assert.equal(recoveryChanged({ ...step, cfg: goOn }, { meta }, step.cwd, goOn, { ...settings, layers: { session: { model: { fallbackOrder: true } } } }), false);
   assert.ok(recoveryChanged(step, { meta }, "other", step.cfg, settings));
   assert.ok(recoveryChanged(step, { meta }, step.cwd, {}, settings));
   assert.ok(recoveryChanged(step, { meta }, step.cwd, step.cfg, { ...settings, hash: "changed" }));

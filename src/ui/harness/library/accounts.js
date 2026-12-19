@@ -380,8 +380,7 @@ export function renderAccounts(body, cb, io = {}) {
           ...order.map((r) => billingRow(r, t)));
       }),
       m("p", { class: "acl-quiet" },
-        m("a", { href: routeFor("settings", { section: "providers" }) }, rows.find((r) => r.priority)?.priority?.failover ? "Backups on" : "Backups off"),
-        " · ", m("a", { href: routeFor("settings", { section: "experimental" }) },
+        m("a", { href: routeFor("settings", { section: "experimental" }) },
           rows.find((r) => r.priority)?.priority?.askHandoff ? "Ask before a handoff" : "Automatic handoff when history fits")));
   };
 
