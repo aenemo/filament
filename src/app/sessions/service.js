@@ -5,7 +5,7 @@
 // fork. One live turn per session; a second sender gets 409 and the steer mailbox.
 import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { billingForModel, isWorkerSpeed, workerSpeed, outputCeiling, findRoute, findUpstream, renderUpstreamModel, priceCardFor, upstreamSupports, oneMToAdd, thinkingOnWire } from "../../core/routing.js";
+import { billingForModel, isWorkerSpeed, workerSpeed, outputCeiling, findRoute, findUpstream, renderUpstreamModel, priceCardFor, upstreamSupports, oneMToAdd, thinkingOnWire, withoutEffort } from "../../core/routing.js";
 import { agentFollowsInTurn, agentFollowsNoneWhy, agentHoldsLineInTurn, agentKey, agentTitle, agentToolsAnew } from "../../core/catalogues.js";
 import { isAgentUpstream } from "../../core/schema.js";
 import { orderFor, orderOf } from "../../core/account-priority.js";
@@ -1525,7 +1525,10 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const inner = parseAgentModel(model)?.model || model;
     const coding = !!agentSessionOf(cfg, inner);
     const route = !coding && findRoute(cfg, inner);
-    const native = route ? { model: inner, upstream: route.upstream, thinking: thinkingOnWire(cfg, inner) } : null;
+    // The lane a turn's receipt is read in: the model whatever level its requests go at, so the send (`-xhigh`), a preview
+    // and a compaction (the bare name) read one receipt alike; another model or upstream is another lane.
+    const lane = (/** @type {string} */ name) => withoutEffort(String(name || ""), cfg);
+    const native = route ? { model: lane(inner), upstream: route.upstream, thinking: thinkingOnWire(cfg, inner), lane } : null;
     const briefing = !!native && eff?.memory?.briefing !== false && !!(chain.briefing || chain.meta?.briefingSeat?.harness?.text);
     const standing = weighStanding(chain, coding, briefing, continued);
     const args = { settings: eff, ...(seed || recallOf(cfg, model)), newUser, model, factor: calibFactorFor(cfg, calib), media, ...(maxTokens > 0 ? { maxTokens } : {}), stream, window, fixed, agentHolds, asks, ...(answers ? { answers: true } : {}) };
@@ -1563,7 +1566,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       /** @type {import("./compactor.js").MeasureFn} */
       measure: async ({ turns, compactions }) => {
         const c = await run(turns, compactions);
-        return { sent: c.report.sentTokens + c.report.fixedTokens, earlier: c.report.earlierTokens, perTurn: c.report.turns.map((t) => ({ n: t.n, tokens: t.tokens })) };
+        return { sent: c.report.sentTokens + c.report.fixedTokens, earlier: c.report.earlierTokens, perTurn: c.report.turns.map((t) => ({ n: t.n, tokens: t.tokens })), ...(c.report.receipt ? { counted: true } : {}) };
       },
     };
   };
@@ -2309,7 +2312,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     const size = Number(window) > 0 ? Number(window) : Number(report.window) || 0;
     if (!(size > 0) || !waiting.length) return { taken: [...waiting], owed: [] };
     const weigh = blockWeigher(cfg, calib);
-    const ratio = contextRatio(report.contextRatio);
+    const ratio = contextRatio(report.contextRatio, report.factor);
     const tokensOf = (/** @type {Waited} */ w) => Math.round(ratio * (w.raw ??= weigh(w.text)));
     const own = Math.max(0, report.sentTokens - report.earlierTokens - carrying.taken.reduce((n, w) => n + tokensOf(w), 0));
     const before = Number(held) > 0 ? Number(held) : report.fixedTokens + report.earlierTokens;

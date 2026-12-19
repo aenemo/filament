@@ -21,7 +21,7 @@ import { usageAndCost } from "../../../core/usage-cost.js";
 import { createTierSniffer } from "../../../core/wire/usage.js";
 import { estimateBodyTokens } from "../../../core/tokens.js";
 import { parseModelSuffix } from "../../../core/shaping.js";
-import { observeRatio, totalInputOf } from "../../../services/token-calib.js";
+import { observeRatio, sampleable, totalInputOf } from "../../../services/token-calib.js";
 import { openHead, sseHead } from "../respond.js";
 import { endOfRound, errorWordsOf } from "./verdict.js";
 
@@ -371,11 +371,12 @@ export async function streamReply(ctx, { config, log, usage, finish }, rc, loop)
   // plausibility band happily passes.
   if (!st.error) {
     const ti = totalInputOf(st.usage);
+    // A body that is not all its provider read (`sampleable`) is no sample: it weighs nothing here.
     if (ti)
       observeRatio(
         p.upstream.id,
         parseModelSuffix(p.shaped?.body?.model || body.model, cfg.rules).base,
-        () => estimateBodyTokens(p.shaped?.body, "request", null, { weights: ctx.weights ?? null }),
+        () => (sampleable(p.shaped?.body) ? estimateBodyTokens(p.shaped?.body, "request", null, { weights: ctx.weights ?? null }) : 0),
         ti,
       );
   }

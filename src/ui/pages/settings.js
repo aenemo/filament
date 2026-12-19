@@ -151,13 +151,13 @@ export function settings() {
       const rows = state.tokenCalib || [];
       return h("div", { class: "calib-panel", style: "margin-top:14px" },
         h("h3", {}, "Token calibration"),
-        h("p", { class: "muted small" }, "Learned from the usage real replies already state — nothing is ever sent anywhere to learn it. A factor scales that pair's estimates wherever Filament sizes by them: the session composer, the context stamp on every request, count_tokens, the agent loop's window edge. Providers that never report usage never appear; their estimates stay class-weighted. A factor serves after three real replies. A coding agent's own counts teach nothing (they are its whole context's, not one request's): its row says which model its turns were counted under, and its estimates borrow that model's factor from an upstream Filament calls directly, once one has learned it."),
+        h("p", { class: "muted small" }, "Learned from the usage real replies already state — nothing is ever sent anywhere to learn it. A factor scales that pair's estimates wherever Filament sizes by them: the session composer, the context stamp on every request, count_tokens, the agent loop's window edge. Providers that never report usage never appear; their estimates stay class-weighted. A factor serves after three real replies. A coding agent's own counts teach nothing (they are its whole context's, not one request's): its row says which model its turns were counted under, and its estimates borrow that model's factor from an upstream Filament calls directly, once one has learned it. A factor learned before Filament read an OpenAI Responses request whole says held: it scales nothing until three new replies teach it again."),
         rows.length
           ? h("table", { class: "tbl" },
               h("tr", {}, h("th", {}, "upstream :: model"), h("th", {}, "factor"), h("th", {}, "samples"), h("th", {}, "last learned"), h("th", {})),
               ...rows.map((e) => h("tr", {},
                 h("td", { class: "mono" }, e.key),
-                h("td", {}, e.f == null ? "—" : `×${Number(e.f).toFixed(2)}`),
+                h("td", e.held ? { class: "muted", title: "Learned before Filament read an OpenAI Responses request whole: it scales nothing until three new replies teach it again" } : {}, e.f == null ? "—" : `×${Number(e.f).toFixed(2)}${e.held ? " · held" : ""}`),
                 h("td", {}, e.as ? (e.from ? `counted as ${e.as}: borrowed from ${e.from} (${e.n})` : `counted as ${e.as}: no upstream has learned it, so the plain estimate`) : String(e.n)),
                 h("td", { class: "muted" }, e.at ? new Date(e.at).toLocaleString() : "—"),
                 h("td", {}, h("button", { onclick: async () => { try { await api("/token-calib", { method: "DELETE", body: { key: e.key } }); state.tokenCalib = undefined; toast(`Forgot ${e.key}`); if (S.tab === "observability") render(); } catch (/** @type {any} */ err) { toast(err.message, "err"); } } }, "Forget")),

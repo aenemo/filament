@@ -400,7 +400,7 @@ export function estimateBodyParts(body, scope = "conversation", { thinking = "al
     if (leftOut(v)) return { text: 0, fixed: 0 };
     const words = isMedia(v) ? media?.(v) : null;
     if (typeof words === "string") return walk(words);
-    if (v.type === "image" || v.type === "image_url") return { text: 0, fixed: IMAGE_TOKENS };
+    if (v.type === "image" || v.type === "image_url" || v.type === "input_image" || v.type === "computer_screenshot") return { text: 0, fixed: IMAGE_TOKENS };
     if (v.type === "document" && v.source)
       return v.source.type === "text"
         ? walk(v.source.data)
@@ -409,7 +409,10 @@ export function estimateBodyParts(body, scope = "conversation", { thinking = "al
           : { text: 0, fixed: 200 };
     if (v.type === "file" && v.file)
       return { text: 0, fixed: Math.min(tokensForChars(String(v.file.file_data || "").length * 0.75), 100000) };
-    if (v.type === "text") return walk(v.text);
+    // The OpenAI Responses parts: a file by its size, as above, one sent by id or address as a document is.
+    if (v.type === "input_file")
+      return { text: 0, fixed: v.file_data ? Math.min(tokensForChars(String(v.file_data).length * 0.75), 100000) : 200 };
+    if (v.type === "text" || v.type === "input_text" || v.type === "output_text") return walk(v.text);
     // A tool result that shows an image or a document (HarnessV3-Tools TL-D17): its words as their JSON, as below,
     // and each image or document at its own rate — its base64 is never text.
     if (v.type === "tool_result" && Array.isArray(v.content) && v.content.some(isMedia)) {
@@ -419,6 +422,22 @@ export function estimateBodyParts(body, scope = "conversation", { thinking = "al
     // Any other block (tool_use, tool_result, unknown): its JSON form.
     return { text: estimateTokens(v), fixed: 0 };
   };
+  /**
+   * An item of a Responses input: a message by its content, a call's output by what it says (a screenshot as a
+   * picture), a picture the model made as one, a reasoning item by its summary (its encrypted content is no text an
+   * estimate reads), a call or any other item by its JSON form.
+   * @param {any} item
+   */
+  const inputItem = (item) =>
+    item?.type === "function_call_output" || item?.type === "computer_call_output"
+      ? walk(item.output)
+      : item?.type === "image_generation_call"
+        ? { text: 0, fixed: IMAGE_TOKENS }
+        : item?.type === "reasoning"
+          ? walk((item.summary || []).map((/** @type {any} */ s) => String(s?.text || "")))
+          : item && typeof item === "object" && "content" in item && item.type !== "function_call"
+            ? walk(item.content)
+            : walk(item);
   /** A message's words: one string is weighed once while the message holds that string. @param {any} m */
   const said = (m) => {
     if (!weights || typeof m.content !== "string") return walk(m.content);
@@ -440,6 +459,20 @@ export function estimateBodyParts(body, scope = "conversation", { thinking = "al
     const c = said(m), t = walk(m.tool_calls);
     text += c.text + t.text;
     fixed += c.fixed + t.fixed;
+  }
+  // An OpenAI Responses body — the one Filament sends on that wire, or a Responses client's passed through — weighs as
+  // the Chat Completions body it stands for: its instructions a system message, each item of its input a message.
+  if (!Array.isArray(body?.messages) && (typeof body?.instructions === "string" || body?.input != null)) {
+    const ins = walk(body.instructions);
+    text += ins.text;
+    fixed += ins.fixed;
+    const items = typeof body.input === "string" ? [{ role: "user", content: body.input }] : Array.isArray(body.input) ? body.input : [];
+    for (const item of items) {
+      fixed += 4;
+      const w = inputItem(item);
+      text += w.text;
+      fixed += w.fixed;
+    }
   }
   if (scope === "request") {
     const tools = walk(body.tools), choice = walk(body.tool_choice);
@@ -470,10 +503,33 @@ const thinkingLeftOut = (b, thinking) => thinking !== "all" && (b?.type === "thi
 /** OpenAI output can include reasoning even on a text-only reply. @param {any[]} reply @param {string} [thinking] */
 export const carriesReply = (reply, thinking = "all") => thinking !== "none" && !reply.some(b => thinkingLeftOut(b, thinking));
 
-/** Ignore counts whose units do not resemble the request's token estimate. @param {number | undefined} value */
-export const contextRatio = value => value != null && value >= 0.34 && value <= 3 ? value : 1;
+/**
+ * A provider's count over the estimate at the learned factor it was made at (`factor`), read where it is a density and
+ * not a count in other units: judged on the estimate before that factor, the band a calibration sample is held to
+ * (token-calib.js). 0.31 at ×2.27 is a count of 0.7 of the plain estimate; read alone it looked like another unit's.
+ * @param {number | undefined} value @param {number | null} [factor]
+ */
+export const contextRatio = (value, factor = null) => {
+  const plain = value != null ? value * (Number(factor) > 0 ? Number(factor) : 1) : NaN;
+  return value != null && plain >= 0.34 && plain <= 3 ? value : 1;
+};
 
-/** @typedef {{ upstream: string, model: string, prefix: string, reply: string, input: number, output: number, fixedTokens?: number, ratio?: number }} ContextReceipt */
+/** A learned factor as a ratio is kept with it: null for the plain estimate, none learned or ×1. @param {number | null | undefined} f */
+export const factorKept = (f) => (Number(f) > 0 && Number(f) !== 1 ? Number(f) : null);
+
+/**
+ * Whether two factors are one: a ratio scales only an estimate at the factor it was learned at, and the factor may have
+ * been learned again, or forgotten, since (the owner's ×2.27 of 12-19).
+ * @param {number | null | undefined} a @param {number | null | undefined} b
+ */
+export const sameFactor = (a, b) => factorKept(a) === factorKept(b);
+
+/**
+ * What the provider counted of a turn's newest request. `ratio`, its count over Filament's estimate of it, made at the
+ * learned factor `factor` (null: the plain estimate); a receipt that says no factor was written before it was kept,
+ * and its ratio is not read.
+ * @typedef {{ upstream: string, model: string, prefix: string, reply: string, input: number, output: number, fixedTokens?: number, ratio?: number, factor?: number | null }} ContextReceipt
+ */
 /** Compare the messages, ignoring archive metadata. @param {any[]} messages */
 export const messageDigest = messages => sha256(JSON.stringify(messages.map(m => [m.role, m.content])));
 
@@ -482,9 +538,10 @@ export function countedHistory(history, receipt, thinking) {
   if (!receipt || !Number.isFinite(receipt.input) || receipt.input <= 0 || history.at(-1)?.role !== "assistant") return null;
   if (messageDigest(history.slice(0, -1)) !== receipt.prefix) return null;
   const messages = history.slice(-1);
+  const ratio = receipt.ratio != null && "factor" in receipt ? contextRatio(receipt.ratio, receipt.factor) : 1;
   const reply = receipt.output > 0 && thinking !== "none" && messageDigest(messages) === receipt.reply
     ? receipt.output
-    : Math.round(contextRatio(receipt.ratio) * estimateBodyTokens({ messages }, "conversation", null, { thinking }));
+    : Math.round(ratio * estimateBodyTokens({ messages }, "conversation", ratio === 1 ? null : receipt.factor, { thinking }));
   return receipt.input + reply;
 }
 

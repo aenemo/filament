@@ -1697,7 +1697,9 @@ export function createAgentLoopTurn(deps) {
     // What the session's MCP servers add to every request — their tools and the prompt's sentence naming them: the
     // loop's furniture with them less without — kept on the session for `/autofit` (TL-D22), whose furniture
     // (`loopFixedOf`) counts it for the servers the session still has, each server's share in proportion to its
-    // tools' weight. Rewritten only when it changed.
+    // tools' weight. Rewritten only when it changed. What it moved since the turn's composition weighed it (`mcpMoved`)
+    // goes into the turn's receipt: its count holds the servers as this turn connected them.
+    let mcpMoved = 0;
     if (!host && sessionChain && archiveOf?.mergeMeta && archiveOf?.metaOf) {
       const live = mcpServers.filter((s) => s.conn);
       // The skill tool is the skills', not a server's: it stays on the loop's side of the split.
@@ -1720,6 +1722,9 @@ export function createAgentLoopTurn(deps) {
       });
       const had = archiveOf.metaOf(sessionChain, ["mcpWeight"])?.mcpWeight;
       if (JSON.stringify(weight) !== JSON.stringify(had || [])) archiveOf.mergeMeta(sessionChain, { mcpWeight: weight.length ? weight : undefined });
+      // The composition counted what was kept of the servers the settings still have (service.js `mcpWeightOf`).
+      const kept = new Set((Array.isArray(memState?.sit?.settings?.plugins?.mcp) ? memState.sit.settings.plugins.mcp : []).filter((/** @type {any} */ m) => m && typeof m === "object").map((/** @type {any} */ m) => specKey(m)));
+      mcpMoved = weight.reduce((n, w) => n + w.tokens, 0) - (Array.isArray(had) ? had : []).reduce((/** @type {number} */ n, /** @type {any} */ w) => n + (kept.has(String(w?.key)) ? Number(w?.tokens) || 0 : 0), 0);
     }
 
     // The truthful composition stamp (option B): the `composed` pipeline stage stamped rec.view.composition from the
@@ -3467,8 +3472,8 @@ export function createAgentLoopTurn(deps) {
             ...(!newest.prompt && t.contextTokens ? { estimated: true } : {}),
             ...(base && newest.prompt && newest.parent && out.status === "done" ? { receipt: {
               model: newest.profile.model, upstream: newest.parent.upstream, input: newest.prompt,
-              fixedTokens: (composed?.fixedTokens || 0) + (memState?.prep?.composition?.briefing || 0),
-              ...(t.contextRatio ? { ratio: t.contextRatio } : {}),
+              fixedTokens: (composed?.fixedTokens || 0) + (memState?.prep?.composition?.briefing || 0) + mcpMoved,
+              ...(t.contextRatio ? { ratio: t.contextRatio, factor: t.contextFactor ?? null } : {}),
               output: carriesReply(newest.reply, newest.profile.wireThinking) ? newest.output : 0,
               prefix: messageDigest([...base, ...newest.body.messages.slice(base.length)]), reply: messageDigest([{ role: "assistant", content: newest.reply }]),
             } } : {}),

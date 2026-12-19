@@ -150,6 +150,81 @@ test("an upstream that is never calibrated: nothing is learned from it, and a fa
   }
 });
 
+// (fails before: yes — the lender was the model's row with the most replies, held or not, and a held one lent nothing)
+test("a coding agent's model borrows the factor of an upstream that is not held, where another's is", () => {
+  const dir = mkdtempSync(join(tmpdir(), "calib-lend-"));
+  const file = join(dir, "token-calib.json");
+  try {
+    writeFileSync(file, JSON.stringify({ "rs-l::mx": { f: 2.27, n: 18, at: 1 }, "cc-l::mx": { f: 1.3, n: 4, at: 1, v: 2 } }));
+    initTokenCalib({ file, uncalibrated: (id) => id === "agent-l", doubtful: (id) => id === "rs-l" });
+    observeCountedModel("agent-l", "op", [{ model: "mx", input: 10, output: 20, cacheRead: 50_000, cacheWrite: 0 }]);
+    assert.equal(calibFactor("agent-l", "op"), 1.3);
+    assert.equal(calibSnapshot().find((e) => e.key === "agent-l::op")?.from, "cc-l::mx");
+  } finally {
+    disposeTokenCalib();
+    removeTreeSync(dir);
+    initTokenCalib({});
+  }
+});
+
+// (fails before: yes — the owner's ×2.27 of 12-19: a factor an OpenAI Responses upstream learned while the estimator read
+// that body's tools alone was served on, and taught the next replies on top of it)
+test("a factor learned before Responses bodies were read whole is held where the upstream may send them, and learned again", () => {
+  const dir = mkdtempSync(join(tmpdir(), "calib-held-"));
+  const file = join(dir, "token-calib.json");
+  /** @type {string[]} */
+  const logged = [];
+  let responses = (/** @type {string} */ id) => id.toLowerCase() !== "an-h";
+  const start = () => initTokenCalib({ file, log: (_l, m) => logged.push(m), uncalibrated: (id) => id === "agent-h", doubtful: (id) => responses(id) });
+  const row = (/** @type {string} */ key) => calibSnapshot().find((e) => e.key === key);
+  try {
+    writeFileSync(file, JSON.stringify({
+      "rs-h::mh": { f: 2.27, n: 18, at: 1 },
+      "an-h::m": { f: 1.1, n: 10, at: 1 },
+      "rs-h::k": { f: 1.2, n: 5, at: 1, v: 2 },
+    }));
+    start();
+    assert.equal(calibFactor("rs-h", "mh"), null, "the factor from before is not served");
+    assert.equal(calibFactor("an-h", "m"), 1.1, "one of an upstream that sends no Responses body is");
+    assert.equal(calibFactor("rs-h", "k"), 1.2, "one learned since is");
+    assert.deepEqual({ ...row("rs-h::mh"), at: 0 }, { key: "rs-h::mh", f: 2.27, n: 18, at: 0, held: true }, "kept on file, said held");
+    assert.ok(logged.some((m) => m.startsWith("estimator ×2.27 for rs-h::mh held:")), logged.join("\n"));
+    // A coding agent's model that borrows it borrows nothing while it is held.
+    observeCountedModel("agent-h", "opus", [{ model: "mh", input: 10, output: 20, cacheRead: 50_000, cacheWrite: 0 }]);
+    assert.equal(calibFactor("agent-h", "opus"), null, "not lent");
+
+    // Held across a restart, whatever the upstream's wire says since; nothing on file moves while nothing is learned.
+    disposeTokenCalib();
+    const kept = readFileSync(file, "utf8");
+    responses = () => false;
+    start();
+    assert.equal(calibFactor("rs-h", "mh"), null, "still held once the upstream is set to Chat Completions");
+    disposeTokenCalib();
+    assert.equal(readFileSync(file, "utf8"), kept, "a reload changes nothing");
+    responses = (id) => id.toLowerCase() !== "an-h";
+    start();
+
+    // The next replies teach it again from what they say: served from the third, nothing of ×2.27 in it.
+    observeRatio("rs-h", "mh", () => 1000, 1000);
+    observeRatio("rs-h", "mh", () => 1000, 1000);
+    assert.equal(calibFactor("rs-h", "mh"), null, "two replies are not enough");
+    observeRatio("rs-h", "mh", () => 1000, 1000);
+    assert.equal(calibFactor("rs-h", "mh"), 1);
+    assert.deepEqual({ ...row("rs-h::mh"), at: 0 }, { key: "rs-h::mh", f: 1, n: 3, at: 0 });
+    assert.equal(calibFactor("agent-h", "opus"), 1, "and lent again");
+    // A healthy factor from before goes on learning where it was.
+    observeRatio("an-h", "m", () => 1000, 1500);
+    assert.equal(row("an-h::m")?.n, 11);
+    disposeTokenCalib();
+    const onFile = JSON.parse(readFileSync(file, "utf8"));
+    assert.deepEqual([onFile["rs-h::mh"].v, onFile["rs-h::mh"].held, onFile["an-h::m"].v], [2, undefined, 2], "both written as learned by this estimator");
+  } finally {
+    disposeTokenCalib();
+    removeTreeSync(dir);
+    initTokenCalib({});
+  }
+});
+
 // (fails before: yes — HarnessV4_Tasks C19: a coding agent's model was served no factor at all, so its session's copy
 // was weighed on the plain estimate, a quarter high for the owner's Opus; the store had no word of which model an
 // agent's own name stands for)

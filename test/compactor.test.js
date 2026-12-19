@@ -12,7 +12,7 @@ import { SummaryRefusal } from "../src/core/failure.js";
 import { sameModel, sideAfterRefusal, summaryCallRoom, summaryMemory } from "../src/app/sessions/compactor.js";
 import { createCompactor, chooseWriter, cheaperOf, pricedOf, compactionSettingsOf, summaryEstimate, filler, SUMMARY_ESTIMATE_PAST, writerWindow, roundsForkInstruction, ASSUMED_WINDOW, FORK_SUMMARY_INSTRUCTION, FORK_MIN_TOKENS, FORK_INSTRUCTION_TOKENS } from "../src/app/sessions/compactor.js";
 import { compose } from "../src/app/sessions/compose.js";
-import { DEFAULT_OUTPUT_TOKENS, fittedMaxTokens, replyHeadroom } from "../src/core/tokens.js";
+import { DEFAULT_OUTPUT_TOKENS, fittedMaxTokens, messageDigest, replyHeadroom } from "../src/core/tokens.js";
 import { shapePlan, compactedShapeOf } from "../src/app/sessions/shapes.js";
 import { compactionHead, copyTurns, pointedOf, summaryPieces, summaryRequest, transcriptOf, SUMMARY_ESTIMATE_CEILING } from "../src/app/sessions/compaction.js";
 import { resolveSettings, KNOBS } from "../src/services/session-settings.js";
@@ -42,9 +42,9 @@ const NEW = { role: "user", content: [{ type: "text", text: "next" }] };
 const settingsFor = (session) => resolveSettings({ session }).effective;
 const CHAIN = { id: "c1", key: "n:c1" };
 /** The composer as the service binds it: the request each way of making room would leave. */
-const measureFor = (doc, window) => async ({ turns, compactions }) => {
-  const c = await compose({ turns, compactions, settings: doc, newUser: NEW, model: "m", window });
-  return { sent: c.report.sentTokens, earlier: c.report.earlierTokens, perTurn: c.report.turns.map((t) => ({ n: t.n, tokens: t.tokens })) };
+const measureFor = (doc, window, native = null) => async ({ turns, compactions }) => {
+  const c = await compose({ turns, compactions, settings: doc, newUser: NEW, model: "m", window, native });
+  return { sent: c.report.sentTokens, earlier: c.report.earlierTokens, perTurn: c.report.turns.map((t) => ({ n: t.n, tokens: t.tokens })), ...(c.report.receipt ? { counted: true } : {}) };
 };
 
 /**
@@ -507,6 +507,25 @@ test("run fold: every turn marked fold in one row with no text, the newest too; 
   const again = await runWith(r, { doc, turns, method: "fold" });
   assert.deepEqual({ ok: again.ok, status: again.status }, { ok: false, status: 409 });
   assert.match(again.error, /every turn is folded already/);
+});
+
+// (fails before: yes — the figure before a compaction read as counted where it was Filament's estimate alone, as the
+// owner's 612k of 12-19 did)
+test("a compaction's figure before it says ≈ unless the provider's count of the history stands behind it", async () => {
+  const doc = settingsFor({});
+  const native = { model: "m", upstream: "u" };
+  for (const counted of [false, true]) {
+    const turns = turnsOf(4);
+    if (counted) {
+      const { body } = await compose({ turns, compactions: [], settings: doc, newUser: NEW, model: "m", window: 20000, native });
+      turns[3].meta = { facts: { context: { receipt: { ...native, input: 9000, output: 0, prefix: messageDigest(body.messages.slice(0, -2)), reply: messageDigest([turns[3].final]) } } } };
+    }
+    const r = rig({ turns });
+    const out = await r.compactor.run({ chain: CHAIN, doc, turns, compactions: [], sessionModel: "m", window: 20000, measure: measureFor(doc, 20000, native), trigger: "manual", method: "fold" });
+    assert.equal(out.ok, true, out.error);
+    assert.equal(r.rows[0].detail.beforeEstimated, counted ? undefined : true);
+    assert.match(compactionFacts(r.rows[0]), counted ? /^ · 9[\d.]*k → / : /^ · ≈\d/);
+  }
 });
 
 // ---- the summaries: who writes them, and how ------------------------------------------------------------------------

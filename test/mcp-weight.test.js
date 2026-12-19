@@ -99,6 +99,31 @@ test("/autofit counts what the session's MCP servers add, as the loop measures i
   assert.equal(await fixedOf(id), before, "a server the session no longer has weighs nothing");
 });
 
+// (fails before: yes — the turn's receipt said the prompt and tools as composed before the turn connected the server,
+// which its count held: the next composition moved the count by the server's weight again, and read the chat that much
+// larger)
+test("a turn that connects a server says, with its count, the prompt and tools as the next composition weighs them", async () => {
+  const id = await sessionWith([NOTES, PAD]);
+  const before = await fixedOf(id);
+  /** A turn's receipt beside what the next composition weighs. @param {string} content @param {boolean} [asIs] */
+  const turn = async (content, asIs = false) => {
+    const t = await shim.api(`/api/sessions/${encodeURIComponent(id)}/turns`, { method: "POST", body: { content, stream: false, ...(asIs ? { sendAsIs: true } : {}) } });
+    assert.equal(t.status, 200, await t.clone().text());
+    const receipt = (await shim.record(String(t.headers.get("x-filament-request-id")))).context?.last?.receipt;
+    assert.ok(receipt, "the turn left its receipt");
+    const { current } = await (await shim.api(`/api/sessions/${encodeURIComponent(id)}/compose?dry=1`)).json();
+    return { receipt, current };
+  };
+  const both = await turn("hi");
+  assert.ok(both.current.fixed > before + 100, `the servers' tools are in: ${both.current.fixed} against ${before}`);
+  assert.equal(both.receipt.fixedTokens, both.current.fixed);
+  // One server taken off: what the composition counted was the one the settings still had.
+  await patch(id, { patch: { plugins: { mcp: [NOTES] } } });
+  const one = await turn("again", true);
+  assert.ok(one.current.fixed < both.current.fixed, `${one.current.fixed} against ${both.current.fixed}`);
+  assert.equal(one.receipt.fixedTokens, one.current.fixed);
+});
+
 // (fails before: yes — the servers' part was not counted, nor named in the note)
 test("/autofit splits the part over the servers by their tools, and names them when the loop's part alone is past the target", async () => {
   const id = await sessionWith([NOTES, PAD]);

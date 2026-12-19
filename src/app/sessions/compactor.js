@@ -109,9 +109,10 @@ export function foldedTurnsWeight(perTurn) {
 
 /**
  * @typedef {"fold" | "summary"} Method
- * @typedef {{ sent: number, earlier: number, perTurn: { n: number, tokens: number }[] }} Measure
+ * @typedef {{ sent: number, earlier: number, perTurn: { n: number, tokens: number }[], counted?: boolean }} Measure
  *   `earlier`: what the earlier turns weigh as they go — the summary before them and the turns, the system prompt, the
- *   tools and the new message aside
+ *   tools and the new message aside; `counted`: the provider's count of the history stands behind `sent` (a turn's
+ *   receipt), not Filament's estimate alone
  * @typedef {(o: { turns: any[], compactions: any[] }) => Promise<Measure>} MeasureFn
  * @typedef {{ state: "warm" | "cold" | "uncached" | "none", leftMs: number, tokens: number, model: string | null, thinking?: number | null } | null} CacheState
  * @typedef {{ cache: CacheState, write: (signal: AbortSignal | null) => Promise<{ text: string } | { error: string } | null> }} LiveSummary
@@ -633,8 +634,10 @@ export function createCompactor({ memory, config, ops, log, subagents = null, ag
     const { head, fromN, inWindow } = copyWindow(turns, compactions);
     const lead = head ? earlierOf(head) : null;
     const cur = await measure({ turns, compactions });
-    // What the session holds now: the composition — or what a coding agent's context holds.
+    // What the session holds now: the composition — or what a coding agent's context holds. A composition the provider's
+    // count stands behind for none of its history is Filament's estimate, and says so (`nowEstimated`).
     const now = Number(held) > 0 ? Number(held) : cur.sent;
+    const nowEstimated = !(Number(held) > 0) && !cur.counted;
 
     // fold: every finished turn in the window folds whole, the newest too (the owner's of 12-07: "every tool call should
     // just be folded out"), but those a mark folded already. A turn paused for the person folds as any other: the turn
@@ -791,6 +794,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, ag
     return {
       plan: {
         now,
+        ...(nowEstimated ? { nowEstimated: true } : {}),
         window: win,
         // The compaction line (the same `usableWindow` the composer and the loop aim at).
         line: win ? usableWindow(win, doc?.context?.compaction) : null,
@@ -968,7 +972,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, ag
       const list = work.lists.fold;
       const fromTurn = list[0].n, toTurn = list[list.length - 1].n;
       const marks = work.foldMarks.map((m) => ({ turnId: m.turn.turnId, shape: m.shape }));
-      const { id } = a.compactTurns(chain.id, { marks, kind, method: "fold", fromTurn, toTurn, window: "harness", detail: { ...(trigger === "switch" && { trigger }), before: p.now, after: lest.after, exact: !!lest.exact, model: null, how: "local", ...failedCall } });
+      const { id } = a.compactTurns(chain.id, { marks, kind, method: "fold", fromTurn, toTurn, window: "harness", detail: { ...(trigger === "switch" && { trigger }), before: p.now, ...(p.nowEstimated ? { beforeEstimated: true } : {}), after: lest.after, exact: !!lest.exact, model: null, how: "local", ...failedCall } });
       // A fold brings nothing back after it: the next turn's first message says what is open (the owner's of 11-09).
       stillOpen?.folded?.(chain.id);
       const learning = learns(chain, trigger);
@@ -1090,7 +1094,7 @@ export function createCompactor({ memory, config, ops, log, subagents = null, ag
     const after = weighed ?? est.after;
     // What a coding agent holds (`held`) is not Filament's composition: there the figure stays an estimate.
     const exact = weighed != null && !work.folded && !(Number(held) > 0);
-    const { id } = a.addCompaction(chain.id, { fromTurn, toTurn, summaryText: w.text, kind, window: "harness", method: m, detail: { ...(trigger === "switch" && { trigger }), before: p.now, after, exact, model: w.model, how: w.how, ...failedCall, ...(w.calls ? { calls: w.calls } : {}), ...(w.slicedBecause ? { slicedBecause: w.slicedBecause } : {}), ...(w.folded ? { folded: true } : {}), ...(pointed ? { pointed } : {}), ms: Math.max(0, now() - began) }, attached: back?.text ? back : null });
+    const { id } = a.addCompaction(chain.id, { fromTurn, toTurn, summaryText: w.text, kind, window: "harness", method: m, detail: { ...(trigger === "switch" && { trigger }), before: p.now, ...(p.nowEstimated ? { beforeEstimated: true } : {}), after, exact, model: w.model, how: w.how, ...failedCall, ...(w.calls ? { calls: w.calls } : {}), ...(w.slicedBecause ? { slicedBecause: w.slicedBecause } : {}), ...(w.folded ? { folded: true } : {}), ...(pointed ? { pointed } : {}), ms: Math.max(0, now() - began) }, attached: back?.text ? back : null });
     // What is still open, as the block after it says it, is what the agent reads from now on.
     stillOpen?.told(chain.id);
     const learning = learns(chain, trigger);

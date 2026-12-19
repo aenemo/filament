@@ -25,10 +25,17 @@
 // and folder across chats, and the share is the line through them: the estimate's scale apart from the agent's own
 // part (`ownFit`). A new chat's first turn sends little, and pins the own part nearly exactly.
 //
+// A factor is learned against one estimator (`ESTIMATOR`, written on each factor). Before version 2 the estimator read an
+// OpenAI Responses body's tools alone, so a factor of an upstream that sends that shape learned the whole request over
+// its tools (the owner's ×2.27 of 12-19). A factor written before then, of an upstream that sends or may send Responses
+// bodies (`doubtful`, which the server answers from the configuration), is held: kept on file, never served or lent,
+// and replaced by what the next replies teach, served once there are enough of them.
+//
 // Inert until initTokenCalib names a file (the server does; tests that want it call init with a temp path) — so
 // nothing observes or applies anything as a side effect of importing.
 import { readFileSync, writeFileSync, renameSync } from "node:fs";
 import { mainCounted } from "../core/answering-model.js";
+import { keptStateNamed } from "../core/provider-state.js";
 
 const MIN_SAMPLES = 3; // two replies' worth of noise never steers the estimator
 const ALPHA = 0.25; // EWMA weight of a new observation
@@ -39,11 +46,18 @@ const MAX_KEYS = 96; // the file stays bounded; the stalest entry drops when ove
 const SAVE_DEBOUNCE_MS = 5000;
 const STARTS_KEPT = 12; // a coding agent's newest fresh sessions kept per agent and folder
 const FIT_SCALE = [0.5, 3]; // an estimate's scale a fit may find; outside it the starts disagree, and the least-sent one is taken
+export const ESTIMATOR = 2; // the estimator a factor is learned against: 2 reads an OpenAI Responses body whole
 
 /** @type {string | null} */ let file = null;
 /** @type {((level: string, msg: string) => void) | null} */ let logFn = null;
 /** @type {((upstreamId: string) => boolean) | null} */ let uncalibrated = null;
-/** @type {Record<string, { f: number, n: number, at: number }>} */ let data = {};
+/** @type {((upstreamId: string) => boolean) | null} */ let doubtful = null;
+/**
+ * The factors by upstream+model: `v`, the estimator it was learned against (none: before version 2); `held`, one learned
+ * before then where the upstream sends or may send Responses bodies — never served, replaced by the next reply's.
+ * @type {Record<string, { f: number, n: number, at: number, v?: number, held?: true }>}
+ */
+let data = {};
 /**
  * The model a coding agent's turns were counted under, by the agent's upstream+model: `as`, the name in force, and
  * `next`, another the newest turn named (it takes over when a second turn running names it).
@@ -62,13 +76,16 @@ let loaded = false,
 
 /**
  * Wire up persistence; call with no file to run in memory only (the default until the server says otherwise).
- * `uncalibrated` says whether an upstream is never calibrated — a coding agent's — by its id, in any letter case.
- * @param {{ file?: string | null, log?: (level: string, msg: string) => void, uncalibrated?: (upstreamId: string) => boolean }} [o]
+ * `uncalibrated` says whether an upstream is never calibrated — a coding agent's — by its id, in any letter case;
+ * `doubtful`, whether it sends or may send OpenAI Responses bodies, or is no longer known: its factors learned before the
+ * estimator's version 2 are held.
+ * @param {{ file?: string | null, log?: (level: string, msg: string) => void, uncalibrated?: (upstreamId: string) => boolean, doubtful?: (upstreamId: string) => boolean }} [o]
  */
 export function initTokenCalib(o = {}) {
   file = o.file || null;
   logFn = o.log || null;
   uncalibrated = o.uncalibrated || null;
+  doubtful = o.doubtful || null;
   loaded = false;
   served = {};
 }
@@ -81,7 +98,8 @@ function load() {
     const j = JSON.parse(readFileSync(file, "utf8"));
     if (j && typeof j === "object")
       for (const [k, v] of Object.entries(j)) {
-        if (v && typeof v.f === "number" && typeof v.n === "number") data[k] = { f: v.f, n: v.n, at: v.at || 0 };
+        if (v && typeof v.f === "number" && typeof v.n === "number")
+          data[k] = { f: v.f, n: v.n, at: v.at || 0, ...(typeof v.v === "number" ? { v: v.v } : {}), ...(v.held === true ? { held: /** @type {const} */ (true) } : {}) };
         else if (v && typeof v.as === "string" && v.as) names[k] = { as: v.as, next: typeof v.next === "string" && v.next ? v.next : null, at: v.at || 0 };
         else if (v && Array.isArray(v.starts))
           starts[k] = { starts: v.starts.filter((/** @type {any} */ s) => Number(s?.first) > 0 && Number(s?.sent) >= 0).map((/** @type {any} */ s) => ({ first: Number(s.first), sent: Number(s.sent), at: Number(s.at) || 0 })).slice(-STARTS_KEPT), at: v.at || 0 };
@@ -93,7 +111,12 @@ function load() {
   for (const k of never) delete data[k];
   const own = Object.keys(names).filter((k) => !skips(k.split("::")[0]));
   for (const k of own) delete names[k];
-  if (never.length || own.length) saveSoon();
+  const held = Object.keys(data).filter((k) => !data[k].held && !((data[k].v || 0) >= ESTIMATOR) && !!doubtful?.(k.split("::")[0]));
+  for (const k of held) {
+    data[k] = { ...data[k], held: true };
+    logFn?.("info", `estimator ×${data[k].f.toFixed(2)} for ${k} held: learned before Filament read an OpenAI Responses request whole; the next ${MIN_SAMPLES} replies teach it again (observability.tokenCalibration)`);
+  }
+  if (never.length || own.length || held.length) saveSoon();
 }
 
 /** Whether an upstream is never calibrated. @param {string} upstreamId */
@@ -136,7 +159,7 @@ function lender(k) {
   if (!as) return null;
   /** @type {string | null} */
   let best = null;
-  for (const [key, e] of Object.entries(data)) if (key.endsWith(`::${as}`) && e.n >= MIN_SAMPLES && (!best || e.n > data[best].n)) best = key;
+  for (const [key, e] of Object.entries(data)) if (key.endsWith(`::${as}`) && !e.held && e.n >= MIN_SAMPLES && (!best || e.n > data[best].n)) best = key;
   return best;
 }
 
@@ -152,7 +175,7 @@ export function calibFactor(upstreamId, model) {
   const k = calibKey(upstreamId, model);
   const lent = skips(upstreamId) ? lender(k) : null;
   const e = skips(upstreamId) ? (lent ? data[lent] : null) : data[k];
-  if (!e || e.n < MIN_SAMPLES) return null;
+  if (!e || e.held || e.n < MIN_SAMPLES) return null;
   const f = inBand(e.f);
   // Behavior changes are said, not silent: the first time a key serves (and whenever it moves by a tenth), a line
   // lands in the server log — the place a sizing decision's sudden change is explainable from after the fact.
@@ -231,7 +254,7 @@ export function observeRatio(upstreamId, model, estimate, actualTokens) {
   load();
   const k = calibKey(upstreamId, model);
   const e = data[k];
-  data[k] = e ? { f: e.f + ALPHA * (r - e.f), n: e.n + 1, at: Date.now() } : { f: r, n: 1, at: Date.now() };
+  data[k] = e && !e.held ? { f: e.f + ALPHA * (r - e.f), n: e.n + 1, at: Date.now(), v: ESTIMATOR } : { f: r, n: 1, at: Date.now(), v: ESTIMATOR };
   const keys = Object.keys(data);
   if (keys.length > MAX_KEYS) {
     keys.sort((a, b) => (data[a].at || 0) - (data[b].at || 0));
@@ -299,6 +322,23 @@ export function agentOwn(upstreamId, cwd, model = "") {
   return ownFit(starts[startsKey(upstreamId, String(cwd || ""), model)]?.starts || []);
 }
 
+/** The wires whose fields name state a provider keeps (core/provider-state.js). @type {("responses" | "openai" | "anthropic")[]} */
+const STATE_APIS = ["responses", "openai", "anthropic"];
+
+/**
+ * Whether a request's body is all its provider read, so a reply's count of it teaches the factor: not one that names
+ * state its provider keeps (core/provider-state.js: a stored conversation by `previous_response_id`, a stored prompt, a
+ * file by its id — words the body never shows), nor one carrying reasoning items (their content, encrypted or stored
+ * by id, no estimate reads), nor one offering a tool its provider runs (a `type` but a function's: a web search, an MCP
+ * server's list, a code interpreter), whose words the provider adds.
+ * @param {any} body
+ */
+export const sampleable = (body) =>
+  !!body &&
+  !STATE_APIS.some((api) => keptStateNamed(api, body)) &&
+  !(Array.isArray(body.input) && body.input.some((/** @type {any} */ i) => i?.type === "reasoning")) &&
+  !(Array.isArray(body.tools) && body.tools.some((/** @type {any} */ t) => typeof t?.type === "string" && t.type !== "function" && t.type !== "custom"));
+
 /**
  * Total input a provider tokenized, from Filament's normalized usage ({ input, cacheRead, cacheWrite } — input
  * excludes the cached parts, so all three sum to the whole prompt). Null when nothing real is there.
@@ -313,16 +353,20 @@ export const totalInputOf = (u) => {
  * What has been learned, for the UI and tests: a factor's row { key, f, n, at }, then each coding agent's model with
  * the model its turns were counted under — { key, as, from, f, n, at }, `from` the key it borrows from and `f`, `n`
  * that key's, or null and 0 while no upstream has learned that model.
- * @returns {{ key: string, f: number | null, n: number, at: number, as?: string, from?: string | null }[]}
+ * A factor held (`held`) is one learned before the estimator read OpenAI Responses bodies whole: on file, not served.
+ * @returns {{ key: string, f: number | null, n: number, at: number, held?: boolean, as?: string, from?: string | null }[]}
  */
-export const calibSnapshot = () => [
-  ...Object.entries(data).map(([key, e]) => ({ key, f: Math.round(e.f * 1000) / 1000, n: e.n, at: e.at })),
-  ...Object.entries(names).map(([key, e]) => {
-    const from = lender(key);
-    const l = from ? data[from] : null;
-    return { key, as: e.as, from, f: l ? Math.round(inBand(l.f) * 1000) / 1000 : null, n: l ? l.n : 0, at: e.at };
-  }),
-];
+export const calibSnapshot = () => {
+  load(); // the file as it stands, before any request has read it
+  return [
+    ...Object.entries(data).map(([key, e]) => ({ key, f: Math.round(e.f * 1000) / 1000, n: e.n, at: e.at, ...(e.held ? { held: true } : {}) })),
+    ...Object.entries(names).map(([key, e]) => {
+      const from = lender(key);
+      const l = from ? data[from] : null;
+      return { key, as: e.as, from, f: l ? Math.round(inBand(l.f) * 1000) / 1000 : null, n: l ? l.n : 0, at: e.at };
+    }),
+  ];
+};
 
 /**
  * Forget one key's learning (the dashboard's reset): a factor, or the model a coding agent's turns named.

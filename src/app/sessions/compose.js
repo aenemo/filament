@@ -8,7 +8,7 @@
 //
 // Determinism: the same turns, compactions and settings hash give identical bytes, so the provider's cached prefix
 // holds from one turn to the next (D8).
-import { countedHistory, contextRatio, createBlockWeights, DEFAULT_OUTPUT_TOKENS, estimateBodyTokens, replyHeadroom, THINKING_MIN } from "../../core/tokens.js";
+import { countedHistory, contextRatio, createBlockWeights, DEFAULT_OUTPUT_TOKENS, estimateBodyTokens, factorKept, replyHeadroom, sameFactor, THINKING_MIN } from "../../core/tokens.js";
 import { personBlocksOf, renderTurn, callsOf, shapePlan, statusResults, pointerResults, lineResults, dedupeResults, rawMessages, compactedShapeOf, answeredPause, withoutNote, VIEW_VERSION } from "./shapes.js";
 import { TURN_BY, byOfTurn } from "../../core/turn-by.js";
 import { AUTHORS, authoredParts, throughWords, withShared } from "../../core/wire/flatten.js";
@@ -116,7 +116,7 @@ const lettersSaid = (msgs, recall) =>
  *   newUser: any,
  *   model: string, maxTokens?: number, stream?: boolean, system?: any, tools?: any[],
  *   window?: number | null,
- *   factor?: number | null, native?: { model: string, upstream: string, thinking?: "all" | "signed" | "none" } | null,
+ *   factor?: number | null, native?: { model: string, upstream: string, thinking?: "all" | "signed" | "none", lane?: (name: string) => string } | null,
  *   media?: ((messages: any[]) => (block: any) => string | null) | null,
  *   fixed?: number, standing?: (body: any, compactions: any[], openings: Opening[]) => { goalTokens: number, briefingTokens: number },
  *   agentHolds?: boolean,
@@ -343,14 +343,26 @@ export async function compose(args) {
   const { goalTokens = 0, briefingTokens = 0 } = args.standing?.(body, args.compactions || [], openings) ?? {};
   const estimatedFixed = (Number(args.fixed) > 0 ? Math.round(Number(args.fixed)) : 0) + goalTokens + briefingTokens;
   const previous = turns.at(-1)?.meta?.facts?.context?.receipt;
-  const lane = args.native && previous?.model === args.native.model && previous.upstream === args.native.upstream ? previous : null;
-  const ratio = contextRatio(lane?.ratio);
-  const receipt = lane?.fixedTokens == null || lane.fixedTokens === estimatedFixed ? lane : null;
+  const native = args.native;
+  const lane = native && previous && (native.lane ? native.lane(previous.model) : previous.model) === native.model && previous.upstream === native.upstream ? previous : null;
+  // The turn's ratio scales the estimate at the factor it was learned at (`ratioAt`), never one at the factor learned
+  // since: a receipt written before its factor was kept says none, and its ratio is not read.
+  const ratio = lane?.ratio != null && "factor" in lane ? contextRatio(lane.ratio, lane.factor) : 1;
+  const ratioAt = ratio === 1 ? factor : factorKept(lane?.factor);
+  // What the provider counted held the prompt and tools as they were (`fixedTokens`): where they have moved since — a
+  // window saved into the prompt, a tool added — the count moves by what they moved, never turned away for it.
+  const moved = lane?.fixedTokens != null ? estimatedFixed - lane.fixedTokens : 0;
+  const receipt = lane && moved ? { ...lane, input: lane.input + Math.round(ratio * moved), fixedTokens: estimatedFixed } : lane;
   const counted = countedHistory(body.messages.slice(0, -1), receipt, args.native?.thinking);
   const fixed = counted == null ? estimatedFixed : Math.min(estimatedFixed, counted);
-  // Count only what the wire carries. The original estimate still shapes the outgoing body.
-  const wire = (/** @type {any} */ b) => estimateBodyTokens(b, "conversation", factor, { weights, thinking: args.native?.thinking, media: media ? media(b.messages) : null });
+  // Count only what the wire carries, at the ratio's factor. The original estimate still shapes the outgoing body.
+  const wire = (/** @type {any} */ b) => estimateBodyTokens(b, "conversation", ratioAt, { weights, thinking: args.native?.thinking, media: media ? media(b.messages) : null });
   const sent = counted == null ? Math.max(0, Math.round((fixed + wire(body)) * ratio) - fixed) : counted - fixed + Math.round(ratio * wire({ messages: [newUser] }));
+  // The ratio as the loop's rounds and the words carried in weigh by it, at the factor in force: what this request weighs
+  // at the ratio's factor over what it weighs at that one — the ratio itself where the factor has not moved.
+  const ratioNow = sameFactor(ratioAt, factor)
+    ? ratio
+    : contextRatio(((fixed + wire(body)) * ratio) / (fixed + estimateBodyTokens(body, "conversation", factor, { weights, thinking: args.native?.thinking, media: media ? media(body.messages) : null })), factor);
 
   /** @type {TurnReport[]} */
   const perTurn = inWindow.map((t, i) => {
@@ -446,7 +458,7 @@ export async function compose(args) {
     // The earlier turns as they go — the summary before them and the shaped history, never the system prompt, the tools
     // or the new message. The instant line is held against the turns alone (compactor.js `foldedTurnsWeight`).
     earlierTokens: counted == null ? Math.round(wire({ messages: [...headMsgs, ...history] }) * ratio) : Math.max(0, counted - fixed),
-    ...(ratio === 1 ? {} : { contextRatio: ratio }),
+    ...(ratioNow === 1 ? {} : { contextRatio: ratioNow }),
     ...(counted == null ? {} : { receipt }),
     totalTurns: turns.length, underSummary: turns.length - inWindow.length,
     // A turn a fold kept, its earlier rounds folded, counts among the folded.

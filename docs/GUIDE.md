@@ -9063,7 +9063,10 @@ Filament checks the compaction line before each round of its own loop. It starts
 count, including cache reads and writes, adds the reply the model will see again and estimates new material.
 The estimate includes the memory briefing and tool definitions. Reasoning omitted from the next request
 still counts toward usage.
-**≈** marks an estimate. A rewrite or a change of model or provider requires a fresh estimate until the next count.
+**≈** marks an estimate. A rewrite or a change of model or provider requires a fresh estimate until the next count;
+the same model at another reasoning level is no change. Where the prompt or tools moved since the last count (a window
+saved into the prompt, a tool added), the count moves by what they moved. A compaction's card marks the figure before
+it ≈ where no count stood behind it.
 
 At the line, Filament aims for half the line. For example, at 400,000 tokens it aims for 200,000. It summarizes
 older rounds, keeping the newest three or just one. When that alone would leave too much, earlier turns give way

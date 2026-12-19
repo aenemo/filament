@@ -294,7 +294,14 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
   // A coding agent's upstream is never calibrated: what it states is its own context's count, not a request's. Its
   // model borrows the factor of the model its turns name, learned on an upstream that is.
   const agentUpstream = (/** @type {string} */ id) => (config.get().upstreams || []).some((/** @type {any} */ u) => String(u.id).toLowerCase() === id.toLowerCase() && isAgentUpstream(u));
-  initTokenCalib(calibFile ? { file: calibFile, log: (l, m) => log(l, m), uncalibrated: agentUpstream } : {});
+  // A factor learned before the estimator read an OpenAI Responses body whole is held where the upstream sends, or may
+  // send, one: an OpenAI-style upstream not set to Chat Completions (`auto` may have moved to Responses), or one no
+  // longer configured, whose wire nobody can say.
+  const mayBeResponses = (/** @type {string} */ id) => {
+    const u = (config.get().upstreams || []).find((/** @type {any} */ x) => String(x.id).toLowerCase() === id.toLowerCase());
+    return !u || ((u.type === "openai" || u.type === "openai-compatible") && u.wireApi !== "chat-completions");
+  };
+  initTokenCalib(calibFile ? { file: calibFile, log: (l, m) => log(l, m), uncalibrated: agentUpstream, doubtful: mayBeResponses } : {});
   const usage = new UsageStore({ dataDir, options: config.get().observability });
   // The operation log: everything that is not a model call. Kept beside the request store because the dashboard shows
   // both in one feed, and because a health cooldown or a config change is exactly the context a request row lacks.

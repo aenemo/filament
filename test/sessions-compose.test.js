@@ -43,8 +43,18 @@ test("next-turn room uses a matching native receipt without reshaping the reques
   for (const native of [{ model: "m", upstream: "other" }, { model: "other", upstream: "local" }]) {
     assert.equal((await compose({ ...input, native })).report.sentTokens, before.report.sentTokens);
   }
-  const changed = { ...input, fixed: 3200 };
-  assert.equal((await compose(changed)).report.sentTokens, before.report.sentTokens, "a count for another system and tool budget cannot stand");
+  // The same model at another level (`-xhigh` on the send, the bare name in a preview or a compaction) is one lane;
+  // another model is another, whatever its level.
+  const lane = (/** @type {string} */ name) => name.replace(/-xhigh$/, "");
+  row.meta.facts = { context: { receipt: { ...receipt, model: "m-xhigh" } } };
+  assert.equal(((r) => r.sentTokens + r.fixedTokens)((await compose({ ...input, native: { ...input.native, lane } })).report), 87090 + estimateBodyTokens({ messages: [NEW] }));
+  row.meta.facts = { context: { receipt: { ...receipt, model: "n-xhigh" } } };
+  assert.equal((await compose({ ...input, native: { ...input.native, lane } })).report.sentTokens, before.report.sentTokens);
+  row.meta.facts = { context: { receipt } };
+  // (changed in the open: a moved prompt and tools turned the count away, and the estimate stood in for it)
+  // A prompt and tools that moved since — a window saved into the prompt, a tool added — move the count by what they moved.
+  const moved = (await compose({ ...input, fixed: 3200 })).report;
+  assert.equal(moved.sentTokens + moved.fixedTokens, 87090 + 2700 + estimateBodyTokens({ messages: [NEW] }));
   row.user.content[0].text = "Different text";
   assert.equal((await compose(input)).report.overLine, false);
 });
@@ -59,10 +69,15 @@ test("a rewrite weighs only thinking the wire carries and scales the estimate wi
   const wire = await compose({ ...input, native });
   assert.deepEqual(wire.body, original.body);
   assert.ok(wire.report.sentTokens < original.report.sentTokens - 5000);
-  row.meta.facts = { context: { receipt: { ...native, prefix: "before rewrite", input: 50000, ratio: 1.07 } } };
+  // A ratio learned on the plain estimate (`factor: null`), as this composition weighs.
+  row.meta.facts = { context: { receipt: { ...native, prefix: "before rewrite", input: 50000, ratio: 1.07, factor: null } } };
   const scaled = await compose({ ...input, native });
   assert.equal(scaled.report.sentTokens + scaled.report.fixedTokens, Math.round((wire.report.sentTokens + input.fixed) * 1.07));
   assert.deepEqual(scaled.body, original.body);
+  // A receipt that says no factor was written before its factor was kept: its ratio is not read.
+  row.meta.facts = { context: { receipt: { ...native, prefix: "before rewrite", input: 50000, ratio: 1.07 } } };
+  const unsaid = await compose({ ...input, native });
+  assert.equal(unsaid.report.sentTokens, wire.report.sentTokens);
 });
 
 test("shapePlan: the forms over positions; a compaction's fold mark wins; raw never pins", () => {

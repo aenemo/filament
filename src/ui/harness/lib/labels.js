@@ -2228,20 +2228,20 @@ export function compactionCostWords(cost) {
 
 /**
  * What a compaction did, in figures after its words — " · 131k → ≈68k · grok-4.6 · 2 files brought back" — from its
- * row's detail: the request before and after (≈ when the after is an estimate, a summary weighed before it was
- * written), who wrote the summary — from its cache, in slices, or a coding agent writing its own (HarnessV3-ACP
- * AC5-4) — what it cost, once its calls' records said (`compactionCostWords`, U3-11), and what came back after it.
+ * row's detail: the request before and after (≈ before it where no provider's count stood behind it, Filament's
+ * estimate of the request; ≈ after it when the after is an estimate, a summary weighed before it was written), who
+ * wrote the summary — from its cache, in slices, or a coding agent writing its own (HarnessV3-ACP AC5-4) — what it cost, once its calls' records said (`compactionCostWords`, U3-11), and what came back after it.
  * Each says how long it took, where its row kept it (HarnessV4_Tasks U3-5, UX-8); a coding agent's own compaction
  * (AC5-5) also the context it held before where it named no after. Empty for a row whose writer kept no figures (a
  * client's own summary, an imported one).
- * @param {{ detail?: { before?: number, after?: number, exact?: boolean, model?: string | null, how?: string, calls?: number, slicedBecause?: string, ms?: number,
+ * @param {{ detail?: { before?: number, beforeEstimated?: boolean, after?: number, exact?: boolean, model?: string | null, how?: string, calls?: number, slicedBecause?: string, ms?: number,
  *   cost?: { paid?: number | null, list?: number | null } | null, attached?: { shown?: number, named?: number, plan?: boolean, graph?: boolean } | null } | null }} b
  */
 export function compactionFacts(b) {
   const d = b?.detail || null;
   if (!d) return "";
   const parts = [];
-  if (Number(d.before) > 0 && Number(d.after) > 0) parts.push(`${fmt.k(d.before)} → ${d.exact === false ? "≈" : ""}${fmt.k(d.after)}`);
+  if (Number(d.before) > 0 && Number(d.after) > 0) parts.push(`${d.beforeEstimated ? "≈" : ""}${fmt.k(d.before)} → ${d.exact === false ? "≈" : ""}${fmt.k(d.after)}`);
   else if (d.how === "agent-own" && Number(d.before) > 0) parts.push(`at ${fmt.k(d.before)}`);
   if (Number(d.ms) > 0) parts.push(tookWords(Number(d.ms)));
   if (d.model) parts.push(`${String(d.model).replace(/^agent\//, "")}${d.how === "fork" ? ", from its cache" : d.how === "slices" ? `, in ${d.calls || "several"} slices` : d.how === "agent" || d.how === "agent-fork" ? ", the agent itself" : ""}`);

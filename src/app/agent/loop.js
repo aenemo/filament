@@ -46,7 +46,7 @@ import { MCP_RESOURCES } from "./mcp-resources.js";
 import { BROWSER, actingSite, browserGate } from "./browser-tool.js";
 import { asksGuide, toolGuide } from "./tool-guides.js";
 import { ERRORS_WAIT_MS, LSP, errorsCarded, errorsLedger, errorsOfDiagnostics } from "./lsp-tool.js";
-import { carriesReply, contextRatio, createBlockWeights, estimateBodyTokens, estimateTokens, everyNamed, namedCopies } from "../../core/tokens.js";
+import { carriesReply, contextRatio, createBlockWeights, estimateBodyTokens, estimateTokens, everyNamed, factorKept, namedCopies } from "../../core/tokens.js";
 import { MediaResult, picturesIn } from "../../core/media.js";
 import { detectOverflow } from "../../core/autofit.js";
 import { earlierRounds, foldLead, foldLeadOf, opensWithSummary, roundsHead, roundsLead, roundsSummaryOf, thinkingLine } from "../sessions/compaction.js";
@@ -512,7 +512,7 @@ const FOLDER_NOTE = "it names Filament's data folder, which another machine's ag
  *   "harness") — unset for the loop's own stops (the compaction line under `ask`, the window), which are no one's
  * @property {boolean} [forced]  a Force stop ended the turn: it did not wait for the loop's next step
  * @property {LoopNotice | null} [notice]  the note the reply ended with, when it ended on one
- * @property {{ rounds: number, toolCalls: number, learnedRuns: number, ruleRuns: number, denied: number, firstIn: number, firstCacheRead: number, firstCacheWrite: number, firstCacheSaid: boolean, totalIn: number, totalOut: number, spentUsd: number, roundIds: string[], textBlocks: number, contextTokens: number | null, contextRatio?: number }} totals
+ * @property {{ rounds: number, toolCalls: number, learnedRuns: number, ruleRuns: number, denied: number, firstIn: number, firstCacheRead: number, firstCacheWrite: number, firstCacheSaid: boolean, totalIn: number, totalOut: number, spentUsd: number, roundIds: string[], textBlocks: number, contextTokens: number | null, contextRatio?: number, contextFactor?: number | null }} totals
  *   `firstCacheSaid`: round one's usage said its cache numbers (`cacheSaidOf`).
  *   `totalIn`: every round's input as its provider counted it — uncached, read from its cache and written to it.
  *   `contextTokens`: the conversation's final size on the line's scale (furniture included, null when no window
@@ -943,7 +943,7 @@ async function loopTurn(a, ctl) {
       ...(status === "failed" ? { kept: { ...keptNow(), workFirst, firstWhole, headed, gone: [...gone] } } : {}),
       pause: null,
       notice: note,
-      totals: { rounds: round, toolCalls, learnedRuns, ruleRuns, denied, firstIn, firstCacheRead, firstCacheWrite, firstCacheSaid, totalIn, totalOut, spentUsd: spent, roundIds, textBlocks, contextTokens: contextTokens(), ...(ratio === 1 ? {} : { contextRatio: ratio }) },
+      totals: { rounds: round, toolCalls, learnedRuns, ruleRuns, denied, firstIn, firstCacheRead, firstCacheWrite, firstCacheSaid, totalIn, totalOut, spentUsd: spent, roundIds, textBlocks, contextTokens: contextTokens(), ...(ratio === 1 ? {} : { contextRatio: ratio, contextFactor: factorKept(a.compact?.factor) }) },
       notes,
       ...(foldersTold.length ? { foldersTold } : {}),
       hooks: hookOutcomes,
@@ -2344,7 +2344,7 @@ async function loopTurn(a, ctl) {
   let counted = null;
   if (!a.resume && !a.goesOn && a.compact?.prior != null)
     counted = { ...countedPrefix(convo.slice(0, -1)), input: a.compact.prior, output: 0, reply: [] };
-  let ratio = contextRatio(a.compact?.ratio);
+  let ratio = contextRatio(a.compact?.ratio, a.compact?.factor);
   /** The prefix is immutable while rounds are appended. A fold or recovery replaces messages. @param {any} c */
   const measureConvo = (c) => {
     if (!counted || counted.prefix.at(-1)?.content?.length !== counted.length || !counted.prefix.every((m, i) => convo[i] === m))
@@ -4502,7 +4502,7 @@ async function loopTurn(a, ctl) {
       : null;
     if (counted && comp) {
       const density = input / estimateConvo(comp);
-      ratio = contextRatio(density);
+      ratio = contextRatio(density, comp.factor);
     }
     // Round one's prompt is the request the client actually sent — its cache columns belong on the parent record
     // (the meter, the tray and traffic read the parent, and without these an agent turn reads as "no cache ever").

@@ -13,12 +13,18 @@ test("a receipt scales the reply estimate only when its output cannot be reused"
   const prefix = [{ role: "user", content: "where" }];
   const reply = [{ role: "assistant", content: [{ type: "text", text: "answer ".repeat(80) }] }];
   const history = [...prefix, ...reply];
-  const receipt = { model: "m", upstream: "api", prefix: messageDigest(prefix), reply: messageDigest(reply), input: 1200, output: 50, ratio: 1.7 };
+  // The ratio was learned on the plain estimate (`factor: null`): it scales that estimate.
+  const receipt = { model: "m", upstream: "api", prefix: messageDigest(prefix), reply: messageDigest(reply), input: 1200, output: 50, ratio: 1.7, factor: null };
   const estimate = estimateBodyTokens({ messages: reply }, "conversation");
   assert.equal(countedHistory(history, receipt, "all"), 1250);
   assert.equal(countedHistory(history, receipt, "none"), 1200 + Math.round(1.7 * estimate));
   assert.equal(countedHistory(history, { ...receipt, output: 0 }, "all"), 1200 + Math.round(1.7 * estimate));
   assert.equal(countedHistory(history, { ...receipt, ratio: 100 }, "none"), 1200 + estimate);
+  // Learned at ×1.5, the ratio scales the estimate at ×1.5; a receipt that says no factor (written before it was kept)
+  // has its ratio left unread.
+  assert.equal(countedHistory(history, { ...receipt, factor: 1.5 }, "none"), 1200 + Math.round(1.7 * estimateBodyTokens({ messages: reply }, "conversation", 1.5)));
+  const { factor: _, ...unsaid } = receipt;
+  assert.equal(countedHistory(history, unsaid, "none"), 1200 + estimate);
 });
 
 for (const wireApi of ["chat-completions", "responses"]) test(`${wireApi} charges hidden reasoning without adding it to the next round or message`, async () => {

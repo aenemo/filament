@@ -535,10 +535,11 @@ describe("the console's Settings page: its inbound keys and Observability's toke
   /**
    * The page drawn on the fake DOM, on the Observability tab with one factor learned, over the console's own admin
    * client, its calls recorded as they go on the wire. `rotateRefused`: the words a rotate the server could not make
-   * answers with (500); `unreadable`: what this secret.key cannot open, as GET /api/state names it.
-   * @param {{ dirty?: boolean, rotateRefused?: string, unreadable?: string[] }} [o]
+   * answers with (500); `unreadable`: what this secret.key cannot open, as GET /api/state names it; `tokenCalib`, the
+   * factors as GET /api/token-calib lists them.
+   * @param {{ dirty?: boolean, rotateRefused?: string, unreadable?: string[], tokenCalib?: any[] }} [o]
    */
-  const draw = ({ dirty = false, rotateRefused = "", unreadable = [] } = {}) => {
+  const draw = ({ dirty = false, rotateRefused = "", unreadable = [], tokenCalib = [{ key: "zai::glm-5.3", f: 1.12, n: 4, at: 0 }] } = {}) => {
     /** @type {{ path: string, method: string, body: any }[]} */
     const sent = [];
     /** @type {string[]} */
@@ -556,7 +557,7 @@ describe("the console's Settings page: its inbound keys and Observability's toke
       keys: ["sk-filament-current-key-0001"],
       logReach: false,
       settingsUi: { tab: "observability" },
-      tokenCalib: [{ key: "zai::glm-5.3", f: 1.12, n: 4, at: 0 }],
+      tokenCalib,
     };
     const api = createApi({
       base: "",
@@ -594,6 +595,13 @@ describe("the console's Settings page: its inbound keys and Observability's toke
     // The route takes `(await r.json()) || {}` and forgets under its `key`.
     assert.equal((JSON.parse(String(call?.body)) || {}).key, "zai::glm-5.3");
     assert.deepEqual(p.toasts, ["Forgot zai::glm-5.3"]);
+  });
+
+  // (fails before: yes — a factor held since it was learned before Filament read a Responses request whole read as in force)
+  test("a held factor says it is held, and one in force does not", () => {
+    const text = textOf(draw({ tokenCalib: [{ key: "rs::gpt-x", f: 2.27, n: 18, at: 0, held: true }, { key: "an::claude-x", f: 1.1, n: 9, at: 0 }] }).page);
+    assert.ok(text.includes("×2.27 · held"), text);
+    assert.ok(text.includes("×1.10") && !text.includes("×1.10 · held"), text);
   });
 
   // (fails before: yes — the bug hunt of 10-30, UIST-2: Rotate key read the saved configuration over unsaved edits without asking, and its toast held the new key whole)
