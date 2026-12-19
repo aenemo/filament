@@ -6,6 +6,7 @@ import { compose, COPY_WORDS } from "../src/app/sessions/compose.js";
 import { estimateBodyTokens, messageDigest, replyHeadroom } from "../src/core/tokens.js";
 import { summaryLead, SUMMARY_ACK } from "../src/app/sessions/compaction.js";
 import { resolveSettings } from "../src/services/session-settings.js";
+import { transferFits } from "../src/core/card-picks.js";
 
 /** A completed turn with one tool round: read a file, answer. */
 const turn = (n, { file = `f${n}.txt`, result = `contents of file ${n}`, tool = "read", shape = null, big = 0, finalBig = 0 } = {}) => ({
@@ -57,6 +58,27 @@ test("next-turn room uses a matching native receipt without reshaping the reques
   assert.equal(moved.sentTokens + moved.fixedTokens, 87090 + 2700 + estimateBodyTokens({ messages: [NEW] }));
   row.user.content[0].text = "Different text";
   assert.equal((await compose(input)).report.overLine, false);
+});
+
+// (fails before: no — a guard the P0 handoff asked for, at the owner's own figures)
+// The owner's chat of 12-19: a 258,000-token window, its line at 93% (239,940). The count stands for the request: one
+// a token under the line goes as it is; at the line, and past it, the send asks how to make room — the send's own rule
+// (`transferFits`) and the composer's alike.
+test("a request a token under the line goes; at the line and past it, it asks", async () => {
+  const row = turn(1);
+  const input = { turns: [row], model: "agent/m", newUser: NEW, window: 258000, fixed: 500, asks: true, native: { model: "m", upstream: "local" },
+    settings: settingsFor({ context: { compaction: { thresholdPercent: 93 } } }) };
+  const before = await compose(input);
+  const prefix = messageDigest(before.body.messages.slice(0, -2));
+  const said = estimateBodyTokens({ messages: [NEW] });
+  for (const [whole, asks] of /** @type {[number, boolean][]} */ ([[239939, false], [239940, true], [239941, true]])) {
+    row.meta.facts = { context: { receipt: { model: "m", upstream: "local", fixedTokens: input.fixed, input: whole - 90 - said, output: 90, prefix, reply: messageDigest([row.final]) } } };
+    const { report } = await compose(input);
+    assert.equal(report.usable, 239940);
+    assert.equal(report.sentTokens + report.fixedTokens, whole);
+    assert.deepEqual([report.overLine, report.needsCompaction, !transferFits(whole, { usable: report.usable })], [asks, asks, asks], `at ${whole}`);
+  }
+  delete row.meta.facts;
 });
 
 test("a rewrite weighs only thinking the wire carries and scales the estimate without shaping the body", async () => {

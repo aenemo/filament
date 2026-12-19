@@ -116,27 +116,32 @@ for (const effort of [null, "xhigh"])
     }
   });
 
-/** @typedef {{ up: Awaited<ReturnType<typeof fakeUpstream>>, sent: any[], summaries: { n: number }, root: string, dataDir: string, configure: (cfg: any) => void, shim: Awaited<ReturnType<typeof startApp>>, id: string, receipt: any }} SizedChat */
+/** @typedef {{ up: Awaited<ReturnType<typeof fakeUpstream>>, sent: any[], summaries: { n: number, asked: string[] }, root: string, dataDir: string, configure: (cfg: any) => void, shim: Awaited<ReturnType<typeof startApp>>, id: string, receipt: any }} SizedChat */
 
 /**
  * A chat on a Responses model whose provider counts at `density`, as the owner's of 12-19 went: the model's window not
  * known while turn 1 reads two files, then saved (100,000, the line at 40% of it), which writes the window into the
- * prompt — the figure beside the history moves, and the turn's receipt no longer stands for the next request. `between`
- * runs before the window is saved: a restart onto the calibration as it then stood, a factor forgotten.
- * @param {{ density: number, seed?: Record<string, { f: number, n: number }>, between?: (ctx: SizedChat) => Promise<void> }} o
+ * prompt — the figure beside the history moves. `between` runs before the window is saved: a restart onto the
+ * calibration as it then stood, a factor forgotten. `ask: false` is Settings › Experimental › Ask before compacting off,
+ * `mode: "auto"` the chat's own way past its line (context.compaction.mode): either way no card asks, and Filament makes
+ * room by itself.
+ * @param {{ density: number, seed?: Record<string, { f: number, n: number }>, between?: (ctx: SizedChat) => Promise<void>, ask?: boolean, mode?: string }} o
  * @returns {Promise<SizedChat>}
  */
-async function sizedChat({ density, seed, between }) {
+async function sizedChat({ density, seed, between, ask = true, mode }) {
   const root = filesDir(2, 15000);
   const dataDir = mkdtempSync(join(tmpdir(), "filament-post-turn-room-data-"));
   if (seed) seedCalibration(dataDir, seed);
   /** @type {any[]} */
   const sent = [];
-  const summaries = { n: 0 };
+  const summaries = { n: 0, asked: /** @type {string[]} */ ([]) };
   const up = await fakeUpstream(({ body }) => {
-    if (!isRound(body)) {
-      if (/summar/i.test(JSON.stringify(body))) summaries.n++;
-      return answer(body, { density, text: "<summary>\nA summary.\n</summary>" });
+    // A summary's request is a writer's, or the turn's own forked from its cache with its tools.
+    const all = JSON.stringify(body);
+    if (!isRound(body) || /compaction summary/i.test(all)) {
+      if (/summar/i.test(all)) (summaries.n++, summaries.asked.push(`${body.model}: ${all.slice(-300)}`));
+      // A summary as long as a writer's: one far under the floor (a share of what it read) is read again in slices.
+      return answer(body, { density, text: `<summary>\n${"The person had f0 and f1 read; both files are in the notes kept. ".repeat(60)}\n</summary>` });
     }
     sent.push(body);
     return answer(body, { density, read: resultsIn(body) < 2 && JSON.stringify(body).includes("read f0 and f1") ? `f${resultsIn(body)}.txt` : null });
@@ -146,9 +151,10 @@ async function sizedChat({ density, seed, between }) {
     cfg.routes = [{ match: "brain-*", upstream: "rs", upstreamModel: "{model}", enabled: true }];
     cfg.agentLoop = { enabled: true, permissions: "edit", roots: [root], readerModel: "" };
     cfg.memory.autopilot = { enabled: false };
+    if (!ask) cfg.experimental.askCompaction = false;
   };
   const shim = await startApp({ memory: true, dataDir, keep: true, configure });
-  const id = String((await (await shim.post("/api/sessions", { cwd: root, model: "brain-model", preset: "plain", settings: { context: { compaction: { thresholdPercent: 40 } } } })).json()).id);
+  const id = String((await (await shim.post("/api/sessions", { cwd: root, model: "brain-model", preset: "plain", settings: { context: { compaction: { thresholdPercent: 40, ...(mode ? { mode } : {}) } } } })).json()).id);
   const r = await shim.post(`/api/sessions/${id}/turns`, { content: "read f0 and f1", stream: false });
   assert.equal(r.status, 200, await r.text());
   const receipt = (await shim.record(String(r.headers.get("x-filament-request-id")))).context?.last?.receipt;
@@ -175,37 +181,59 @@ async function close(chat) {
   await removeDirs(chat.root, chat.dataDir);
 }
 
+/** A picture some 200 KB long: it weighs as a picture, never as its base64 read as words. */
+const PICTURE = { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo".repeat(18000) } };
+
 /**
- * The two follow-ups, the truly oversize one first (refused, it writes nothing): words that take what the provider
- * counts of the chat past the 40,000-token line, by 8,000 tokens of its count; then a short question, which fits with
- * room to spare. Each says what came of it.
- * @param {SizedChat} chat @param {number} density
+ * The follow-ups: the truly oversize one, words that take what the provider counts of the chat past the 40,000-token
+ * line by 8,000 tokens of its count, and two that fit with room to spare, one after the other — a short question, and a
+ * picture with its words. The oversize one goes first (`overFirst`): asked about, it writes nothing, and the fitting
+ * ones read the turn before it as it was. Where it would make room by itself, it goes last, so that no room it made
+ * stands in front of the fitting ones. Each says what came of it.
+ * @param {SizedChat} chat @param {number} density @param {{ overFirst?: boolean }} [o]
  */
-async function followUps(chat, density) {
+async function followUps(chat, density, { overFirst = true } = {}) {
   const held = chat.receipt.input;
   const want = Math.round((40000 - held + 8000) / density);
   let paste = "";
   while (estimateTokens(paste) < want) paste += "the quick brown fox jumps over the lazy dog. ".repeat(200);
-  const before = chat.sent.length;
-  const over = await chat.shim.post(`/api/sessions/${chat.id}/turns`, { content: `Keep this in mind:\n${paste}`, stream: false });
-  const overBody = await over.json();
-  const overSent = chat.sent.length - before;
-  const summaries = chat.summaries.n;
-  const fits = await chat.shim.post(`/api/sessions/${chat.id}/turns`, { content: "Which file is longer?", stream: false });
-  const fitsBody = await fits.json();
-  const rec = fits.status === 200 ? await chat.shim.record(String(fits.headers.get("x-filament-request-id"))) : null;
-  const counted = chat.sent.length > before + overSent ? providerCount(chat.sent.at(-1), density) : null;
-  return { held, over: { status: over.status, body: overBody, sent: overSent }, fits: { status: fits.status, body: fitsBody, sent: chat.sent.length - before - overSent, summaries: chat.summaries.n - summaries, estimate: rec?.context?.estimate ?? null, counted } };
+  /** @param {any} content */
+  const send = async (content) => {
+    const [sent, summaries] = [chat.sent.length, chat.summaries.n];
+    const r = await chat.shim.post(`/api/sessions/${chat.id}/turns`, { content, stream: false });
+    const body = await r.json();
+    const rec = r.status === 200 ? await chat.shim.record(String(r.headers.get("x-filament-request-id"))) : null;
+    return { status: r.status, body, sent: chat.sent.length - sent, summaries: chat.summaries.n - summaries, estimate: rec?.context?.estimate ?? null, counted: chat.sent.length > sent ? providerCount(chat.sent.at(-1), density) : null };
+  };
+  const oversize = () => send(`Keep this in mind:\n${paste}`);
+  const early = overFirst ? await oversize() : null;
+  const fits = [await send("Which file is longer?"), await send([{ type: "text", text: "And what does this picture show of them?" }, PICTURE])];
+  const over = early ?? (await oversize());
+  return { held, over, fits, asked: chat.summaries.asked };
 }
 
-/** What a follow-up must come to: a fitting one goes out once, an oversize one asks how to make room. @param {Awaited<ReturnType<typeof followUps>>} f */
-function judged(f) {
-  assert.equal(f.over.status, 409, `the oversize follow-up asks first: ${JSON.stringify(f.over.body).slice(0, 300)}`);
-  assert.equal(f.over.sent, 0, "and sends nothing");
-  assert.equal(f.fits.status, 200, `the short follow-up fits (the chat holds ${f.held.toLocaleString()} of a 40,000-token line): ${JSON.stringify(f.fits.body).slice(0, 400)}`);
-  assert.equal(f.fits.sent, 1, "it goes out once");
-  assert.equal(f.fits.summaries, 0, "no summary is written for it");
-  assert.ok(f.fits.counted && Math.abs(Number(f.fits.estimate) - f.fits.counted) / f.fits.counted < 0.15, `its start is weighed near what the provider counts: ${f.fits.estimate} against ${f.fits.counted}`);
+/**
+ * What the follow-ups must come to: the oversize one asks how to make room and sends nothing — or, where no card asks
+ * (`asks: false`), makes room by itself with one summary at most and goes out once; each fitting one goes out once, no
+ * summary written for it, its start weighed near what the provider counts.
+ * @param {Awaited<ReturnType<typeof followUps>>} f @param {{ asks?: boolean }} [o]
+ */
+function judged(f, { asks = true } = {}) {
+  if (asks) {
+    assert.equal(f.over.status, 409, `the oversize follow-up asks first: ${JSON.stringify(f.over.body).slice(0, 300)}`);
+    assert.equal(f.over.sent, 0, "and sends nothing");
+  } else {
+    assert.equal(f.over.status, 200, `the oversize follow-up makes room and goes: ${JSON.stringify(f.over.body).slice(0, 300)}`);
+    assert.equal(f.over.sent, 1, "it goes out once");
+    assert.ok(f.over.summaries <= 1, `one summary at most: ${f.over.summaries}\n${f.asked.join("\n")}`);
+  }
+  for (const [i, fit] of f.fits.entries()) {
+    const which = i ? "the picture after it" : "the short follow-up";
+    assert.equal(fit.status, 200, `${which} fits (the chat held ${f.held.toLocaleString()} of a 40,000-token line): ${JSON.stringify(fit.body).slice(0, 400)}`);
+    assert.equal(fit.sent, 1, `${which} goes out once`);
+    assert.equal(fit.summaries, 0, `no summary is written for ${which}`);
+    assert.ok(fit.counted && Math.abs(Number(fit.estimate) - fit.counted) / fit.counted < 0.15, `${which}: its start is weighed near what the provider counts: ${fit.estimate} against ${fit.counted}`);
+  }
 }
 
 // (fails before: yes — the factor rose between the turns (×2.27, as the Responses sample taught it), the window saved
@@ -255,3 +283,15 @@ test("a factor that fell between the turns still finds an oversize follow-up ove
     await close(chat);
   }
 });
+
+// (fails before: yes — with no card to ask, a false size made room by itself: a summary written for a fitting
+// follow-up)
+for (const [where, o] of /** @type {[string, { ask?: boolean, mode?: string }][]} */ ([["Ask before compacting off", { ask: false }], ["the chat's compaction set to auto", { mode: "auto" }]]))
+  test(`with ${where}, the oversize follow-up makes room by itself and goes once, and the fitting ones go as they are`, async () => {
+    const chat = await sizedChat({ density: 1, ...o, between: (c) => restart(c, () => seedCalibration(c.dataDir, { "rs::brain-model": { f: 2.27, n: 18 } })) });
+    try {
+      judged(await followUps(chat, 1, { overFirst: false }), { asks: false });
+    } finally {
+      await close(chat);
+    }
+  });
