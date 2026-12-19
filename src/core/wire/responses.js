@@ -707,7 +707,9 @@ export function chatToResponsesRequest(chat, positions = /** @type {number[] | u
       name: t.function.name,
       ...(t.function.description ? { description: t.function.description } : {}),
       parameters: t.function.parameters || { type: "object", properties: {} },
-      ...(t.function.strict != null ? { strict: t.function.strict } : {}),
+      // Left unsaid, Responses makes a tool strict where it can, and the model must fill every optional field; on Chat
+      // Completions and Anthropic's API, where these tools come from, unsaid is non-strict.
+      strict: t.function.strict ?? false,
     }));
   if (tools.length) out.tools = tools;
   if (chat.tool_choice != null) {

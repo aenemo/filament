@@ -436,6 +436,7 @@ export function anthropicToOpenaiRequest(src, { maxTokensField = "max_tokens", i
         name: t.name,
         ...(t.description ? { description: t.description } : {}),
         parameters: t.input_schema || { type: "object", properties: {} },
+        ...(t.strict != null ? { strict: t.strict } : {}),
       },
     }));
   }

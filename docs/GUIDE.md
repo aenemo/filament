@@ -1292,7 +1292,9 @@ server is asked on Chat Completions first. When it answers 404 or 405 there, Fil
 Responses API, it does the same and remembers it for that model. Each is remembered only where Responses answered, until
 the upstream's address, type or wire API changes, or a restart (the request record says so). Inside, Filament keeps
 working in Chat Completions, so every client format, rule and translation applies; the request is repacked on the way
-out and the reply, JSON or stream, on the way in, with usage and reasoning intact. `wireApi = chat-completions` keeps
+out and the reply, JSON or stream, on the way in, with usage and reasoning intact. A function tool that says nothing of
+`strict` goes out with `strict: false`, as it meant where it came from: left unsaid, Responses makes a tool strict where
+it can, and the model must then fill every optional field. A Responses client's own request passes as it was sent. `wireApi = chat-completions` keeps
 any upstream, OpenAI's own included, on Chat Completions; there a request Filament translates asks OpenAI's own API
 for its length as `max_completion_tokens`, and every other server as `max_tokens`, unless
 `rules.translate.openaiMaxTokensField` names one (`auto` by default).
