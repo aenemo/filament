@@ -132,9 +132,11 @@ const refusalKey = (tool, action, words) =>
  * A call of Filament's own tools ended (d-refused, the P0 handoff of 12-19, item 8): refused (`refusal`, its words),
  * or not (null). Whether it was refused in these words before with nothing of the tool's passing between, which may
  * have changed what it was refused for — another refusal of the tool between is no pass: an agent may go back and forth
- * between two wrong calls — for the REFUSED_AGAIN-th time, or a doubling of it: the count then, else 0. Calls of one round count once (`round`: calls sent before any of them was answered; null where
- * none is known). Only Filament's own tools are counted: a command, a file, the web and another server's tool fail by
- * what they met. A sign is advice and no more: the turn goes on until its agent ends it (the owner's of 12-19).
+ * between two wrong calls — for the REFUSED_AGAIN-th time, or a doubling of it: the count then, else 0. The calls of
+ * one round, the loop's model's reply, count once (`round`); null where none is known: a coding agent's calls reach
+ * Filament one by one, whatever reply they came in, and each counts. Only Filament's own tools are counted: a
+ * command, a file, the web and another server's tool fail by what they met. A sign is advice and no more: the turn goes
+ * on until its agent ends it (the owner's of 12-19).
  * @param {DriftState} state @param {string} tool @param {unknown} action @param {string | null} refusal
  * @param {number | null} [round]
  */

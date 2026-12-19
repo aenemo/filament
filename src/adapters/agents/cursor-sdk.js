@@ -2158,9 +2158,8 @@ export class CursorSdkBridge extends TurnBridge {
               const ctx = at();
               // Its turn hears whether Filament refused it, and in what words (core/drift.js, d-refused).
               const now = heldNow() || turn;
-              const ended = now.done ? null : now.toolsAt?.ownCall?.();
               const done = await tools.call(t.name, a || {}, ctx);
-              if (!now.done) ended?.(t.name, a || {}, done.isError ? String(done.text ?? "") : null);
+              if (!now.done) now.toolsAt?.ownEnded?.(t.name, a || {}, done.isError ? String(done.text ?? "") : null);
               // What its turn owes the end of the answer, as Filament's server adds it (http/mcp.js `#tailed`): handed
               // to the SDK in-process, the answer reaches its agent as it returns.
               const tail = tools.tail ? await tools.tail(t.name, ctx, { sent: Promise.resolve(true) }) : "";

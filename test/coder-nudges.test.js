@@ -17,7 +17,7 @@ import { IDLE_AT_END_MARK, idleAtEndLine } from "../src/core/task-graph.js";
 import { FAKE_ACP_AGENT, FIXTURES, startApp } from "./helpers/app.js";
 import { projectIdOf } from "../src/core/project-id.js";
 import { removeDirs, until } from "./helpers/wait.js";
-import { hookedIn, queuedIn } from "./helpers/fake-calls.js";
+import { callsIn, hookedIn, queuedIn } from "./helpers/fake-calls.js";
 import { NODE } from "./helpers/runtime.js";
 import { removeTreeSync } from "../src/files/remove-tree.js";
 
@@ -94,6 +94,8 @@ describe("a coding agent hears the loop's mid-turn lines", () => {
   const queued = () => queuedIn(calls);
   /** What Filament's answers to its hooks after a call and as its turn would end carried (k3). */
   const hooked = () => hookedIn(calls);
+  /** What Filament's answer to each of Claude's hooks after a call carried, "" for nothing: a call each, in order. */
+  const afterCalls = () => callsIn(calls).filter((c) => c.method === "hook" && c.event === "PostToolUse" && c.answer).map((c) => String(JSON.parse(c.answer)?.hookSpecificOutput?.additionalContext ?? ""));
   /** Where the agent's logs stand now, for `since`. */
   const mark = () => ({ q: queued().length, h: hooked().length });
   /** Everything said to the agent mid-turn since `m`, queued or with a hook. @param {{ q: number, h: number }} m */
@@ -137,6 +139,7 @@ describe("a coding agent hears the loop's mid-turn lines", () => {
     const id = await open();
     await say(id, "one");
     const from = mark();
+    const after = afterCalls().length;
     const call = JSON.stringify({ action: "pause", checkpoint: "where it stands" });
     const turn = await begin(id, `~mcpcall tasks ${call}\n~mcpthen tasks ${call}\n~mcpthen tasks ${call}`);
     const notes = await turn.end();
@@ -144,7 +147,10 @@ describe("a coding agent hears the loop's mid-turn lines", () => {
     assert.equal(answers.length, 3, JSON.stringify(answers));
     assert.deepEqual(since(from), [refusalLine("tasks", "pause", 2)], "said once, at the second");
     assert.deepEqual(hooked().slice(from.h), [refusalLine("tasks", "pause", 2)], "with a hook");
-    assert.ok(notes.includes("acp: own's tasks call was refused 2 times in the same words — Filament said so, with its next hook"), notes.join("\n"));
+    assert.deepEqual(afterCalls().slice(after).map((w) => w === refusalLine("tasks", "pause", 2)), [false, true, false], "with the hook after the second call, not a later one");
+    // The call's end and its hook after it reach the turn by two ways, either first: the hook carries the line all the
+    // same, said as the turn's next hook or as that call's own.
+    assert.ok(notes.some((n) => /^acp: own's tasks call was refused 2 times in the same words — Filament said so, with its (next hook|hook after that call)$/.test(n)), notes.join("\n"));
   });
 
   // (fails before: yes — the review of 11-11, d-fails: what starts the count again was written twice, and the coding

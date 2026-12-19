@@ -58,6 +58,7 @@ import { mcpServerProblem, sessionMetaOf } from "../services/session-settings.js
 import { metaContextText, metaGoneWords } from "../core/meta-words.js";
 import { cardSkillsText, libraryFinder, readCardSkills } from "./agent/card-skills.js";
 import { browserOffered } from "./agent/browser-tool.js";
+import { BROWSER } from "../core/browser.js";
 import { spaceProjectOf } from "./agent/space.js";
 import { SKILL_TOOL_NAME, agentSkillFolders, loadSkills, skillsForAgent } from "./agent/skills.js";
 import { folderInstructions, instructionFiles, instructionsBlock, instructionsOn, ownPin, ownReads } from "./agent/instructions.js";
@@ -2016,16 +2017,13 @@ export function createAcpTurn(deps) {
         keptIfSure();
         run.agent?.served(name, input);
       },
-      // A call of Filament's own tools as it comes in (http/mcp.js, the Cursor SDK's), and its end: refused in the same
-      // words again, nothing of that tool's passing between (core/drift.js, d-refused), its line is said at the agent's
-      // next call. Advice only. Calls sent before any of them was answered are one round, as the loop's are.
-      ownCall: () => {
-        const round = ownAnswered;
-        return (/** @type {string} */ name, /** @type {any} */ input, /** @type {string | null} */ refusal) => {
-          ownAnswered++;
-          const n = refusedAgain(drift, name, input?.action, refusal, round);
-          if (n) refusedOwed = { line: refusalLine(name, input?.action, n), tool: name, n };
-        };
+      // A call of Filament's own tools answered (http/mcp.js, the Cursor SDK's): refused in the same words again, nothing
+      // of that tool's passing between (core/drift.js, d-refused), its line is said at the agent's next call. Advice only.
+      // The browser fails by what it met on the page, as in the loop: none of Filament's refusals.
+      ownEnded: (/** @type {string} */ name, /** @type {any} */ input, /** @type {string | null} */ refusal) => {
+        if (name === BROWSER) return;
+        const n = refusedAgain(drift, name, input?.action, refusal);
+        if (n) refusedOwed = { line: refusalLine(name, input?.action, n), tool: name, n };
       },
       // Words of Filament's for the agent at its next step, as the run's mailbox carries its notes: a served ask's answer
       // that landed while no call of its waited on it (agent/held-asks.js).
@@ -3429,8 +3427,6 @@ export function createAcpTurn(deps) {
     let failingOwed = "";
     /** A call of Filament's own tools refused again in the same words (d-refused), said at the agent's next call as the failing line is. @type {{ line: string, tool: string, n: number } | null} */
     let refusedOwed = null;
-    /** The answers of Filament's own tools in the turn so far: a call's round (`toolsAt.ownCall`). */
-    let ownAnswered = 0;
     /**
      * A stretch of the agent's steps with no words to the person (core/quiet.js, MT-23), counted off its updates
      * (`createSteps`) as the loop counts its model's replies: every agentLoop.quietSteps steps, three times a stretch at

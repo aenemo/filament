@@ -202,7 +202,7 @@ const ASK_IDS = new WeakMap();
  * (core/tools-off.js `CardOff`).
  * @typedef {{ chain: string | null, turn: string | null, graph: boolean, report?: boolean, confined?: boolean, leftOut?: boolean, memoryWorks?: boolean, rowless?: boolean, visuals?: boolean, artifacts?: boolean, spaceOn?: boolean, space?: false, model?: string, by?: { id: string, exchange: number, name?: string },
  *   callOf?: (name: string) => Promise<{ id: string, round: number } | null>, callIsOwn?: (name: string) => Promise<boolean | null>,
- *   served?: (name: string, input: unknown) => void, ownCall?: () => (name: string, input: any, refusal: string | null) => void,
+ *   served?: (name: string, input: unknown) => void, ownEnded?: (name: string, input: any, refusal: string | null) => void,
  *   hookAnswer?:(event: string, payload: any, o?: HookHold) => Promise<object>, askAnswer?: (payload: any, o?: HookHold) => Promise<{ text: string, why: string, how?: "vetoed" | "refused" } | null>,
  *   none?: boolean, mcp?: readonly ChatServer[], dirs?: readonly string[],
  *   redact?: ((text: string) => string) | null, door?: string, cardOff?: () => import("../../core/tools-off.js").CardOff | null }} ToolsAt  `redact`: the chat's redaction as the turn read its settings

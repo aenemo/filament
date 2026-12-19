@@ -774,9 +774,8 @@ export class McpToolServer {
     const run = async () => {
       if (this.tools?.has(name)) {
         // Its turn hears whether Filament refused it, and in what words (core/drift.js, d-refused), handed back or not.
-        const ended = at.turn && !at.turn.done ? at.turn.toolsAt?.ownCall?.() : null;
         const heard = (/** @type {any} */ r) => {
-          if (!at.turn?.done) ended?.(name, args, r.isError ? String(r.text ?? "") : null);
+          if (at.turn && !at.turn.done) at.turn.toolsAt?.ownEnded?.(name, args, r.isError ? String(r.text ?? "") : null);
           return r;
         };
         const back = this.#handsBack(at, ctx, sink, token);

@@ -392,18 +392,20 @@ test("one item at work across three files is told once, and asked only to tick o
   assert.ok(!one.said(6).includes("your checklist has not moved"), "once");
 });
 
-test("a drift watch kept as plain data goes on where it was: a paused turn's count, its commands told, and its told mark", () => {
+test("a drift watch kept as plain data goes on where it was: a paused turn's count, its commands told, its told mark and its refusals", () => {
   const s = newDriftState();
   const open = () => 1;
   listStale(s, "a", "a.txt", open);
   listStale(s, "b", "b.txt", open);
   failedAgain(s, "npm test", true);
+  refusedAgain(s, "tasks", "pause", "pause needs id", 1);
   const kept = JSON.parse(JSON.stringify(driftKept(s)));
   const back = newDriftState(kept);
   assert.equal(listStale(back, "c", "c.txt", open), true, "the third file, across the pause");
   assert.deepEqual([...back.sinceList.values()], ["a.txt", "b.txt", "c.txt"]);
   assert.equal(listStale(newDriftState(JSON.parse(JSON.stringify(driftKept(back)))), "d", "d.txt", open), false, "told stays told");
   assert.deepEqual([failedAgain(back, "npm test", true), failedAgain(back, "npm test", true)], [false, true], "the failed runs count on too");
+  assert.equal(refusedAgain(back, "tasks", "pause", "pause needs id", 2), 2, "and a refusal's");
   assert.deepEqual(driftKept(newDriftState(/** @type {any} */ ({ fails: -2, said: "x", sinceList: [["k"]], staleTold: "yes", refused: [["k"], ["j", { n: 2 }]] }))), { command: "", fails: 0, said: [], sinceList: [], staleTold: false, refused: [] }, "what is not its shape is none of it");
 });
 
