@@ -2809,6 +2809,27 @@ export function threadsBelow(id, under) {
 }
 
 /**
+ * The chats that stand under the left bar's Pinned (the owner's of 12-19: a pinned chat's threads went missing from the
+ * bar): each pinned chat, and the threads under it (`threadsNested`) and theirs in turn, whatever their project; a
+ * thread pinned itself stands there with its own. `pinned` in the list's order, `apart` their ids, which stand in no
+ * project nor in the list by time.
+ * @template {{ id: string, pinned?: boolean, threadOf?: string | null, threadUnder?: string | null }} T
+ * @param {T[]} rows
+ * @returns {{ pinned: T[], apart: Set<string> }}
+ */
+export function pinnedRows(rows) {
+  const { under } = threadsNested(rows);
+  /** @type {Set<string>} */
+  const apart = new Set();
+  for (const r of rows) {
+    if (!r.pinned) continue;
+    apart.add(String(r.id));
+    for (const t of threadsBelow(String(r.id), under)) apart.add(String(t.id));
+  }
+  return { pinned: rows.filter((r) => apart.has(String(r.id))), apart };
+}
+
+/**
  * Where each thread `threadsNested` put under a chat stands in the left bar (the owner's design of 11-30, "Left bar,
  * limits and threads", screen 8): its lead — the row that stands in the list at the head of its threads, which folds
  * them —, its step in — one under its lead, two under a thread of it, never more (`THREAD_STEPS`) —, and `deep` where it

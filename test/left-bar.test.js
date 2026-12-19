@@ -540,8 +540,9 @@ describe("Now: one chat, one place in the left bar", () => {
     assert.match(src("../harness.css"), /\.now-slot\.is-foot \{ padding: 4px 0 12px;/, "under the projects, the room the list leaves at the region's foot, under its fade");
     assert.match(src("bar-flight.js"), /const LISTS = "\.sess-scroll";/, "a flight meets the one list's edge");
     assert.match(bar, /place: true,\n(?:\s+\/\/[^\n]*\n)?\s+hearsProgress: true,\n\s+held: \(\) => hold\.held\(\),/);
-    assert.match(bar, /const pinned = sessions\.filter\(\(s\) => s\.pinned && home\(s\)\);/);
-    assert.match(bar, /const rest = sessions\.filter\(\(s\) => !s\.pinned && home\(s\)\)\.sort\(byTime\);/);
+    // A pinned chat under Pinned with its threads (thread-fold.test.js), the rest by time.
+    assert.match(bar, /const \{ pinned, apart \} = pinnedRows\(sessions\.filter\(home\)\);/);
+    assert.match(bar, /const rest = sessions\.filter\(\(s\) => !apart\.has\(String\(s\.id\)\) && home\(s\)\)\.sort\(byTime\);/);
     assert.match(bar, /const before = moving\(\) && pageShown\(\) && layout === laidOut \? notePlaces\(host\) : new Map\(\);/, "still while the page first places what already works, and while it is hidden");
     assert.match(bar, /playMoves\(host, fly, before, \{ homeOf \}\);/);
     assert.match(bar, /"data-flip": `chat:\$\{f\.id\}`,/, "a chat's row keyed the same in either place");
@@ -807,7 +808,7 @@ describe("the left bar under the person's hand, and what its rows say (the Hunte
     assert.equal(projectCountWords(0, 2, 0), "No chats here · 2 in Now");
     assert.equal(projectCountWords(1, 0, 3), "1 chat here · 3 pinned");
     const bar = src("sidebar.js");
-    assert.match(bar, /const home = g\.rows\.filter\(\(s\) => !s\.pinned && !now\.stands\(String\(s\.id\)\)\);/);
+    assert.match(bar, /const home = g\.rows\.filter\(\(s\) => !pinnedApart\.has\(String\(s\.id\)\) && !now\.stands\(String\(s\.id\)\)\);/);
     // Its other machines' chats of its repository (the remote desk of 11-22, s1b) stand with its own, and count.
     assert.match(bar, /const theirs = own \? \[\] : deskJoined\.get\(String\(g\.id\)\) \|\| \[\];\n\s+const counted = projectCountWords\(home\.length \+ theirs\.length, inNow,/);
     assert.match(bar, /h\("span", \{ class: "proj-count", "data-key": "count", title: counted \}, String\(home\.length \+ theirs\.length\)\),/);

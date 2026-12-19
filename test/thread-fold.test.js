@@ -9,7 +9,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { stubDocument } from "./helpers/dom-stub.js";
 import { until } from "./helpers/wait.js";
-import { THREAD_STEPS, finishedWords, threadPlaces, threadsBelow, threadsFinished, threadsFolded, threadsNested } from "../src/ui/harness/lib/labels.js";
+import { THREAD_STEPS, finishedWords, pinnedRows, threadPlaces, threadsBelow, threadsFinished, threadsFolded, threadsNested } from "../src/ui/harness/lib/labels.js";
 
 const ids = (/** @type {any[]} */ rows) => rows.map((r) => r.id);
 /** Every element under `el` that wears the class, in order. @param {any} el @param {string} cls @returns {any[]} */
@@ -320,6 +320,88 @@ test("an opened lead folds its threads finished and seen into one line after the
     state.pausedChains.delete("a1");
     state.unreadChains.delete("f3");
     state.holders.delete("f3");
+    for (const [k, v] of Object.entries(had)) {
+      if (v === undefined) delete g[k];
+      else g[k] = v;
+    }
+    doc.restore();
+  }
+});
+
+// (fails before: yes — the owner's of 12-19, "the threads that an agent created seem to have gone from left bar … it only
+// happens to pinned chats": a pinned chat stood under Pinned alone, its threads, not pinned, left apart in their projects)
+test("a pinned chat takes its threads under Pinned, theirs too and one in another project; a thread pinned alone takes its own", () => {
+  const rows = [
+    { id: "lead", pinned: true },
+    { id: "t1", threadOf: "lead" },
+    { id: "t1a", threadOf: "t1" },
+    { id: "far", threadOf: "lead", project: "p2" },
+    { id: "other" },
+    { id: "kept", threadOf: "other", pinned: true },
+    { id: "kept1", threadOf: "kept" },
+    { id: "plain", threadOf: "other" },
+  ];
+  const { pinned, apart } = pinnedRows(rows);
+  assert.deepEqual(ids(pinned), ["lead", "t1", "t1a", "far", "kept", "kept1"], "in the list's order");
+  assert.deepEqual([...apart].sort(), ["far", "kept", "kept1", "lead", "t1", "t1a"]);
+  assert.deepEqual(ids(threadsNested(pinned).top), ["lead", "kept"], "under Pinned, the pinned chats stand, their threads under them");
+  assert.deepEqual(pinnedRows([{ id: "a" }, { id: "b", threadOf: "a" }]).pinned, [], "none pinned: none");
+});
+
+// (fails before: yes — as above: the pinned lead had no threads under it, and each of them had a row in its project)
+test("the bar draws a pinned chat's threads under it in Pinned, folded and opened, none of them left in a project", async () => {
+  const doc = stubDocument();
+  const g = /** @type {any} */ (globalThis);
+  const had = { EventSource: g.EventSource, fetch: g.fetch, addEventListener: g.addEventListener, removeEventListener: g.removeEventListener, localStorage: g.localStorage };
+  const d = /** @type {any} */ (document);
+  d.addEventListener = () => {};
+  d.removeEventListener = () => {};
+  g.EventSource = class {
+    constructor() {
+      /** @type {((e: { data: string }) => void) | null} */
+      this.onmessage = null;
+    }
+    addEventListener() {}
+    close() {}
+  };
+  g.addEventListener = () => {};
+  g.removeEventListener = () => {};
+  /** @type {Map<string, string>} */
+  const kept = new Map();
+  g.localStorage = { getItem: (/** @type {string} */ k) => (k === "harness.sidebar.nowOpen" ? "0" : kept.get(k) ?? null), setItem: (/** @type {string} */ k, /** @type {string} */ v) => void kept.set(k, String(v)), removeItem() {} };
+  const ago = (/** @type {number} */ min) => new Date(Date.now() - min * 60_000).toISOString();
+  const chat = (/** @type {string} */ id, /** @type {string} */ title, /** @type {number} */ min, /** @type {string | null} */ threadOf = null, project = "p1") => ({ id, title, when: ago(min), project, cwd: project === "p1" ? "/x" : "/y", unread: !!threadOf, ...(threadOf ? { threadOf } : {}) });
+  const sessions = [
+    { ...chat("lead", "Ship remote access v2", 1), pinned: true },
+    chat("t1", "Owner gate on every path", 2, "lead"),
+    chat("far", "Pairing sheet UI", 3, "lead", "p2"),
+    chat("other", "Antigravity quota bars", 4),
+    chat("there", "Docs: remote access guide", 5, null, "p2"),
+  ];
+  g.fetch = async (/** @type {string} */ url) => {
+    const named = /[?&]ids=([^&]*)/.exec(String(url));
+    const listed = named ? sessions.filter((s) => decodeURIComponent(named[1]).split(",").includes(s.id)) : [...sessions];
+    return { ok: true, status: 200, json: async () => ({ sessions: listed, projects: [{ id: "p1", name: "/x" }, { id: "p2", name: "/y" }], runs: [] }) };
+  };
+  try {
+    const { createSidebar } = await import("../src/ui/harness/sidebar.js");
+    const cb = { onNew() {}, onSettings() {}, onHide() {}, onSelectChat() {}, onOpen() {}, onChanged() {} };
+    const host = document.createElement("div");
+    await createSidebar(/** @type {any} */ (host), cb).load();
+    const order = () => all(host, "sess-row").map((r) => r.getAttribute("data-chain"));
+    assert.deepEqual(order(), ["lead", "other", "there"], `folded under its pinned lead, no thread in a project: ${order()}`);
+    assert.equal(all(all(rowOf(host, "lead"), "row-stack")[0], "row-stack-n")[0]?.textContent, "2", "its row marks both");
+    all(rowOf(host, "lead"), "row-fold")[0].dispatch("click");
+    assert.deepEqual(order(), ["lead", "t1", "far", "other", "there"], "opened: under it in Pinned, before the projects");
+    const steps = all(host, "row-threads");
+    assert.deepEqual(steps.map((w) => w.getAttribute("data-key")), ["threads:lead"]);
+    // The list by time: the same, its threads under Pinned, none in a day's group.
+    kept.set("harness.organize", "grouped");
+    const byTime = document.createElement("div");
+    await createSidebar(/** @type {any} */ (byTime), cb).load();
+    const timed = all(byTime, "sess-row").map((r) => r.getAttribute("data-chain"));
+    assert.deepEqual(timed, ["lead", "t1", "far", "other", "there"], `by time: ${timed}`);
+  } finally {
     for (const [k, v] of Object.entries(had)) {
       if (v === undefined) delete g[k];
       else g[k] = v;

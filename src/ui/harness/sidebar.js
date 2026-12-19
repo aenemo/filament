@@ -27,7 +27,7 @@ import { onBus } from "./lib/bus.js";
 import { pageShown, whenPageShown } from "./lib/page-shown.js";
 import { atWork, deskHidden, listedProjectName, onConfigMoved, setDeskHidden, state } from "./state.js";
 import { thereLine, thereRowWords, thereState } from "./lib/threads-pane.js";
-import { sessionAge, rowMoment, timelineBucket, workingWords, fromAgentsWords, threadsNested, threadParent, threadOfWords, THREAD_STEPS, threadsBelow, threadPlaces, threadsFolded, threadsFinished, finishedWords, firstMessageName, whereLine, apartMark, placeSaid, localProject, chipProject, branchWords, placeName, sideChatsUnder, projectCountWords } from "./lib/labels.js";
+import { sessionAge, rowMoment, timelineBucket, workingWords, fromAgentsWords, threadsNested, threadParent, threadOfWords, THREAD_STEPS, threadsBelow, pinnedRows, threadPlaces, threadsFolded, threadsFinished, finishedWords, firstMessageName, whereLine, apartMark, placeSaid, localProject, chipProject, branchWords, placeName, sideChatsUnder, projectCountWords } from "./lib/labels.js";
 import { ICONS, glyphOf, icon } from "./lib/icons.js";
 import { menu, confirmDialog, dialog, tooltip, popover, toast, hoverCard } from "./lib/ui.js";
 import { copyText } from "./lib/clipboard.js";
@@ -321,6 +321,8 @@ export function createSidebar(host, cb, rail = null) {
    * `threadsFinished`); none for a lead with none. @type {Map<string, { lines: any[], heads: any[], behind: any[] }>}
    */
   let finishedOf = new Map();
+  /** The chats the last draw stood under Pinned (labels.js `pinnedRows`): each pinned chat and its threads, in no project. @type {Set<string>} */
+  let pinnedApart = new Set();
   /**
    * A thread finished and seen, which its lead's finished line holds (the owner's of 12-02): nothing at work in it,
    * nothing waiting for you, its last run not failed, and nothing it finished since you looked — the marks its row wears
@@ -520,7 +522,7 @@ export function createSidebar(host, cb, rail = null) {
       }
       // The change feed can have drawn the destination already while the dialog still held focus.
       if (apply || row?.project === r.to) {
-        if (!row.pinned && !now.stands(r.id)) openState.set(r.to, true);
+        if (!row.pinned && !pinnedApart.has(r.id) && !now.stands(r.id)) openState.set(r.to, true);
         draw();
         if (document.activeElement === document.body) refocus(`chat:${r.id}`);
       }
@@ -2766,9 +2768,9 @@ export function createSidebar(host, cb, rail = null) {
     // Its folder in its chip's colour: the chip a row of it shows in Now, named as Now names it.
     const named = placeName(String((g.rows[0] && listedProjectName(g.rows[0])) || g.rows[0]?.cwd || g.name || ""));
     const remembered = openState.get(g.id);
-    // Its chats at home: not one that stands in Now, nor a pinned one, which stands under Pinned. Its count is those, what
+    // Its chats at home: not one that stands in Now, nor one under Pinned — a pinned chat and its threads. Its count is those, what
     // it opens to, and its tooltip says where the rest stand (the Designer's of 10-27, on the Hunter's find).
-    const home = g.rows.filter((s) => !s.pinned && !now.stands(String(s.id)));
+    const home = g.rows.filter((s) => !pinnedApart.has(String(s.id)) && !now.stands(String(s.id)));
     const inNow = g.rows.filter((s) => now.stands(String(s.id))).length;
     // The other machines' chats of its repository (the remote desk of 11-22) stand with its own, counted with them.
     const theirs = own ? [] : deskJoined.get(String(g.id)) || [];
@@ -3080,7 +3082,9 @@ export function createSidebar(host, cb, rail = null) {
     }
     // A chat that stands in Now is drawn there alone (the Designer's of 10-27).
     const home = (/** @type {any} */ s) => !now.stands(String(s.id));
-    const pinned = sessions.filter((s) => s.pinned && home(s));
+    // A pinned chat stands under Pinned with its threads, whatever their project (the owner's of 12-19).
+    const { pinned, apart } = pinnedRows(sessions.filter(home));
+    pinnedApart = apart;
     // Each chat's row, with the teams on its side under it.
     under = sideChatsUnder(sideChats, { running: state.runningChains, paused: state.pausedChains, errored: state.erroredChains, stopped: state.stoppedChains });
     // And each thread under the chat that started it, in whichever list holds them both (`nestThreads`).
@@ -3088,7 +3092,7 @@ export function createSidebar(host, cb, rail = null) {
     threadAt = new Map();
     finishedOf = new Map();
     if (organizeBy === "grouped") {
-      const rest = sessions.filter((s) => !s.pinned && home(s)).sort(byTime);
+      const rest = sessions.filter((s) => !apart.has(String(s.id)) && home(s)).sort(byTime);
       const nodes = [];
       if (pinned.length) {
         nodes.push(pinnedHeader());
