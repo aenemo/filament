@@ -287,13 +287,15 @@ function listItems(text) {
   /** @type {string[]} */
   const items = [];
   let ordered = /^\s*\d/.test(text);
+  // The first number, kept so a list a code block split off goes on counting where it stands.
+  const start = ordered ? parseInt(text, 10) : 1;
   for (const line of text.split("\n")) {
     const m = /^\s*(?:[-*+] |\d+[.)] )(.*)$/.exec(line);
     if (m) items.push(m[1]);
     else if (items.length && /^\s+\S/.test(line)) items[items.length - 1] += "\n" + line.trim();
     else items.push(line.trim());
   }
-  return { items, ordered };
+  return { items, ordered, start };
 }
 
 /** A table's rows (the separator line dropped), each a list of cells. @param {string} text */
@@ -334,9 +336,9 @@ export function renderBlock(b) {
       return `<h${lvl} class="md-h md-h${depth}">${inline(m[2])}</h${lvl}>`;
     }
     case "list": {
-      const { items, ordered } = listItems(b.text);
+      const { items, ordered, start } = listItems(b.text);
       const tag = ordered ? "ol" : "ul";
-      return `<${tag} class="md-list">${items
+      return `<${tag} class="md-list"${ordered && start !== 1 ? ` start="${start}"` : ""}>${items
         .map((i) => {
           // A task item's "[ ]"/"[x]" lead becomes a checkbox glyph before the body is formatted.
           const task = /^\[([ xX])\]\s+/.exec(i);

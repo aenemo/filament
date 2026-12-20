@@ -218,6 +218,12 @@ test("md-stream: headings, lists, quotes, rules, tables", () => {
   assert.equal(ul, '<ul class="md-list"><li>one</li><li>two</li></ul>');
   const ol = renderBlock({ kind: "list", text: "1. one\n2. two", closed: true });
   assert.equal(ol, '<ol class="md-list"><li>one</li><li>two</li></ol>');
+  // A list a code block split off keeps its own first number.
+  const ol2 = renderBlock({ kind: "list", text: "2. two\n3. three", closed: true });
+  assert.equal(ol2, '<ol class="md-list" start="2"><li>two</li><li>three</li></ol>');
+  const blocks = splitBlocks("1. one\n```sh\nls\n```\n2. two");
+  assert.deepEqual(blocks.map((b) => b.kind), ["list", "fence", "list"]);
+  assert.match(renderBlock(blocks[2]), /^<ol class="md-list" start="2">/);
   const q = renderBlock({ kind: "quote", text: "> quoted\n> more", closed: true });
   assert.equal(q, "<blockquote>quoted<br>more</blockquote>");
   assert.equal(renderBlock({ kind: "rule", text: "---", closed: true }), "<hr>");
