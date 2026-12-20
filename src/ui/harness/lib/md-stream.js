@@ -242,6 +242,20 @@ export function splitBlocks(src) {
       continue;
     }
     const t = line.trim();
+    // A fence that opens on a list item's own line ("1. ```sh"): the item keeps its number, and the fence opens under
+    // it at the item's indent, so the item's indented closing run closes it. A backtick run with a backtick after it is
+    // inline code ("1. ```a``` is…"), not a fence.
+    const inItem = /^(\s*(?:[-*+]|\d+[.)]) +)(`{3,}(?!.*`)|~{3,})/.exec(line);
+    if (inItem) {
+      if (kind !== "list") flush(true);
+      kind = "list";
+      cur.push(inItem[1]);
+      flush(true);
+      fence = true;
+      fenceMark = inItem[2];
+      cur = [" ".repeat(inItem[1].length) + line.slice(inItem[1].length)];
+      continue;
+    }
     const opened = FENCE_OPEN.exec(t);
     if (opened) {
       flush(true);
@@ -317,7 +331,12 @@ export function renderBlock(b) {
       // The words after the opening run, however long it is.
       const info = (lines[0] || "").trim().replace(FENCE_OPEN, "").trim();
       const end = b.closed && lines.length > 1 ? lines.length - 1 : lines.length;
-      const code = lines.slice(1, end).join("\n");
+      // A fence indented under a list item: its lines lose up to that indent, as CommonMark has it.
+      const indent = /^ */.exec(lines[0] || "")?.[0].length || 0;
+      const code = lines
+        .slice(1, end)
+        .map((l) => (indent ? l.replace(new RegExp(`^ {0,${indent}}`), "") : l))
+        .join("\n");
       const lang = /^[A-Za-z0-9_+-]{1,20}$/.test(info) ? info.toLowerCase() : "";
       if (lang === "mermaid" && b.closed) {
         // The diagram replaces the source once lib/diagrams.js runs; until then the source is what shows, which is

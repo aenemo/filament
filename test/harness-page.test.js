@@ -224,6 +224,16 @@ test("md-stream: headings, lists, quotes, rules, tables", () => {
   const blocks = splitBlocks("1. one\n```sh\nls\n```\n2. two");
   assert.deepEqual(blocks.map((b) => b.kind), ["list", "fence", "list"]);
   assert.match(renderBlock(blocks[2]), /^<ol class="md-list" start="2">/);
+  // A fence that opens on a list item's own line is that item's code, closed by its indented run.
+  const inItem = splitBlocks("1. ```text\n   482913\n   ```\n2. ```text\n   705268\n   ```");
+  assert.deepEqual(inItem.map((b) => b.kind), ["list", "fence", "list", "fence"]);
+  assert.match(renderBlock(inItem[1]), /<pre class="code"><code>482913<\/code><\/pre>/);
+  assert.match(renderBlock(inItem[1]), /data-lang="text"/);
+  assert.match(renderBlock(inItem[2]), /^<ol class="md-list" start="2">/);
+  assert.deepEqual(splitBlocks("1. ```a``` is inline\n2. two").map((b) => b.kind), ["list"]);
+  // A fence indented under an item loses that indent from its code, as CommonMark has it.
+  const indented = splitBlocks("1. Check:\n\n   ```powershell\n   Get-Location\n     -Verbose\n   ```");
+  assert.match(renderBlock(indented[1]), /<code>Get-Location\n  -Verbose<\/code>/);
   const q = renderBlock({ kind: "quote", text: "> quoted\n> more", closed: true });
   assert.equal(q, "<blockquote>quoted<br>more</blockquote>");
   assert.equal(renderBlock({ kind: "rule", text: "---", closed: true }), "<hr>");
