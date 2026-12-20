@@ -48,8 +48,10 @@ before(async () => {
         // A server that forwards OpenAI's refusals, on auto; and one pinned to Chat Completions.
         { id: "compat", name: "compat", type: "openai-compatible", baseUrl: up.url, apiKey: "x" },
         { id: "pinned", name: "pinned", type: "openai-compatible", baseUrl: up.url, apiKey: "x", wireApi: "chat-completions" },
+        // Another server asked on Responses by hand.
+        { id: "rx", name: "rx", type: "openai-compatible", baseUrl: up.url, apiKey: "x", wireApi: "responses" },
       ];
-      cfg.routes = ["oa", "oav1", "oapin", "gw", "oc", "oapinmt", "gwmc", "compat", "pinned"].map((id) => ({ match: `${id}/*`, upstream: id, upstreamModel: "{1}" }));
+      cfg.routes = ["oa", "oav1", "oapin", "gw", "oc", "oapinmt", "gwmc", "compat", "pinned", "rx"].map((id) => ({ match: `${id}/*`, upstream: id, upstreamModel: "{1}" }));
     },
   });
 });
@@ -58,13 +60,14 @@ after(async () => {
   await up?.close();
 });
 
-/** The dry-run of the native loop's request, in the Anthropic shape, tools and all. @param {string} model */
-const dryRun = async (model) => {
+/** The dry-run of the native loop's request, in the Anthropic shape, tools and all; `more` over its body.
+ *  @param {string} model @param {any} [more] */
+const dryRun = async (model, more = {}) => {
   const r = await s.api("/api/dry-run", {
     method: "POST",
     body: {
       format: "anthropic",
-      body: { model, max_tokens: 1000, tools: [{ name: "Read", description: "read a file", input_schema: { type: "object", properties: {} } }], messages: [{ role: "user", content: "hi" }] },
+      body: { model, max_tokens: 1000, tools: [{ name: "Read", description: "read a file", input_schema: { type: "object", properties: {} } }], messages: [{ role: "user", content: "hi" }], ...more },
     },
   });
   assert.equal(r.status, 200);
@@ -88,6 +91,21 @@ test("OpenAI's own API on wireApi = auto is asked on Responses, its length as ma
     assert.equal(dry.body.tools?.[0]?.name, "Read", `${id}: the tools in the Responses shape`);
     assert.ok(dry.changes.some((/** @type {string} */ c) => c.includes("wire API: sent to /v1/responses") && c.includes("wireApi = auto asks OpenAI's own API on Responses")), dry.changes.join(" | "));
   }
+});
+
+// (fails before: yes — the system prompt went as top-level `instructions`, which OpenAI's models from GPT-6.2 on append
+// after the input, past every cache breakpoint, and bill uncached on every request: its prompt caching guide)
+test("OpenAI's own API takes the system prompt as a developer message at the start of its input, never as instructions; another Responses server as before", async () => {
+  // As the loop sends it (agent/system.js `systemSent`): its blocks carry their own separator.
+  const system = [{ type: "text", text: "Standing guidance." }, { type: "text", text: "\n\nWhat memory holds." }];
+  const own = await dryRun("oa/gpt-6-luna", { system });
+  const other = await dryRun("rx/gpt-6-luna", { system });
+  assert.equal(other.wireApi, "responses");
+  assert.equal(other.body.instructions, "Standing guidance.\n\nWhat memory holds.");
+  assert.ok(other.body.input.every((/** @type {any} */ i) => i.role !== "developer"), JSON.stringify(other.body.input));
+  assert.equal("instructions" in own.body, false, JSON.stringify(own.body).slice(0, 300));
+  assert.deepEqual(own.body.input[0], { role: "developer", content: [{ type: "input_text", text: other.body.instructions }] });
+  assert.deepEqual(own.body.input.slice(1).map((/** @type {any} */ i) => i.role), ["user"]);
 });
 
 // (fails before: no — every one of them was planned on Chat Completions already; this pins that only OpenAI's own API,

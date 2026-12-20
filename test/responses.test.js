@@ -254,6 +254,21 @@ test("Responses refusal parts and streamed refusals survive an otherwise complet
   }
 });
 
+// (fails before: yes — there was no way to keep the system text in `input`: it went as top-level `instructions`)
+test("chatToResponsesRequest with inInput: each system or developer message is a developer item where it stands, no instructions", () => {
+  const positions = /** @type {number[]} */ ([]);
+  const r = chatToResponsesRequest({ model: "gpt-6.3-astra", messages: [
+    { role: "system", content: "be brief" }, { role: "user", content: "look" }, { role: "assistant", content: "sure" },
+    { role: "developer", content: [{ type: "text", text: "a note" }, { type: "text", text: "" }] }, { role: "system", content: "" }, { role: "user", content: "go" },
+  ] }, positions, { inInput: true });
+  assert.equal("instructions" in r, false);
+  assert.deepEqual(r.input.map((/** @type {any} */ it) => [it.type || it.role, it.role === "developer" ? it.content : undefined]), [
+    ["developer", [{ type: "input_text", text: "be brief" }]], ["user", undefined], ["message", undefined],
+    ["developer", [{ type: "input_text", text: "a note" }]], ["user", undefined],
+  ]);
+  assert.deepEqual(positions, [0, 1, 2, 3, 4, 4, 5], "each message's place, an empty one at the next item's");
+});
+
 test("chatToResponsesRequest: messages become items, system becomes instructions, tools and formats carry over", () => {
   const r = chatToResponsesRequest({ model: "grok-4.6", stream: true, stream_options: { include_usage: true }, max_tokens: 300, reasoning_effort: "high", temperature: 0.3, messages: [
     { role: "system", content: "be brief" }, { role: "system", content: [{ type: "text", text: "and kind" }] },

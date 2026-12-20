@@ -625,6 +625,21 @@ test("a late candidate cannot replace the current attempt, and a Chat system edi
   assert.deepEqual(next.changes.map(c => c.at), ["system.0"]);
 });
 
+// (fails before: yes — on the Responses wire the system text in a developer message of `input` was read as a message,
+// its edit said under input, not the system)
+test("a developer message at the head of a Responses input is the system: its edit counts once, as the system", () => {
+  const watch = requestHistory({ parent: {} });
+  const current = watch.sending({});
+  const body = { input: [{ role: "developer", content: [{ type: "input_text", text: "then" }] }, { role: "user", content: [{ type: "input_text", text: "go" }] }] };
+  current({ id: "a", upstream: "local", upstreamModel: "test" }, body, "responses", JSON.stringify(body));
+  watch.accepted("a");
+  body.input[0].content[0].text = "now";
+  const next = send(watch, "c", body, { wire: "responses" });
+  assert.equal(next.previous, "a");
+  assert.equal(next.unexplained, 1);
+  assert.deepEqual(next.changes.map(c => c.at), ["system.0"]);
+});
+
 test("prompt fingerprints are isolated by window, encrypted, replaced and deleted with the chat", t => {
   const archive = new Archive({ file: ":memory:", key: randomBytes(32) });
   t.after(() => archive.close());

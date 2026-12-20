@@ -11,6 +11,7 @@ import {
   upstreamBaseUrl,
   autoWireApi,
   autoMaxTokensField,
+  instructionsInInput,
   authHeaders,
   renderUpstreamModel,
   callRoom,
@@ -166,7 +167,7 @@ export function plan(
     if (openaiStyle && wireApi !== "responses") applyToolStream(shaped.body, upstreamBaseUrl(upstream), shaped.changes);
     if (wireApi === "responses") {
       const input = positions && [];
-      shaped.body = chatToResponsesRequest(shaped.body, input);
+      shaped.body = chatToResponsesRequest(shaped.body, input, { inInput: instructionsInInput(upstream) });
       if (input) positions = positions?.map(i => input[i]);
       // The Responses shape carries only the fields it maps: fast mode's own fields are set again on it.
       if (shaped.fast && caps.fast.params) applyFastParams(shaped.body, caps.fast.params, "the model's row", []);

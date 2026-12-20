@@ -66,6 +66,8 @@ description: Load it when the person asks to connect a tool to Filament, route a
   `openai` upstream at `api.openai.com`) is asked on Responses; any other server on Chat Completions, until a 404 or
   405 there (remembered for the server) or a 400 naming `/v1/responses` (remembered for that model) sends a request to
   Responses and Responses answers. A model that fails with "use /v1/responses" on a pinned upstream: set `responses`.
+  At OpenAI's own API the system text goes as developer messages in `input` (cached with the prefix), never as
+  `instructions`, which its newer models bill uncached on every request; other Responses servers get `instructions`.
 - A new provider's models need a route `<id>/*` (adding one from the catalogue makes it). Removing a provider takes
   the routes that point only at it (`filament keys remove <id> --also`).
 - **Failover** moves to the next entry before the reply starts, only while failover is on: Home's switch, the tray

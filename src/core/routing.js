@@ -6,7 +6,7 @@ import { contextWindowFor, contextWindowWithSource, maxOutputFor, keepsThinkingI
 import { mergeRules, parseModelSuffix } from "./shaping.js";
 import { DEFAULT_OUTPUT_TOKENS, fittedMaxTokens } from "./tokens.js";
 import { thinksUnasked } from "./model-traits.js";
-import { autoHourCacheAt, autoMaxTokensFieldAt, autoWireApiAt } from "./providers.js";
+import { autoHourCacheAt, autoMaxTokensFieldAt, autoWireApiAt, instructionsInInputAt } from "./providers.js";
 import { orderWithout } from "./fallback-order.js";
 
 /**
@@ -55,6 +55,13 @@ export const autoWireApi = (upstream) => autoWireApiAt(String(upstream?.type || 
  * @param {any} upstream @returns {"max_tokens" | "max_completion_tokens"}
  */
 export const autoMaxTokensField = (upstream) => autoMaxTokensFieldAt(String(upstream?.type || ""), upstream ? upstreamBaseUrl(upstream) : "");
+
+/**
+ * Whether a request translated to the upstream's Responses carries the chat's system text in `input`, at the address
+ * its requests go to (providers.js `instructionsInInputAt`): at OpenAI's own API, never elsewhere.
+ * @param {any} upstream
+ */
+export const instructionsInInput = (upstream) => instructionsInInputAt(String(upstream?.type || ""), upstream ? upstreamBaseUrl(upstream) : "");
 
 /** @param {any} upstream */
 export const autoHourCache = (upstream) => autoHourCacheAt(String(upstream?.type || ""), upstream ? upstreamBaseUrl(upstream) : "");

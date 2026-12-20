@@ -644,13 +644,21 @@ const responsesPart = (p) => {
   return null;
 };
 
-// Chat Completions request -> Responses request
-export function chatToResponsesRequest(chat, positions = /** @type {number[] | undefined} */ (undefined)) {
+// Chat Completions request -> Responses request. `inInput`: the system text goes as developer messages where it stands in
+// `input` (providers.js `instructionsInInput`), else as top-level `instructions`.
+export function chatToResponsesRequest(chat, positions = /** @type {number[] | undefined} */ (undefined), { inInput = false } = {}) {
   const out = { model: chat.model, input: /** @type {any[]} */ ([]), store: false };
   const sys = [];
   for (const m of chat.messages || []) {
     positions?.push(out.input.length);
     if (m.role === "system" || m.role === "developer") {
+      if (inInput) {
+        const parts = (typeof m.content === "string" ? [{ type: "text", text: m.content }] : Array.isArray(m.content) ? m.content : [])
+          .map(responsesPart)
+          .filter((q) => q?.type === "input_text" && q.text);
+        if (parts.length) out.input.push({ role: "developer", content: parts });
+        continue;
+      }
       const t = contentText(m.content);
       if (t) sys.push(t);
       continue;

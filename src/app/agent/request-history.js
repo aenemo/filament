@@ -121,7 +121,7 @@ function prompt(body, json, wire) {
   }
   function message(start, _, i) {
     const m = fields[i];
-    const system = wire === "openai" && (m.role === "system" || m.role === "developer");
+    const system = (wire === "openai" || wire === "responses") && (m.role === "system" || m.role === "developer");
     const kind = system ? "system" : kinds.has(m.type) ? m.type : m.tool_calls ? "tool_calls" : "message";
     const parts = [""];
     let frame = "", from = start;
@@ -154,8 +154,10 @@ function prompt(body, json, wire) {
   }
   if (typeof fields === "string") messages.push([stamp("text", JSON.stringify(fields))]);
   else each(0, (at, k) => k === key && Array.isArray(fields) ? each(at, message) : undefined);
-  const system = wire === "openai" ? fields.filter(m => m.role === "system" || m.role === "developer")
-    : asBlocks(wire === "responses" ? body.instructions : body.system);
+  const systemIn = m => m.role === "system" || m.role === "developer";
+  const system = wire === "openai" ? fields.filter(systemIn)
+    : wire === "responses" ? [...(Array.isArray(fields) ? fields.filter(systemIn) : []), ...asBlocks(body.instructions)]
+    : asBlocks(body.system);
   return {
     tools: section(body.tools || [], "tool", anthropic),
     system: section(system, "system", anthropic),

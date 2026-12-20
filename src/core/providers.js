@@ -15,7 +15,7 @@
  *   plans: ProviderPlan[], prefix: string, blurb: string, keyless?: boolean, keyUrl?: string, docsUrl?: string,
  *   fields?: ProviderField[], hints?: Record<string, Record<string, any>>, otherKinds?: string, pickNone?: boolean,
  *   route?: { discoverPrefixes?: string[] }, keyVars?: string[], wireApi?: "responses",
- *   maxTokensField?: "max_completion_tokens", hourCache?: boolean, messagesBases?: string[]
+ *   maxTokensField?: "max_completion_tokens", hourCache?: boolean, messagesBases?: string[], instructionsInInput?: boolean
  * }} Provider
  *   `keyVars`: the variables the provider's own tools and SDKs read its key from, which a coding agent's key way may name
  *   (GLM Agent's `Z_AI_API_KEY`): the agent's sign-in offers the key Filament keeps for the provider in a pasted one's
@@ -23,6 +23,8 @@
  *   `wireApi`: the endpoint an upstream of the provider's own is asked on first under `wireApi = auto` (`autoWireApiAt`);
  *   none says Chat Completions. `maxTokensField`: the field a request translated to its Chat Completions asks its length
  *   with under `openaiMaxTokensField = auto` (`autoMaxTokensFieldAt`); none says `max_tokens`.
+ *   `instructionsInInput`: a request translated to its Responses carries the chat's system text as developer messages
+ *   where they stand in `input`, never as top-level `instructions` (`instructionsInInputAt`); none keeps `instructions`.
  */
 
 /** Model ids that are not chat models: embeddings, rerankers, speech, images, moderation. A catalogue entry may say
@@ -171,6 +173,10 @@ export const PROVIDERS = deepFreeze([
     // `max_completion_tokens` for every model.
     wireApi: "responses",
     maxTokensField: "max_completion_tokens",
+    // Its models from GPT-6.2 on append top-level `instructions` after the input, past every cache breakpoint, and bill
+    // them uncached on every request; a developer message at the start of `input` is cached with the prefix (its prompt
+    // caching guide).
+    instructionsInInput: true,
   },
   {
     id: "anthropic", name: "Anthropic", type: "anthropic", prefix: "anthropic",
@@ -331,6 +337,15 @@ function ownEntryAt(type, baseUrl) {
     provider.plans.some(plan => rxOf(originOf(plan.baseUrl)).test(at)) ||
     provider.messagesBases?.some(url => rxOf(url).test(base))
   )) || null;
+}
+
+/**
+ * Whether a request translated to an upstream's Responses carries the chat's system text in `input`, as developer
+ * messages, rather than as top-level `instructions`: its provider's own say (`instructionsInInput`), else not.
+ * @param {string} type @param {string} baseUrl  as `ownEntryAt`'s
+ */
+export function instructionsInInputAt(type, baseUrl) {
+  return !!ownEntryAt(type, baseUrl)?.instructionsInInput;
 }
 
 /** @param {string} type @param {string} baseUrl */
