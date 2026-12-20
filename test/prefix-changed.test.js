@@ -492,7 +492,10 @@ describe("a coding agent's session", () => {
     try {
       const id = await open();
       assert.equal((await send(id, "one ~holds 5000")).status, 200);
-      assert.equal((await send(id, "grew ~holds 40000")).status, 200);
+      // (changed in the open: what the agent holds now decides a cold card's answer — past the instant line, and more
+      // than a fresh session would write, Filament makes room and starts fresh itself; within it, its answer is still
+      // Send as it is, which this test is about)
+      assert.equal((await send(id, "grew ~holds 15000")).status, 200);
       const name = inputMoved(id);
       // Its turns ended over an hour ago: the card asks after a break, which Filament answers Send as it is.
       /** @type {any} */ (archive()).db.prepare("UPDATE turns SET started_at = started_at - ?, ended_at = ended_at - ? WHERE chain_id = ?").run(61 * 60_000, 61 * 60_000, id);

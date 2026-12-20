@@ -227,9 +227,9 @@ export function modelPick({ plan, now, allowed = null }) {
  * The way a coding agent's session whose cache went cold makes room before it goes on, where Settings › Experimental ›
  * Start fresh after a cold cache is on (`fresh`; the owner's of 12-19: "coding agent sessions whose cache has expired and
  * needs to be resumed should start a fresh session with instant fold"): room made on Filament's copy (`copyPick`), from
- * which its next turn starts a fresh session — never from the agent's own cache, which is gone. Within the instant line
- * whole (`small`) it goes on as it stands, as a switch's chat does: a fresh session would write as much. Off, Send it as
- * it is.
+ * which its next turn starts a fresh session — never from the agent's own cache, which is gone. Where what the agent
+ * holds is within the instant line, or no more than a fresh session would write (`small`), it goes on as it stands. Off,
+ * or where its session holds turns Filament's copy has only a pointer to (no `fresh`), Send it as it is.
  * @param {{ plan: any, fresh?: boolean, small?: boolean, allowed?: string[] | null }} o
  * @returns {"send" | "side" | "fold"}
  */

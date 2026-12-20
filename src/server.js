@@ -4854,6 +4854,7 @@ export function createApp({ dataDir, overrides = {}, onShutdown = () => process.
     // Anonymous telemetry: its state for Settings, and a look now once the notice is shown.
     telemetry,
     acp: bridge,
+    codex: codexBridge,
     mcp,
     start() {
       return new Promise((resolve, reject) => {

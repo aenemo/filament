@@ -1921,6 +1921,19 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
     }
   };
   /**
+   * Whether a coding agent's session whose cache went cold goes on as it stands, rather than a fresh one starting from
+   * Filament's copy (the P0 handoff's coldbudget): going on reads all it holds again at full price, and a fresh session
+   * writes the copy whole with the agent's own prompt and tools (`own`). Where the agent said what it holds (`at`), it
+   * goes on where that is within the instant line or no more than the fresh session would write; where it said nothing,
+   * the copy whole within the instant line decides.
+   * @param {{ chain: any, eff: any, settings: any, turns: any[], compactions: any[], model: string, agentUp: string, window: number | null, at: import("./agent-line.js").AgentHeld | null, own: number | null }} o
+   */
+  const coldStays = async ({ at, own, ...o }) => {
+    const whole = await agentFoldOf({ ...o, fixed: own }, "plain");
+    if (!at || at.unsaid || !(at.held > 0)) return whole?.instant === true;
+    return at.held <= compactionSettingsOf(o.eff).instantTokens || (!!whole && at.held <= whole.after);
+  };
+  /**
    * The composition a coding agent's fresh session would be sent, the chat carried as `form` (`agentFoldOf`).
    * @param {{ chain: any, eff: any, settings: any, turns: any[], compactions: any[], model: string, agentUp: string, window: number | null, fixed?: number | null }} o
    * @param {"fold" | "plain"} form
@@ -1938,11 +1951,13 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
    * what its session held at that turn, within its line; on another model than it ran on, what it holds with them within
    * the instant line too, as a model change weighs it: the new model writes all of it to its cache. "within": it goes
    * on, handed them Whole; why it may not (`past`): the switch starts a fresh session by the order; "unweighed" where
-   * the line is off or the turns could not be weighed: it goes on, handed them in the chat's form.
-   * @param {{ cfg: any, chain: any, eff: any, settings: any, turns: any[], compactions: any[], model: string, agentUp: string, window: number | null }} o
+   * the line is off or the turns could not be weighed: it goes on, handed them in the chat's form. A session that holds
+   * turns Filament's copy has only a pointer to (`sealed`, `sealedIn`) goes on past the instant line (the owner's of
+   * 12-20): a fresh one from the copy would lose them. Its own line still holds it back.
+   * @param {{ cfg: any, chain: any, eff: any, settings: any, turns: any[], compactions: any[], model: string, agentUp: string, window: number | null, sealed?: boolean }} o
    * @returns {Promise<"within" | "unweighed" | { past: string }>}
    */
-  const backWithinOf = async ({ cfg, ...o }) => {
+  const backWithinOf = async ({ cfg, sealed = false, ...o }) => {
     const line = compactionSettingsOf(o.eff).instantTokens;
     const since = lastAccountTurn(o.turns, o.agentUp);
     if (!(line > 0) || !since) return "unweighed";
@@ -1955,7 +1970,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       log("warn", `sessions: ${o.chain.id}: the turns ${o.agentUp} missed were not weighed against the instant line (${e?.message || e}): its session goes on`);
       return "unweighed";
     }
-    if (missed > line) return { past: "the turns it missed meanwhile weigh past the instant line" };
+    if (missed > line && !sealed) return { past: "the turns it missed meanwhile weigh past the instant line" };
     const own = o.turns.filter((t) => t.n <= since);
     const at = agentHeld({ turns: own, compactions: o.compactions, upstream: o.agentUp, window: o.window });
     const ran = String(own.findLast((t) => t.n === since && t.meta?.facts?.upstream === o.agentUp)?.meta?.facts?.model || "");
@@ -4065,7 +4080,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       return { ...input, sendAsIs: true, carry };
     }
     if (kind === "cold" && q.fresh !== true) {
-      said("the message went as the chat stands after its cache went cold");
+      said(q.sealed ? "the session went on as it stands after its cache went cold: it holds turns Filament's copy has only a pointer to, which a fresh session would lose" : "the message went as the chat stands after its cache went cold");
       return { ...input, sendAsIs: true };
     }
     // Past the line, and after a change in what the chat sends ahead: the way to make room, by the plan the card weighs.
@@ -4084,7 +4099,7 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       if (pick === "send") {
         said(
           kind === "model" ? "the session went on with the new model as it stands, no way to make room left"
-          : kind === "cold" ? (q?.small ? "the session went on as it stands after its cache went cold: the chat is within the instant line" : "the session went on as it stands after its cache went cold, no way to make room left")
+          : kind === "cold" ? (q?.small ? "the session went on as it stands after its cache went cold: what it holds is within the instant line, or no more than a fresh session would write" : "the session went on as it stands after its cache went cold, no way to make room left")
           : "the message went as the chat stands, what it sends ahead changed",
         );
         return { ...input, ...carried, sendAsIs: true };
@@ -4839,11 +4854,13 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       // Back on an agent whose own session of the chat went cold meanwhile, with Start fresh after a cold cache on (the
       // owner's of 12-19): going on in it would write all it held to the cache again, so it is let go as the turn goes
       // out and the switch starts a fresh one from Filament's copy, by a switch's order.
-      const backCold = holdsOwn && backColdOf(cfg, chain, seen, String(agentUp));
+      // Not where it holds turns Filament's copy has only a pointer to (the owner's of 12-20): a fresh one would lose them.
+      const sealedBack = holdsOwn && !!ref && !!sealedIn(compactionHead(compactions), ref);
+      const backCold = holdsOwn && !sealedBack && backColdOf(cfg, chain, seen, String(agentUp));
       // Back on it warm, the turns it missed past the instant line, its session with them past its line, or on another of
       // its models what it holds with them past the instant line (`backWithinOf`, the owner's of 12-19): going on in it
       // would write too much to the cache, so it is let go too, and the switch starts fresh.
-      const back = holdsOwn && !backCold ? await backWithinOf({ cfg, chain, eff, settings, turns: viewed, compactions, model, agentUp: String(agentUp), window: namedWindow(viewed, String(agentUp)) || window }) : null;
+      const back = holdsOwn && !backCold ? await backWithinOf({ cfg, chain, eff, settings, turns: viewed, compactions, model, agentUp: String(agentUp), window: namedWindow(viewed, String(agentUp)) || window, sealed: sealedBack }) : null;
       const backPast = typeof back === "object" && back ? back.past : null;
       const resumes = holdsOwn && !backCold && !backPast;
       const seeds = !resumes && (switchedIn || none || (!at && fromOurs) || !!spent || resetAsked);
@@ -5047,12 +5064,15 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       if (askAgent) {
         const ways = await resumeWays();
         // Its cache went cold, with Start fresh after a cold cache on (the owner's of 12-19): room made on Filament's copy
-        // first, from which a fresh session starts (core/card-picks.js `coldPick`), but where the chat is within the instant
-        // line whole (`small`): a fresh session would write as much.
-        const fresh = !modelMoved && agentCold && cfg.experimental?.freshAfterCold !== false;
-        const small = fresh && (await agentFoldOf({ chain, eff, settings, turns: viewed, compactions, model, agentUp: String(agentUp), window: lineWindow }, "plain"))?.instant === true;
+        // first, from which a fresh session starts (core/card-picks.js `coldPick`) — not where the session holds turns
+        // Filament's copy has only a pointer to (`sealedIn`, the owner's of 12-20): a fresh one would lose them, so it goes
+        // on in its own —, and not where going on reads no more than a fresh session would write (`small`, `coldStays`).
+        const sealed = !!ref && !!sealedIn(compactionHead(compactions), ref);
+        const coldFresh = !modelMoved && agentCold && cfg.experimental?.freshAfterCold !== false;
+        const fresh = coldFresh && !sealed;
+        const small = fresh && (await coldStays({ chain, eff, settings, turns: viewed, compactions, model, agentUp: String(agentUp), window: lineWindow, at, own: ownShareOf(viewed, String(agentUp), cwd, placeOfName(cfg, inner)?.sent || inner) }));
         /** @type {import("./cache-clock.js").ResumeQuestion} */
-        const q = { ways, why: modelMoved ? "model" : agentCold ? "cold" : "changed", ...(fresh ? { fresh, small } : {}), ...(modelMoved && runsModel ? { from: String(ranModel), to: String(runsModel) } : {}), ...(changes.length ? { changes } : {}), ...copyRangeOf(viewed, compactions), idleMs: cache?.idleMs ?? idleMs, held: at?.held ?? null, estimated: !!at?.estimated, window: at?.window ?? null, usable: agentAt?.usable ?? null, reads, cache };
+        const q = { ways, why: modelMoved ? "model" : agentCold ? "cold" : "changed", ...(fresh ? { fresh, small } : coldFresh ? { sealed } : {}), ...(modelMoved && runsModel ? { from: String(ranModel), to: String(runsModel) } : {}), ...(changes.length ? { changes } : {}), ...copyRangeOf(viewed, compactions), idleMs: cache?.idleMs ?? idleMs, held: at?.held ?? null, estimated: !!at?.estimated, window: at?.window ?? null, usable: agentAt?.usable ?? null, reads, cache };
         if (ways.length) throw refusal(409, resumeWords(q), { resumeQuestion: q });
       }
       // Sub-agents' reports that reached the session while no turn ran open this turn's message, ahead of what the
@@ -7607,8 +7627,10 @@ export function createSessions({ memory, config, pipeline, ops, log, forkSession
       const sides = switchSides(cfg, lastUp, lastModel, agentUp, name);
       const ref = { upstream: agentUp, chainId: chain.id, cwd, base: basesOf(compactions, turns).of(agentUp) };
       const spent = agentSpent({ turns, tried: all, compactions, upstream: agentUp, window: configured, compaction: eff.context?.compaction });
-      const holdsOwn = !(spent && !spent.tried) && agentSelf?.holds(ref) === true && !backColdOf(cfg, chain, turns, agentUp);
-      const back = holdsOwn ? await backWithinOf({ cfg, chain, eff, settings, turns, compactions, model: name, agentUp, window: namedWindow(turns, agentUp) || configured }) : null;
+      const live = !(spent && !spent.tried) && agentSelf?.holds(ref) === true;
+      const sealedBack = live && !!sealedIn(compactionHead(compactions), ref);
+      const holdsOwn = live && (sealedBack || !backColdOf(cfg, chain, turns, agentUp));
+      const back = holdsOwn ? await backWithinOf({ cfg, chain, eff, settings, turns, compactions, model: name, agentUp, window: namedWindow(turns, agentUp) || configured, sealed: sealedBack }) : null;
       const resumes = typeof back === "string";
       const lineWindow = namedWindow(turns, agentUp, resumes ? "" : sides.windowName) || configured || (resumes ? null : DEFAULT_WINDOW);
       const question = await agentQuestion({ chain, cfg, eff, settings, all, turns, compactions, cwd, model: name, agentUp, agentName, sides, resumes, back: resumes ? back : null, window: lineWindow, pending: probe });

@@ -166,19 +166,24 @@ describe("a coding agent's model changed on its session", () => {
   // (fails before: yes — the review of 12-19: a person's message while Filament made a wake's room was refused, "another
   // message is already making room in this chat"; and a Stop from the Compaction pane left the room's hold, which asked
   // the wake again once it ended, and made the room again)
-  test("while a wake's room is made, a person's message is asked its own card; stopped from the Compaction pane, the next wake goes", async () => {
+  // (changed in the open: a message sent while room is made waits for it, said as compacting, and goes on what it
+  // leaves — here the room is stopped from the Compaction pane while it waits, so it is asked its own card)
+  test("while a wake's room is made, a person's message waits for it; stopped from the Compaction pane, the message is asked its own card and the next wake goes", async () => {
     rmSync(join(root, "summary-gate"), { force: true });
     await askHandoff(true);
     const id = await grown("sg");
     const before = heard("two ~holds 40000");
     const going = wake(id, "bg_p");
     await until(() => prompts().some((p) => p.sessionId === before?.sessionId && String(p.text).startsWith("[Filament: this conversation has reached its compaction line.")), "the summary being written");
-    const typed = await send(id, "hello");
-    const q = typed.body?.errorBody?.resumeQuestion ?? typed.body?.resumeQuestion;
-    assert.deepEqual([typed.status, q?.why], [409, "model"], JSON.stringify(typed.body));
+    const typing = send(id, "hello");
+    const waits = async () => (await (await shim.api(`/api/sessions/${encodeURIComponent(id)}/transcript?limit=1`)).json()).live?.phase?.kind === "compacting";
+    await until(waits, "the message waiting, said as compacting");
     const stop = await shim.api(`/api/sessions/${encodeURIComponent(id)}/compact/stop`, { method: "POST", body: {} });
     assert.equal(stop.status, 200, await stop.clone().text());
     writeFileSync(join(root, "summary-gate"), "");
+    const typed = await typing;
+    const q = typed.body?.errorBody?.resumeQuestion ?? typed.body?.resumeQuestion;
+    assert.deepEqual([typed.status, q?.why], [409, "model"], JSON.stringify(typed.body));
     const woke = await going;
     assert.deepEqual([woke.status, woke.body?.wake], [409, "stopped"], JSON.stringify(woke.body));
     // Nothing holds the room for it: the next wake goes, its room made.

@@ -29,7 +29,7 @@ import { agentLaunchEnv, agentTitle, catalogueSignIn, signInAdvice } from "../..
 import { CODEX_WAKES } from "../../../core/memory-channels-probed.js";
 import { accountRecord, codexCredits, codexIdentity, codexMain, codexResetCredits, codexWindows, mergeWindows, sameIdentity } from "../../../core/agent-limits.js";
 import { LiveTurn, TurnBridge, WAKE_IMAGES, addressGiven, addressKept, askingPolicy, describeToolCall, isPolicy, mcpAddress, noteUnanswerable, policyRefused, preToolDecision } from "../turn-bridge.js";
-import { ENVELOPES_TOOL, MESSAGE_HEAD, STEER_HEAD, ahead, authoredPrompt, besideAgain, besidePrompt, compacted, contextFingerprint, contextUpdate, filamentMessage, givenNote, givenRecord, givenSays, givenTools, memoryChanges, notHeldIn, openedWith, ownRead, promptFor, readingFor, said, standingFor, standingText, nextPrompt, stateOf, steeringAgain, withPromptBlocks } from "../context.js";
+import { ENVELOPES_TOOL, MESSAGE_HEAD, STEER_HEAD, authoredPrompt, besideAgain, besidePrompt, compacted, contextFingerprint, contextUpdate, filamentMessage, givenNote, givenRecord, givenSays, givenTools, memoryChanges, notHeldIn, openedWith, ownRead, promptFor, readingFor, said, standingFor, standingText, nextPrompt, stateOf, steeringAgain } from "../context.js";
 import { fromCodexQuestion, fromElicitation, toCodexQuestion, toElicitation } from "../asks.js";
 import { ClientToolset } from "../client-bridge.js";
 import { determineCwd, extractAttachments, findSession } from "../acp/bridge.js";
@@ -41,6 +41,7 @@ import { toolsOffBlocks } from "../../../core/tools-off.js";
 import { MCP_CHANGE_BLOCK, mcpChangeNote } from "../../../core/mcp-change.js";
 import { COMPACTED_WORDS, EARLIER_WORDS, compactionOf, earlierTriesOf, lineOf, moveFor, owes, seenOf, takenInOwes } from "../compactions.js";
 import { idleDropOp, idleStep } from "../idle.js";
+import { pointerLeadOf } from "../../../core/pointer.js";
 import { sessionSaves, writeWhole } from "../whole-file.js";
 import { CodexProcess, codexProfile } from "./app-server.js";
 import { CODEX_LIFTS, CODEX_SCHEMA_BYTES, codexServers, serversFor } from "../chat-servers.js";
@@ -2677,6 +2678,8 @@ export class CodexBridge extends TurnBridge {
     let sandboxSaid = null;
     let resumed = false;
     let reused = false;
+    /** The thread Codex could not resume, whose new one this turn starts. */
+    let resumeLost = false;
     let started = false;
     /** The thread was opened again with empty instructions, to let go of the ones its last open named. */
     let unnamed = false;
@@ -2798,6 +2801,7 @@ export class CodexBridge extends TurnBridge {
           throw Object.assign(new Error(`Codex could not resume the worker's thread ${short(conv.sessionId)}. Check the original account and try again. No new thread was started. ${String(e.message).slice(0, 120)}`, { cause: e }), { code: "WORKER_RESUME_FAILED" });
         }
         notes.push(`codex: could not resume thread ${short(conv.sessionId)} (${String(e.message).slice(0, 120)}); starting a new one`);
+        resumeLost = true;
         this.convs.delete(convKey);
         heardWas = conv?.mcpHeard ?? null;
         conv = null;
@@ -2964,6 +2968,11 @@ export class CodexBridge extends TurnBridge {
         carried = `seeded with the client's ${prior.length} earlier message(s)${acp.seedFromArchive === false ? " (acp.seedFromArchive is off)" : " (no archived turns for this chat)"}`;
       }
       seeded = carry.length > 0;
+      // Its copy starting where Codex compacted its own context and handed no summary over (core/pointer.js): the new
+      // thread holds none of what the lost one kept of the turns before it, and the turn says so (the P0 handoff's
+      // nativeguard), as the copy's first line tells Codex.
+      const pointed = resumeLost && base != null ? pointerLeadOf(String(prior.find((m) => m.role === "user")?.text || "").split("\n")[0]) : null;
+      if (pointed) notes.push(`codex: the new thread starts from Filament's copy, which begins where ${pointed.by} compacted its own context and handed no summary over: the turns before it are not in the new thread (the archive keeps them whole)`);
     } else if (acp.catchUp !== false && behind) {
       const missed = missedTurns(base != null ? flattenMessages(format, body, { whole: true, authors: true }).slice(0, history.length) : history, seen).filter((/** @type {any} */ m) => m.role !== "system");
       // Stop can land between the developer item and turn/start. Only the marked part at that turn went out.
@@ -3036,7 +3045,8 @@ export class CodexBridge extends TurnBridge {
       if (worker) await verifyWorker();
       else checkAccount();
     }
-    // Codex keeps whole user messages through compaction. Only a refusal justifies folding this context into one.
+    // Codex keeps whole user messages through compaction: this context goes beside the prompt, never in it.
+    const att = extractAttachments(format, sentPrompt.body, { image: true, embeddedContext: false });
     let besideSaid = false;
     if (beside)
       try {
@@ -3051,17 +3061,19 @@ export class CodexBridge extends TurnBridge {
         if (update) said(conv.given, standing, update);
       } catch (/** @type {any} */ e) {
         if (signal?.aborted) throw e;
-        kept = promptBlocks(false);
-        // Codex keeps a user's message whole through its compactions: memory's briefing rebuilt since one never rides it
-        // (the owner's of 12-14: a thread came to hold 16), and stays owed for a prompt whose context goes beside it.
-        if (update?.added.some((id) => standing.some((/** @type {import("../context.js").ContextBlock} */ b) => b.id === id && b.seated))) update = contextUpdate({ ...conv.given, reseat: undefined }, standing);
-        const fallback = withPromptBlocks(promptText, kept.blocks);
-        promptText = ahead(update?.text || "", promptText ? fallback : fallback.trimStart());
-        notes.push(`codex: Filament's context went in the user role (Codex refused it as a developer item: ${String(e.message).slice(0, 120)})`);
+        // Never in the person's message (the owner's of 12-14 and 12-20): Codex keeps a user's message whole through its
+        // compactions, so Filament's words there would ride every request after. What changed stays owed, for a later
+        // turn's developer item, and the thread's next open names what stands; a turn with nothing of the person's has
+        // nothing to send.
+        const why = String(e.message).slice(0, 120);
+        if (!promptText && !att.inlineText && !att.blocks.length && !this.#pictures.get(conv)?.length)
+          throw new Error(`Codex refused Filament's message for this turn as a developer item (${why}), and Filament puts none of its words in your messages: the turn did not start`);
+        kept = { blocks: [], held: kept.held };
+        update = null;
+        notes.push(`codex: Filament's context was not given this turn: Codex refused it as a developer item (${why}), and none of it goes in the user role; what changed stays owed`);
       }
     const given = givenRecord({ opened: opened ? opening : null, update, recall: kept.blocks, held: kept.held });
     if (given && givenSays(given)) notes.push(givenNote("codex", given, "Codex's developer instructions", besideSaid ? "a developer item" : ""));
-    const att = extractAttachments(format, sentPrompt.body, { image: true, embeddedContext: false });
     appendNotes(notes, structured, att);
     const pictures = this.#pictures.get(conv);
     const input = [

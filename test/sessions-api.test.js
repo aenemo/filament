@@ -2867,7 +2867,7 @@ describe("a coding agent's session at the turn start (HarnessV3-ACP AC5-3)", () 
   for (const why of ["cold", "changed", "lost"]) test(`making room on resume skips a covered agent session when ${why}`, async () => {
     idle(0);
     const pipe = fakePipeline({ resultText: () => "tool report ".repeat(1200) });
-    const agentSelf = /** @type {any} */ ({ holds: () => why !== "lost", how: () => null, compacts: () => null });
+    const agentSelf = /** @type {any} */ ({ holds: () => why !== "lost", how: () => null, compacts: () => null, session: () => null });
     const s = createSessions({ ...deps(pipe), config: agentConfig, agentSelf, now: () => Date.now() + skew });
     const { id } = s.create({ cwd: folder, model: "ag/sonnet", settings: { context: { compaction: { model: "w-1" } } } });
     await say(s, id, "one");
@@ -2889,7 +2889,7 @@ describe("a coding agent's session at the turn start (HarnessV3-ACP AC5-3)", () 
 
   test("making room on resume asks about distinct lost-session copies even with no writer or instant fold", async () => {
     idle(0);
-    const agentSelf = /** @type {any} */ ({ holds: () => false, how: () => null, compacts: () => null });
+    const agentSelf = /** @type {any} */ ({ holds: () => false, how: () => null, compacts: () => null, session: () => null });
     const s = createSessions({ ...deps(fakePipeline({ resultText: () => "long result ".repeat(1000) })), agentSelf, config: agentConfig });
     const { id } = s.create({ cwd: folder, model: "ag/sonnet", settings: { context: { compaction: { instantTokens: 0 } } } });
     await say(s, id, "one");
@@ -2909,7 +2909,7 @@ describe("a coding agent's session at the turn start (HarnessV3-ACP AC5-3)", () 
     for (const [own, asks] of /** @type {const} */ ([[19_000, false], [1_000, true]])) {
       idle(0);
       const pipe = fakePipeline({ resultText: () => "tool report ".repeat(1200) });
-      const agentSelf = /** @type {any} */ ({ holds: () => true, how: () => null, compacts: () => null });
+      const agentSelf = /** @type {any} */ ({ holds: () => true, how: () => null, compacts: () => null, session: () => null });
       const s = createSessions({ ...deps(pipe), config: agentConfig, agentSelf, now: () => Date.now() + skew });
       const { id } = s.create({ cwd: folder, model: "ag/sonnet" });
       await say(s, id, "one");
@@ -2930,7 +2930,7 @@ describe("a coding agent's session at the turn start (HarnessV3-ACP AC5-3)", () 
   test("making room on resume weighs a lost session as the copy its fresh session carries, not the session that went", async () => {
     idle(0);
     const pipe = fakePipeline();
-    const agentSelf = /** @type {any} */ ({ holds: () => false, how: () => null, compacts: () => null });
+    const agentSelf = /** @type {any} */ ({ holds: () => false, how: () => null, compacts: () => null, session: () => null });
     const s = createSessions({ ...deps(pipe), agentSelf, config: agentConfig });
     const { id } = s.create({ cwd: folder, model: "ag/sonnet", settings: { context: { compaction: { model: "w-1", instantTokens: 0 } } } });
     await say(s, id, "one");
@@ -2958,7 +2958,7 @@ describe("a coding agent's session at the turn start (HarnessV3-ACP AC5-3)", () 
     const chatOf = async ({ held = 60_000, own = null, owns = false, writes = false, kept = true, compaction = {}, cfg = agentConfig } = {}) => {
       idle(0);
       const pipe = fakePipeline({ resultText: () => "tool report ".repeat(4000) });
-      const agentSelf = /** @type {any} */ ({ holds: () => kept, how: () => (writes ? "fork" : null), compacts: () => (owns ? "own" : null) });
+      const agentSelf = /** @type {any} */ ({ holds: () => kept, how: () => (writes ? "fork" : null), compacts: () => (owns ? "own" : null), session: () => null });
       const s = createSessions({ ...deps(pipe), config: cfg, agentSelf, now: () => Date.now() + skew });
       const { id } = s.create({ cwd: folder, model: "ag/sonnet", settings: { context: { compaction } } });
       await say(s, id, "request ".repeat(4000));
@@ -3186,7 +3186,7 @@ describe("a coding agent's session at the turn start (HarnessV3-ACP AC5-3)", () 
 
   test("switching back to a held agent session sends missed work without summarizing its oversized archive", async () => {
     const pipe = fakePipeline({ resultText: (n) => n === 1 ? "x".repeat(100000) : "contents" });
-    const agentSelf = /** @type {any} */ ({ holds: () => true, how: () => null, compacts: () => null });
+    const agentSelf = /** @type {any} */ ({ holds: () => true, how: () => null, compacts: () => null, session: () => null });
     const s = createSessions({ ...deps(pipe), config: agentConfig, agentSelf });
     const { id } = s.create({ cwd: folder, model: "ag/sonnet", settings: { context: { carry: "plain", compaction: { mode: "auto", model: "w-1", thresholdPercent: 10 } } } });
     const asked = summaries.length;
@@ -3468,7 +3468,7 @@ describe("a coding agent's session at the turn start (HarnessV3-ACP AC5-3)", () 
   test("a session the agent's bridge no longer keeps: the message asks first and says a new one starts from Filament's copy; past the line it asks for room, or makes it under Automatic", async () => {
     idle(0);
     /** The bridge keeps no session of any chat. @param {any} pipe */
-    const gone = (pipe) => createSessions({ ...deps(pipe), config: agentConfig, agentSelf: /** @type {any} */ ({ holds: () => false, how: () => null, compacts: () => null }), now: () => Date.now() + skew });
+    const gone = (pipe) => createSessions({ ...deps(pipe), config: agentConfig, agentSelf: /** @type {any} */ ({ holds: () => false, how: () => null, compacts: () => null, session: () => null }), now: () => Date.now() + skew });
     const s = gone(fakePipeline());
     const { id } = s.create({ cwd: folder, model: "ag/sonnet" });
     await say(s, id, "turn 1");
@@ -3538,7 +3538,7 @@ describe("a coding agent's session at the turn start (HarnessV3-ACP AC5-3)", () 
   // went through the adapter as made with the loop lead's tools, which the agent never had)
   test("a turn the agent answered as its team's lead rides its fresh session as it ran: its stamp makes it no other engine's turn", async () => {
     idle(0);
-    const s = createSessions({ ...deps(fakePipeline()), config: agentConfig, agentSelf: /** @type {any} */ ({ holds: () => false, how: () => null, compacts: () => null }), now: () => Date.now() + skew });
+    const s = createSessions({ ...deps(fakePipeline()), config: agentConfig, agentSelf: /** @type {any} */ ({ holds: () => false, how: () => null, compacts: () => null, session: () => null }), now: () => Date.now() + skew });
     const { id } = s.create({ cwd: folder, model: "ag/sonnet", settings: { context: { carry: "plain", compaction: { mode: "auto" } } } });
     await say(s, id, "turn 1");
     archive.mergeTurnMeta(archive.turnBodies(id).at(-1).turnId, {
@@ -3554,7 +3554,7 @@ describe("a coding agent's session at the turn start (HarnessV3-ACP AC5-3)", () 
   test("a chat moved to another folder: the agent's fresh session there is handed the turns whole, tool results and all; a form the session chose, or the card's answer, still stands", async () => {
     idle(0);
     /** @param {any} pipe @param {any} [more] */
-    const gone = (pipe, more = {}) => createSessions({ ...deps(pipe), config: agentConfig, agentSelf: /** @type {any} */ ({ holds: () => false, how: () => null, compacts: () => null }), now: () => Date.now() + skew, ...more });
+    const gone = (pipe, more = {}) => createSessions({ ...deps(pipe), config: agentConfig, agentSelf: /** @type {any} */ ({ holds: () => false, how: () => null, compacts: () => null, session: () => null }), now: () => Date.now() + skew, ...more });
     /** A chat on the agent whose turns read a sub-agent's report, then moved to fix-login. @param {any} [settings] @param {number} [turns] @param {any} [more] */
     const moved = async (settings = {}, turns = 1, more = {}, report = "") => {
       const pipe = fakePipeline({ resultText: (n) => `the report of sub-agent ${n}${report}` });
@@ -3701,7 +3701,7 @@ describe("a coding agent's session at the turn start (HarnessV3-ACP AC5-3)", () 
     };
     try {
       // The bridge keeps no session of the chat: each turn starts a fresh one from Filament's copy.
-      const s = createSessions({ ...deps(pipe), config: agentConfig, agentSelf: /** @type {any} */ ({ holds: () => false, how: () => null, compacts: () => null }), now: () => Date.now() + skew });
+      const s = createSessions({ ...deps(pipe), config: agentConfig, agentSelf: /** @type {any} */ ({ holds: () => false, how: () => null, compacts: () => null, session: () => null }), now: () => Date.now() + skew });
       const { id } = s.create({ cwd: folder, model: "ag/sonnet", settings: { context: { carry: "plain", compaction: { mode: "auto", model: "w-1", instantTokens: fail ? 0 : 20_000, thresholdPercent: 10 } } } });
       for (const n of [1, 2]) {
         await say(s, id, `turn ${n}`, { sendAsIs: true });
@@ -4185,7 +4185,7 @@ describe("a switch Filament answers where Ask before a handoff is off (the owner
   // no layer chose, so a small window waited on a summary from a warm cache before its form)
   test("into a coding agent the question weighs the instant fold too, and suggests Folded where no layer chose a form", async () => {
     const pipe = fakePipeline({ resultText: () => "x".repeat(40000) });
-    const agentSelf = /** @type {any} */ ({ holds: () => false, how: () => null, compacts: () => null });
+    const agentSelf = /** @type {any} */ ({ holds: () => false, how: () => null, compacts: () => null, session: () => null });
     const s = createSessions({ ...deps(pipe), agentSelf, config: { get: () => ({ ...config.get(), experimental: { askHandoff: true, askCompaction: true }, upstreams: [{ id: "ag", type: "acp", acp: { command: "agent" } }, { id: "u", type: "anthropic" }], routes: [{ match: "ag/*", upstream: "ag", upstreamModel: "{1}" }, { match: "*", upstream: "u", upstreamModel: "{model}", enabled: true }] }) } });
     const { id } = s.create({ cwd: folder, model: "agent/m" });
     for (const content of ["one", "two"]) await s.turn(id, { content }, fakeReq(), new FakeRes());
@@ -4210,7 +4210,7 @@ describe("a switch Filament answers where Ask before a handoff is off (the owner
   // so a long summary over a few small turns was never folded at once)
   test("into a coding agent the instant line counts the turns past the copy's head alone, never the summary before them", async () => {
     const pipe = fakePipeline({ resultText: () => "x".repeat(400) });
-    const agentSelf = /** @type {any} */ ({ holds: () => false, how: () => null, compacts: () => null });
+    const agentSelf = /** @type {any} */ ({ holds: () => false, how: () => null, compacts: () => null, session: () => null });
     const s = createSessions({ ...deps(pipe), agentSelf, config: { get: () => ({ ...config.get(), experimental: { askHandoff: true, askCompaction: true }, upstreams: [{ id: "ag", type: "acp", acp: { command: "agent" } }, { id: "u", type: "anthropic" }], routes: [{ match: "ag/*", upstream: "ag", upstreamModel: "{1}" }, { match: "*", upstream: "u", upstreamModel: "{model}", enabled: true }] }) } });
     const { id } = s.create({ cwd: folder, model: "agent/m", settings: { context: { compaction: { instantTokens: 5000 } } } });
     for (const content of ["one", "two"]) await s.turn(id, { content }, fakeReq(), new FakeRes());

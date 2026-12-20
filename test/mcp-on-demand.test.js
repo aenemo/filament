@@ -285,8 +285,11 @@ describe("on-demand MCP tools through the loop", () => {
     assert.ok(seen[0].tools.some((/** @type {any} */ t) => t.name === MCP_DOOR), "the door still offered: the tools the provider caches do not move");
   });
 
+  // (changed in the open: the fake's count of 30 input tokens, less than the prompt alone, was turned away once the
+  // prompt had moved since its turn; a receipt is now kept through a moved prompt, and that count capped both weighings
+  // at 37. These replies say no count, so /autofit weighs by Filament's own estimate, which is what this test compares.)
   test("core: the server's tools ride in full, as before, with no door; a server of many tools weighs far less on demand in what /autofit counts, a server of a few a little more", async () => {
-    brain = () => reply([{ type: "text", text: "ok" }]);
+    brain = () => anthropicReply("", { model: "brain-model", blocks: [{ type: "text", text: "ok" }], usage: { input_tokens: 0, output_tokens: 7 } });
     /** @param {any} spec */
     const firstCall = async (spec) => {
       const id = await create({ plugins: { mcp: [spec] } });

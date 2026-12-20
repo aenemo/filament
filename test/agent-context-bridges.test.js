@@ -879,7 +879,9 @@ describe("Codex (AC4-1, AC4-2, AC4-4, AC4-5)", () => {
       assert.deepEqual(attempts, [false, true, true]);
     }));
 
-  test("a refused Codex update still answers an explicit question from recall", () =>
+  // (changed in the open: the owner's of 12-20 — Filament's words never go in a Codex user's message, which Codex keeps
+  // whole through its compactions; the recall used to go there once, where Codex refused it as a developer item)
+  test("a refused Codex update puts none of recall in the person's prompt, and the turn says it was not given", () =>
     world({}, async w => {
       const up = upstream("cx-refused-recall", { FAKE_CODEX_INJECT_FAIL: "1" });
       const reader = w.session("reader", { memoryChannel: "developer" });
@@ -890,10 +892,11 @@ describe("Codex (AC4-1, AC4-2, AC4-4, AC4-5)", () => {
       const context = agentContext({ format: "anthropic", body: r.body, graph: false, briefing: prep.briefingInForce, briefingIdentity: prep.briefingIdentity });
       context.memory = prep.agentMemory;
       assert.ok(context.prompt.some(b => b.text.includes(newRule)));
-      await turn(up, question, { context });
-      assert.ok(said(up.id).includes(question));
-      assert.equal(said(up.id).split(newRule).length - 1, 1);
-      assert.ok(!said(up.id).includes("New since the memory briefing:"));
+      const { out } = await turn(up, question, { context });
+      assert.equal(said(up.id), question);
+      assert.ok(heard(up.id, "thread/inject_items").at(-1).params.items.some((/** @type {any} */ i) => JSON.stringify(i).includes(newRule)), "it was tried beside the prompt");
+      assert.ok(out.notes.some((/** @type {string} */ n) => n.startsWith("codex: Filament's context was not given this turn: Codex refused it as a developer item (")), out.notes.join("\n"));
+      assert.equal(out.given?.recall, undefined, "the turn's record does not say the recall was given");
       assert.ok(w.svc.archive.injections.forRequest(requestId).some((/** @type {any} */ e) => e.kind === "turn" && e.ids.includes(item.id)));
     }));
 
@@ -1014,18 +1017,21 @@ describe("Codex (AC4-1, AC4-2, AC4-4, AC4-5)", () => {
     assert.equal(beside(up.id), BESIDE);
   });
 
-  test("a refused developer notice falls back once, including when the person sends words with it", async () => {
+  // (changed in the open: the owner's of 12-20 — a refused notice went in the user's message, which Codex keeps whole
+  // through its compactions)
+  test("a refused developer notice never goes in the person's message: with their words the turn goes without it, with none it does not start", async () => {
     const up = upstream("cx-no-message", { FAKE_CODEX_INJECT_FAIL: "1" });
     const notice = "The command finished in the background.";
-    for (const person of ["", "review this result"]) {
-      const { out } = await turn(up, notice + "\n" + person, { authored: { filament: [notice], person } });
-      assert.equal(said(up.id).split(notice).length, 2);
-      assert.ok(said(up.id).includes("Filament's message for this turn:"));
-      if (person) assert.equal(said(up.id).split(person).length, 2);
-      else assert.doesNotMatch(said(up.id), /Latest user message:/);
-      assert.match(out.notes.join("\n"), /user role.*Codex refused.*invalid items/);
-    }
-    assert.equal(heard(up.id, "turn/start").length, 2);
+    await assert.rejects(
+      turn(up, notice + "\n", { authored: { filament: [notice], person: "" } }),
+      /^Error: Codex refused Filament's message for this turn as a developer item \(invalid items\), and Filament puts none of its words in your messages: the turn did not start$/,
+    );
+    assert.equal(heard(up.id, "turn/start").length, 0, "nothing was sent");
+    const person = "review this result";
+    const { out } = await turn(up, notice + "\n" + person, { authored: { filament: [notice], person } });
+    assert.equal(said(up.id), person);
+    assert.match(out.notes.join("\n"), /codex: Filament's context was not given this turn: Codex refused it as a developer item \(invalid items\), and none of it goes in the user role; what changed stays owed/);
+    assert.equal(heard(up.id, "turn/start").length, 1);
     assert.equal(heard(up.id, "thread/inject_items").length, 2);
   });
 
@@ -1208,14 +1214,14 @@ describe("Codex (AC4-1, AC4-2, AC4-4, AC4-5)", () => {
     const renewed = heard(up.id, "thread/inject_items").filter((m) => JSON.stringify(m.params.items).includes("renewed"));
     assert.deepEqual(renewed.map((m) => [m.params.items.map((/** @type {any} */ it) => it.role), JSON.stringify(m.params.items).match(/renewed \d/g)]), [0, 1, 2, 3].map((i) => [["developer"], [`renewed ${i}`]]), "each rebuilt one once, beside a prompt");
     assert.equal(heard(up.id, "thread/resume").length, 0, "nor is the thread opened again for one");
-    // (fails before: no — a guard for the rebuilt briefing: Codex refusing the developer item puts Filament's context in
-    // the user's message, which Codex keeps whole)
+    // (fails before: no — a guard for the rebuilt briefing; changed in the open: the owner's of 12-20 — where Codex
+    // refuses the developer item, none of Filament's context goes in the user's message, which Codex keeps whole)
     const refusing = upstream("cx-one-briefing-refused", { FAKE_CODEX_INJECT_FAIL: "1" });
     await turn(refusing, "first", { memory: measured });
     await turn(refusing, "~compact", { briefing: "renewed", memory: measured });
     const owed = await turn(refusing, "next", { briefing: "renewed", goal: "Ship v2", memory: measured });
-    assert.ok(!said(refusing.id).includes("renewed") && said(refusing.id).includes(block("goal", "Ship v2")), "what else changed goes in the user's message; the rebuilt briefing never");
-    assert.deepEqual(owed.out.given.said?.added, ["goal"]);
+    assert.equal(said(refusing.id), "next", "neither the rebuilt briefing nor what else changed goes in the user's message");
+    assert.equal(owed.out.given?.said, undefined, "what changed stays owed");
     bridge.letGo(up.id);
     const { out } = await turn(up, "resumed", { briefing: "renewed 3", memory: measured });
     assert.ok(heard(up.id, "thread/resume").at(-1).params.developerInstructions.includes(block("briefing", "renewed 3")), "an open names the briefing in force: Codex rebuilds the thread's instructions from it as it next compacts");
@@ -1257,19 +1263,23 @@ describe("Codex (AC4-1, AC4-2, AC4-4, AC4-5)", () => {
     assert.equal(beside(up.id).split(block("briefing", "B5")).length, 2, "the thread has none: the one in force, whole");
   });
 
-  test("where Codex refuses a developer item, Filament's context goes in the prompt, once, and the turn's record says so", async () => {
+  // (changed in the open: the owner's of 12-20 — Filament's context went in the user's message once, which Codex keeps
+  // whole through its compactions)
+  test("where Codex refuses a developer item, none of Filament's context goes in the prompt: what changed stays owed, the thread's next open names it, and the turn's record says so", async () => {
     const up = upstream("cx-no-items", { FAKE_CODEX_INJECT_FAIL: "1" });
     await turn(up, "first");
-    assert.equal(said(up.id), `first\n\n${RECALL}`);
+    assert.equal(said(up.id), "first");
     const { out } = await turn(up, "second", { goal: "Finish this" });
-    assert.equal(said(up.id), `${UPDATE_HEAD}\n\n${block("goal", "Finish this")}\n\n---\nsecond\n\n${RECALL}`);
-    assert.ok(out.notes.some((/** @type {string} */ n) => n.startsWith("codex: Filament's context went in the user role (Codex refused it as a developer item: ")), out.notes.join("\n"));
-    assert.ok(out.notes.some((/** @type {string} */ n) => /^codex: Filament's context — .*ahead of the prompt: goal new or changed; memory's recall after the person's words/.test(n)), out.notes.join("\n"));
+    assert.equal(said(up.id), "second");
+    assert.ok(out.notes.some((/** @type {string} */ n) => n.startsWith("codex: Filament's context was not given this turn: Codex refused it as a developer item (")), out.notes.join("\n"));
+    assert.ok(!out.notes.some((/** @type {string} */ n) => /ahead of the prompt/.test(n)), out.notes.join("\n"));
     await turn(up, "third", { goal: "Finish this" });
-    assert.equal(said(up.id), `third\n\n${RECALL}`, "said once");
-    await turn(up, "~compact", { goal: "Finish this" });
-    await turn(up, "after", { goal: "Finish this" });
-    assert.deepEqual(besideAgainIn(join(dir, `${up.id}.jsonl`)), [], "Codex keeps a user's message through its compaction: what went in it is not said again in the turn");
+    assert.equal(said(up.id), "third");
+    assert.ok(JSON.stringify(heard(up.id, "thread/inject_items").at(-1).params.items).includes("Finish this"), "still owed: tried beside the next prompt");
+    bridge.letGo(up.id);
+    await turn(up, "resumed", { goal: "Finish this" });
+    assert.ok(heard(up.id, "thread/resume").at(-1).params.developerInstructions.includes(block("goal", "Finish this")), "the open names what stands");
+    assert.equal(said(up.id), "resumed");
   });
 
   test("a turn that failed after Filament's context went beside its prompt does not say it again", async () => {

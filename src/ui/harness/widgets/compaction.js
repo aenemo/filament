@@ -344,7 +344,7 @@ function agentWays(plan, a, agentName, now) {
  * model changes on a coding agent's session (`model`, the owner's of 12-19), the way a switch's order gives
  * (`modelPick`): none where it is Send it as it is. After a break where a coding agent's cold session starts fresh
  * (`fresh`, Start fresh after a cold cache on; the owner's of 12-19), room made on Filament's copy (`coldPick`): none
- * where the chat is within the instant line whole (`small`).
+ * where what the agent holds is within the instant line or no more than a fresh session would write (`small`).
  * @param {{ plan: any, agent: boolean, agentName: string, now: number, chosen?: string | null, changed?: boolean, model?: boolean, fresh?: boolean, small?: boolean, allowed?: string[] | null }} o
  * @returns {WayChoice[]}
  */

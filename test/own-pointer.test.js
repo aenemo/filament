@@ -1542,6 +1542,86 @@ describe("through the app, on Codex", () => {
       await upstreamAs("cu", null);
     }
   });
+
+  /** Every turn and compaction of the chat came `minutes` earlier: its cache by the clock. @param {string} id @param {number} minutes */
+  const age = (id, minutes) => {
+    const db = /** @type {any} */ (shim.app.memory.archive).db;
+    db.prepare("UPDATE turns SET started_at = started_at - ?, ended_at = ended_at - ? WHERE chain_id = ?").run(minutes * 60_000, minutes * 60_000, id);
+    db.prepare("UPDATE compactions SET created_at = created_at - ? WHERE chain_id = ?").run(minutes * 60_000, id);
+  };
+  /** The thread each of Codex's turns went to, oldest first. */
+  const threads = () =>
+    (existsSync(heard) ? readFileSync(heard, "utf8") : "").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.method === "turn/start").map((c) => String(c.params?.threadId || ""));
+  /** Settings › Experimental › Ask before compacting, for one test. @param {boolean} on */
+  const askCompaction = async (on) => {
+    const set = await shim.api("/api/config/fields", { method: "PATCH", body: { set: { "experimental.askCompaction": on } } });
+    assert.equal(set.status, 200, await set.clone().text());
+  };
+  /** A Codex chat whose two turns Codex compacted its own way with no summary, and two turns since: its thread.
+   *  `instantTokens`, its instant line, where not the default. @param {number} [instantTokens] */
+  const sealedChat = async (instantTokens) => {
+    const compaction = { model: "m-1", ...(instantTokens ? { instantTokens } : {}) };
+    const id = String((await json("/api/sessions", { method: "POST", body: { cwd: projDir, model: "cx/gpt-6-astra", preset: "plain", settings: { context: { compaction } } } })).id);
+    for (const w of ["one", "two"]) await say(id, `${w} ${PAD}`);
+    await ownCompact(id);
+    await say(id, `three ${PAD}`);
+    await say(id, `four ${PAD}`);
+    return { id, thread: threads().at(-1) };
+  };
+
+  // (fails before: yes — the P0 handoff's nativeguard: its cache cold, the message started a fresh thread from Filament's
+  // copy, whose head is Codex's pointer, and what Codex's thread kept of turns 1–2 was lost)
+  test("cold after Codex compacted its own way with no summary: the message goes on in Codex's thread, which keeps what the copy has only a pointer to", async () => {
+    // Codex's thread holds 40,000 tokens and the turns since weigh past the chat's instant line: room made on the copy
+    // would leave it smaller, so the question asks.
+    const { id, thread } = await sealedChat(500);
+    await say(id, "held ~holds 40000");
+    age(id, 61);
+    const asked = await send(id, "five");
+    const q = asked.body?.errorBody?.resumeQuestion ?? asked.body?.resumeQuestion ?? null;
+    assert.deepEqual([asked.status, q?.why, q?.fresh, q?.sealed], [409, "cold", undefined, true], asked.text);
+    await askCompaction(false);
+    try {
+      const { notes } = await say(id, "five");
+      assert.ok(notes.includes("compose: asked: the session went on as it stands after its cache went cold: it holds turns Filament's copy has only a pointer to, which a fresh session would lose, as its card recommends: Settings › Experimental › Ask before compacting is off"), notes.join("\n"));
+      assert.equal(threads().at(-1), thread, "the same thread");
+    } finally {
+      await askCompaction(true);
+    }
+  });
+
+  // (fails before: yes — the P0 handoff's nativeguard and the owner's (b) of 12-20: back on Codex after its cache went
+  // cold, the switch started a fresh thread from the copy's pointer)
+  test("back on Codex after its cache went cold, its thread holding turns the copy has only a pointer to: the switch goes on in that thread", async () => {
+    // The turn Codex misses weighs past the chat's instant line too: a session that holds no pointer's turns would start fresh.
+    const { id, thread } = await sealedChat(500);
+    await pick(id, "m-1");
+    assert.equal((await send(id, `on the loop ${PAD}`, { sendAsIs: true })).status, 200);
+    age(id, 61);
+    await pick(id, "cx/gpt-6-astra");
+    const next = /** @type {any} */ (await json(`${at(id)}/switch/next`)).move;
+    assert.equal(next?.way, "resume", JSON.stringify(next));
+    const back = await send(id, "back on Codex", { sendAsIs: true });
+    assert.equal(back.status, 200, back.text);
+    assert.equal(threads().at(-1), thread, "the same thread");
+  });
+
+  // (fails before: yes — the P0 handoff's nativeguard: a thread Codex could not resume was replaced by one seeded from the
+  // copy's pointer, with nothing said of what it lost)
+  test("Codex cannot resume its thread after compacting its own way with no summary: the new thread starts from the copy, and the turn says what it lacks", async () => {
+    const { id, thread } = await sealedChat();
+    await codexAs((u) => ({ ...u, acp: { ...u.acp, env: { ...u.acp.env, FAKE_CODEX_RESUME_FAIL: "1" } } }));
+    // Its app-server let go of, as a restart of Filament's would: the next turn opens the thread again.
+    shim.app.codex.letGo("cx");
+    try {
+      const { notes } = await say(id, "five");
+      assert.notEqual(threads().at(-1), thread, "a new thread");
+      assert.ok(notes.some((n) => /codex: could not resume thread .*; starting a new one/.test(n)), notes.join("\n"));
+      assert.ok(notes.some((n) => n.includes("the new thread starts from Filament's copy, which begins where Codex compacted its own context and handed no summary over: the turns before it are not in the new thread (the archive keeps them whole)")), notes.join("\n"));
+    } finally {
+      await codexAs(null);
+    }
+  });
 });
 
 describe("A6: a session that holds less than the whole chat", () => {

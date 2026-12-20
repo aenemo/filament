@@ -121,22 +121,45 @@ describe("a coding agent's session whose cache went cold", () => {
   });
 
   // (fails before: yes — its question said no fresh start; the session went on as it stands then too, which this guards)
-  test("within the instant line whole the session goes on as it stands", async () => {
+  // (changed in the open: the P0 handoff's coldbudget — what the agent says it holds decides, not the copy alone: it
+  // holds 15,000 here, within the 20,000 line; 40,000 below)
+  test("what the agent holds within the instant line, the session goes on as it stands", async () => {
     const id = await open(20_000);
-    // The agent holds more than Filament's copy weighs, so a way would leave it smaller: the question asks.
     assert.equal((await send(id, "one")).status, 200);
-    assert.equal((await send(id, "two ~holds 40000")).status, 200);
+    assert.equal((await send(id, "two ~holds 15000")).status, 200);
     age(id, 61);
     const asked = await send(id, "three");
     const q = asked.body?.errorBody?.resumeQuestion ?? asked.body?.resumeQuestion;
     assert.deepEqual([asked.status, q?.why, q?.fresh, q?.small], [409, "cold", true, true], JSON.stringify(asked.body));
     await experimental({ "experimental.askCompaction": false });
     try {
+      const before = heard("two ~holds 15000");
+      const went = await send(id, "three");
+      assert.equal(went.status, 200, JSON.stringify(went.body));
+      assert.ok(went.notes.includes("compose: asked: the session went on as it stands after its cache went cold: what it holds is within the instant line, or no more than a fresh session would write, as its card recommends: Settings › Experimental › Ask before compacting is off"), went.notes.join("\n"));
+      assert.equal(prompts().at(-1)?.sessionId, before?.sessionId, "the same session");
+    } finally {
+      await experimental({ "experimental.askCompaction": true });
+    }
+  });
+
+  // (fails before: yes — the copy within the instant line whole was all that was weighed: the session went on, reading
+  // all 40,000 tokens it held again at the full price, where a fresh one would write the small copy)
+  test("what the agent holds past the instant line and more than a fresh session would write: a fresh session starts from the copy", async () => {
+    const id = await open(20_000);
+    assert.equal((await send(id, "one")).status, 200);
+    assert.equal((await send(id, "two ~holds 40000")).status, 200);
+    age(id, 61);
+    const asked = await send(id, "three");
+    const q = asked.body?.errorBody?.resumeQuestion ?? asked.body?.resumeQuestion;
+    assert.deepEqual([asked.status, q?.why, q?.fresh, q?.small], [409, "cold", true, false], JSON.stringify(asked.body));
+    await experimental({ "experimental.askCompaction": false });
+    try {
       const before = heard("two ~holds 40000");
       const went = await send(id, "three");
       assert.equal(went.status, 200, JSON.stringify(went.body));
-      assert.ok(went.notes.includes("compose: asked: the session went on as it stands after its cache went cold: the chat is within the instant line, as its card recommends: Settings › Experimental › Ask before compacting is off"), went.notes.join("\n"));
-      assert.equal(prompts().at(-1)?.sessionId, before?.sessionId, "the same session");
+      assert.ok(went.notes.some((n) => /^compose: asked: room was made by .+, and a fresh session starts from it, as the session's cache went cold/.test(n)), went.notes.join("\n"));
+      assert.notEqual(prompts().at(-1)?.sessionId, before?.sessionId, "a fresh session");
     } finally {
       await experimental({ "experimental.askCompaction": true });
     }

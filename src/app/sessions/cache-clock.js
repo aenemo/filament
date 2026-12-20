@@ -102,8 +102,10 @@ export function idleWords(ms) {
  * D4; core/pointer.js `ownRangeWords`). `model`, the chat's model changes on a coding agent's session that goes on
  * (the owner's of 12-19): `from` and `to` name the two. `fresh`: a coding agent's cold one where Start fresh after a
  * cold cache is on (the owner's of 12-19), whose card recommends room made on Filament's copy, from which a fresh session
- * starts (core/card-picks.js `coldPick`) — but not where the chat is within the instant line whole (`small`).
- * @typedef {{ why: "cold" | "lost" | "changed" | "model", from?: string, to?: string, fresh?: boolean, small?: boolean, moved?: string, carry?: string, changes?: string[], range?: string, ways?: string[], idleMs: number, held: number | null, estimated: boolean,
+ * starts (core/card-picks.js `coldPick`) — but not where what the agent holds is within the instant line or no more than
+ * a fresh session would write (`small`); `sealed`, not a fresh one where its session holds turns Filament's copy has
+ * only a pointer to (the owner's of 12-20).
+ * @typedef {{ why: "cold" | "lost" | "changed" | "model", from?: string, to?: string, fresh?: boolean, small?: boolean, sealed?: boolean, moved?: string, carry?: string, changes?: string[], range?: string, ways?: string[], idleMs: number, held: number | null, estimated: boolean,
  *   window: number | null, usable: number | null, reads: Reader, cache: CacheClock | null }} ResumeQuestion
  */
 
